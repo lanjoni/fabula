@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Wasm build: emsdk (C side) + zig cc (Zig side), linked by emcc.
 # Outputs: zig-out/web/fabula-triangle.html (Phase 0 gate) and
 # zig-out/web/fabula-gltf-view.html (glTF fixture, Phase 1).
@@ -52,8 +52,9 @@ emcc "$TMP/triangle.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" "$TMP/
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
 
 "$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
-    --dep raylib_h -Mroot=examples/gltf-view/main.zig \
-    -Mraylib_h=src/raylib_h.zig -femit-bin="$TMP/gltf-view.o"
+    --dep raylib_h --dep camera -Mroot=examples/gltf-view/main.zig \
+    -Mraylib_h=src/raylib_h.zig -Mcamera=src/camera.zig \
+    -femit-bin="$TMP/gltf-view.o"
 
 emcc "$TMP/gltf-view.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" \
     "$TMP/rtext.o" "$TMP/rmodels.o" \

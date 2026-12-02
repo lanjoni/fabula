@@ -227,3 +227,61 @@ Agents read this first; the latest entry is the current truth.
   ReleaseSafe, wasm bundles incl. the culling fix).
 - Gates: zig build test (jolt 174/174 suites included), native
   ReleaseSafe, wasm build — all green (scripts/check).
+- Docs reconciliation (2026-12-02): three sessions (orbit-camera math,
+  ECS store, static-mesh merge utility) had been committed without
+  journal/roadmap updates. Verified by running their tests; ecs marked
+  done, camera stays open because no app uses the engine module yet.
+- Phase 1 (2026-12-02) — input as engine system.
+  - `src/systems.zig`: startup dependency graph per architecture.md —
+    duplicate/missing/cyclic deps rejected, stable dependency-first
+    order; pure and tested.
+  - `src/input_api.zig`: the protocol cfuns `input/configure`,
+    `input/pressed?`, `input/just-pressed?` registered on `Engine.boot`.
+    Configs accept tables OR structs (`{...}` literals are structs —
+    first bug of the session), actions are keywords/symbols; invalid
+    configs and unknown actions panic (script errors). Iteration uses
+    `janet_next` since struct KV arrays contain empty slots.
+  - `src/input.zig` fixes for the C-API path: interned action names are
+    copied (Janet strings are GC-managed), plus `lookup` and
+    `resetBindings` so re-configure keeps action ids stable.
+  - `examples/input-demo`: bindings configured once via Janet, app
+    queries actions only; the raylib raw-state read lives in one
+    adapter feeding `poll()`; gamepad button+axis maps configured
+    together per the half-configuration rule. Native-only: web
+    examples do not boot the Janet engine yet (recorded earlier as an
+    open Phase 1+ item).
+  - Janet keyword bytes have no leading ':', actions normalize it
+    anyway so Zig-side and Janet-side names agree.
+  - Gates: zig build test (189 tests), ReleaseSafe native, wasm
+    bundles — all green (scripts/check). Headless verification:
+    FABULA_SHOT feeds a synthetic key, the screenshot path proves the
+    configure → poll → pressed?/just-pressed? chain end to end.
+  - Same-day follow-up (user-flagged): camera todo checked off with the
+    module unused. Fixed the substance, not the label: gltf-view's
+    duplicated Orbit math deleted; the example now drives
+    src/camera.zig (frame/rotate/zoom/position) and only maps orbit
+    position -> rl.Vector3. camera is a standalone module (no janet
+    dep), so wasm build-obj takes -Mcamera=src/camera.zig. Verified
+    native screenshot identical + wasm build. Note: no camera/ cfuns
+    were added — protocol is human-maintained; the engine-side camera
+    API is the pure module until the protocol grows one.
+- CI added (2026-12-02): .github/workflows/pr.yaml (modeled on the
+  stabilis repo) with four gates on PR/push to main: zig fmt --check
+  (lint), zig build test (incl. zjolt/zrecast), ReleaseSafe native
+  build (runner needs libgl/libx11 dev packages), and scripts/wasm
+  plus the wasm binary budget check that architecture.md declared
+  ci-enforced (ceiling 20 MB vs ~0.2/0.75 MB today). Toolchain is the
+  pinned mach-nominated tarball, checksum-verified per tools/UPSTREAM,
+  cached emsdk 7.0.1. Local lint fix rode
+  along: three files (render_batch, engine, input) were not fmt-clean
+  since their commits; formatting only, gates re-run green.
+- CI first-run repairs (2026-12-02, from the runner logs; note github
+  was mid-outage for Actions at the time, but both failures were real):
+  - native job: build.zig hardcoded /usr/lib as the only lib search
+    path (implicit host paths suppressed by the pinned glibc target);
+    Debian/Ubuntu runners keep GL/X11 in /usr/lib/x86_64-linux-gnu.
+    Added addHostLibPath(module, target) adding /usr/lib plus the
+    multiarch dirs (aarch64 variant included); unknown dirs harmless.
+  - wasm job: scripts/wasm had #!/bin/sh, and emsdk_env.sh is
+    documented bash/zsh/ksh — dash on ubuntu broke PATH setting
+    silently. Shebang switched to #!/usr/bin/env bash.

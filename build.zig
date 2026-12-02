@@ -64,13 +64,26 @@ pub fn addRaylib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
             "-D_FORTIFY_SOURCE=0",
         },
     });
-    // Same set raylib's Makefile links on Linux desktop.
-    // Same set raylib's Makefile links on Linux desktop. The pinned glibc
-    // target suppresses Zig's implicit host library paths, so name them.
+    // Same set raylib's Makefile links on Linux desktop. The pinned
+    // glibc target suppresses Zig's implicit host library paths, so
+    // name them via addHostLibPath.
     module.linkSystemLibrary("GL", .{});
     module.linkSystemLibrary("X11", .{});
-    module.addLibraryPath(.{ .cwd_relative = "/usr/lib" });
+    addHostLibPath(module, target);
     return lib;
+}
+
+// Explicit library paths for the pinned-glibc native target. Also adds
+// the distribution multiarch dir (Debian/Ubuntu), which /usr/lib alone
+// misses; unknown dirs in the search list are harmless.
+fn addHostLibPath(module: *std.Build.Module, target: std.Build.ResolvedTarget) void {
+    module.addLibraryPath(.{ .cwd_relative = "/usr/lib" });
+    module.addLibraryPath(.{ .cwd_relative = "/usr/lib/x86_64-linux-gnu" });
+    module.addLibraryPath(.{ .cwd_relative = "/lib/x86_64-linux-gnu" });
+    if (target.result.cpu.arch == .aarch64) {
+        module.addLibraryPath(.{ .cwd_relative = "/usr/lib/aarch64-linux-gnu" });
+        module.addLibraryPath(.{ .cwd_relative = "/lib/aarch64-linux-gnu" });
+    }
 }
 
 pub fn build(b: *std.Build) void {
@@ -85,6 +98,11 @@ pub fn build(b: *std.Build) void {
     });
     engine_mod.addIncludePath(b.path("vendor/janet"));
     engine_mod.addCSourceFile(.{ .file = b.path("vendor/janet/janet.c"), .flags = &.{} });
+    // render_batch needs the raylib C declarations (no linking; only
+    // buffer math runs in tests). The examples link the raylib lib.
+    engine_mod.addImport("raylib_h", b.createModule(.{
+        .root_source_file = b.path("src/raylib_h.zig"),
+    }));
 
     const exe = b.addExecutable(.{
         .name = "fabula",
@@ -123,6 +141,9 @@ pub fn build(b: *std.Build) void {
     const raylib_h_mod = b.createModule(.{
         .root_source_file = b.path("src/raylib_h.zig"),
     });
+    const camera_mod = b.createModule(.{
+        .root_source_file = b.path("src/camera.zig"),
+    });
 
     const triangle_mod = b.createModule(.{
         .root_source_file = b.path("examples/triangle/main.zig"),
@@ -132,7 +153,7 @@ pub fn build(b: *std.Build) void {
     triangle_mod.addImport("raylib_h", raylib_h_mod);
     triangle_mod.linkLibrary(raylib_lib);
     // The system library path must also be set on linkers pulling the libs.
-    triangle_mod.addLibraryPath(.{ .cwd_relative = "/usr/lib" });
+    addHostLibPath(triangle_mod, target);
     const triangle_exe = b.addExecutable(.{
         .name = "fabula-triangle",
         .root_module = triangle_mod,
@@ -151,8 +172,9 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     gltf_view_mod.addImport("raylib_h", raylib_h_mod);
+    gltf_view_mod.addImport("camera", camera_mod);
     gltf_view_mod.linkLibrary(raylib_lib);
-    gltf_view_mod.addLibraryPath(.{ .cwd_relative = "/usr/lib" });
+    addHostLibPath(gltf_view_mod, target);
     const gltf_view_exe = b.addExecutable(.{
         .name = "fabula-gltf-view",
         .root_module = gltf_view_mod,
@@ -162,4 +184,27 @@ pub fn build(b: *std.Build) void {
     const gltf_view_run = b.addRunArtifact(gltf_view_exe);
     const run_gltf_view_step = b.step("run-gltf-view", "Run the native glTF viewer");
     run_gltf_view_step.dependOn(&gltf_view_run.step);
+
+    // Phase 1 milestone: input as engine system. Native only — web
+    // examples do not boot the Janet engine yet (docs/journal.md).
+    const input_demo_mod = b.createModule(.{
+        .root_source_file = b.path("examples/input-demo/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "engine", .module = engine_mod },
+            .{ .name = "raylib_h", .module = raylib_h_mod },
+        },
+    });
+    input_demo_mod.linkLibrary(raylib_lib);
+    addHostLibPath(input_demo_mod, target);
+    const input_demo_exe = b.addExecutable(.{
+        .name = "fabula-input-demo",
+        .root_module = input_demo_mod,
+    });
+    b.installArtifact(input_demo_exe);
+
+    const input_demo_run = b.addRunArtifact(input_demo_exe);
+    const run_input_demo_step = b.step("run-input-demo", "Run the native input demo");
+    run_input_demo_step.dependOn(&input_demo_run.step);
 }
