@@ -60,15 +60,7 @@ the shadow-map technique (moved to the Phase 2 "Shadow rendering" notes),
 and the cosmetic WebGL `vertexAttribPointer` noise in raylib's ES2 batch
 path.
 
-## Phase 2 — Physics (6–10 sessions)
-
-- Jolt init (single-threaded), body create/destroy, entity<->body sync
-- Raycast, character controller
-- Determinism notes documented (fixed timestep)
-- Shadow rendering: de-risking spike (option A, gltf-view) then engine
-  adoption — toggle-scoped per the notes below
-
-### Shadow rendering (design captured 2026-12-02, pending slot)
+### Shadow rendering — to happen in Phase 1
 
 The light budget's shadow-caster slot grows an actual render pass
 (supersedes "deferred" notes above). Agreed toggle structure so existing
@@ -90,6 +82,12 @@ scenes see zero behavior or frame-cost change until a scene opts in:
   the canopy self-shadows wrongly). Candidate host: examples/gltf-view.
 - [ ] Engine adoption behind the toggle structure above (per-light
   `cast_shadows`, runtime knob, zero-cost off-path).
+
+## Phase 2 — Physics (6–10 sessions)
+
+- Jolt init (single-threaded), body create/destroy, entity<->body sync
+- Raycast, character controller
+- Determinism notes documented (fixed timestep)
 
 ## Phase 3 — Navigation (5–8 sessions)
 
