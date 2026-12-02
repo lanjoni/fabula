@@ -1,0 +1,132 @@
+# Fabula — Architecture
+
+Fabula is a 3D game engine written in Zig with a Janet scripting layer.
+The engine is built by an AI agent in small supervised sessions; the human
+writes games on top of it and lives in the Janet REPL.
+
+## Stack
+
+| Layer | Choice | Notes |
+|---|---|---|
+| Language | Zig (latest stable at project start) | freeze version in `build.zig.zon`, upgrades are explicit sessions |
+| Renderer | Mach (WebGPU) | modern path; see "Renderer decision" below |
+| Physics | Jolt via `zjolt` shim | single-threaded config; SharedArrayBuffer policy deferred |
+| Pathfinding | Recast/Detour via `zrecast` shim (or K4leri Zig port) | upstream is stable, low drift risk |
+| Scripting | Janet (amalgamated build, vendored) | netrepl server inside the engine |
+
+## Principles
+
+1. **Vendored, pinned, owned.** All third-party C/C++/Zig code is vendored
+   and committed. Dependency upgrades never ride along with features;
+   each upgrade is its own session gated by tests.
+2. **WASM is a first-class target, not optional.** Every session ends with
+   native build, wasm build, and tests passing. WASM is not retrofitted.
+3. **The repository is the memory.** Decisions live in `docs/`, not in
+   agent context. Sessions are short and start from these docs.
+4. **One protocol.** All observable engine state is reachable from Janet
+   through the cfuns in `docs/protocol.md`. There is no second access path.
+   Level/asset tooling walks the same protocol the game scripts do.
+5. **Levels are authored in Crocotile 3D.** Fabula is a consumer, not an
+   authoring tool: it imports Crocotile scene-data JSON and/or glTF/GLB
+   exports and maps objects/instances/custom properties to entities.
+   An in-house editor is a possible later phase, not a roadmap deliverable.
+6. **No filesystem assumptions.** Assets load through an asset-manager
+   abstraction from day one so the wasm virtual-FS build stays trivial.
+
+## Renderer decision (Phase 0 gate)
+
+Mach renders a triangle natively AND in a browser tab before Phase 1 starts.
+If the web gate fails on Mach, fallback is raylib + Emscripten; pivot happens
+before any game-facing code exists.
+
+## Platforms
+
+- Native: Linux (primary), Windows, macOS via Mach backends.
+- Web: `wasm32` + browser WebGPU. Single-threaded Jolt. Assets preloaded
+  into `.data` bundle. COOP/COEP headers required if SharedArrayBuffer
+  is ever adopted.
+
+## Binary budget (CI-enforced)
+
+Wasm release build stays under an agreed ceiling (start at ~20 MB).
+Regressions fail CI. Dawn/Jolt bloat is the main risk and is tracked here.
+
+## Rendering performance policy (adopted from feles-tales post-mortem)
+
+feles-tales lost framerate to draw call explosion, shadow-casting point
+lights, and PBR under many lights — measured fingerprints: pixel ratio
+halved (`pixel-ratio * 0.5`) and 192px shadow maps. Fabula hard-codes the
+lessons so Phase 1 builds them in:
+
+- **Static geometry batching.** Level imports (Crocotile glTF/GLB) merge
+  tiles into one mesh per material/atlas before upload. Target: a level is
+  a handful of draw calls for statics, not hundreds.
+- **Light budget.** One shadow-casting directional light by default.
+  Ambient/hemisphere cheap and free. Point/spot cast no shadows unless
+  a script explicitly flags them, and the count is budgeted (~4 max).
+- **Instancing** for repeated objects (enemies, pickups, props).
+- **Live stats.** `render/stats` returns fps, draw calls, triangles,
+  GPU-visible mesh count — inspectable from the netrepl while tuning.
+
+These rules are **floors, not ceilings**. Batching is an import-time data
+transform with zero runtime cost; the light budget is a default with
+per-light escape flags; instancing is opt-in. Nothing here caps renderer
+performance. The opposite danger is hot-path abstraction: no per-frame
+allocations in ECS/update loops, no wrapper layers around draw submission,
+no table indirection where a direct struct access works. New performance
+features are added only with a `render/stats` before/after measurement
+logged in `docs/journal.md`.
+
+## Game loop (fixed timestep)
+
+Adopted from prior art (feles-tales):
+
+- Fixed timestep with accumulator; when delta exceeds the step, run
+  multiple steps per frame; skip stepping while the window is hidden.
+- Per-frame order: scene update callbacks -> physics step -> input
+  post-update (clear just-pressed flags).
+- **Per-scene delta factor**: scenes can time-scale their own delta
+  (slow-mo, pause) without touching other scenes or physics.
+- Frame counter is exposed to scripts (for every-N-frames logic).
+
+## Engine systems and startup
+
+Engine modules (renderer, physics, nav, input, audio, netrepl) are
+systems with declared dependencies: each declares what must start before
+it. Startup validates the graph (missing and cyclic depends rejected
+before anything boots) and resolves it. Validation logic is pure and
+tested. On web, some systems start async; the graph handles that.
+
+## Entity lifecycle and teardown
+
+Every entity is spawned with an **origin** (e.g. `:level-1`, `:player`,
+`:editor`). Bulk cleanup is `ent/remove-by-origin` — this is what makes
+level changes safe: loading a new level removes everything from the old
+one. Destroying renderable entities also frees GPU resources (meshes,
+materials) explicitly, never relying on the GC.
+
+- Janet is compiled into the binary (amalgamated `janet.c`).
+- The engine boots a Janet environment with the protocol cfuns registered.
+- A netrepl server starts with the engine (TCP on native, WebSocket bridge
+  on web). Live evaluation against a running game is a core feature.
+- `os/` and `net/` modules are stubbed or disabled on the wasm target.
+
+## Inputs
+
+Action-based, never raw keys in game code: scripts configure
+`key->action`, `button->action`, `axis-index->action` maps and query
+actions only (`pressed?`, `just-pressed?`). Gamepad is optional; the
+config validator rejects half-configured gamepad mappings. Raw key/state
+access exists for the editor and debugging only.
+
+## Repository layout (planned)
+
+```
+fabula/
+├── build.zig / build.zig.zon
+├── src/            engine (Zig)
+├── vendor/         janet.c, recastnavigation, zjolt shim, etc.
+├── scripts/        Janet game scripts (the actual games)
+├── assets/
+└── docs/           this folder
+```
