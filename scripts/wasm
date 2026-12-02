@@ -52,8 +52,9 @@ emcc "$TMP/triangle.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" "$TMP/
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
 
 "$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
-    --dep raylib_h -Mroot=examples/gltf-view/main.zig \
-    -Mraylib_h=src/raylib_h.zig -femit-bin="$TMP/gltf-view.o"
+    --dep raylib_h --dep camera -Mroot=examples/gltf-view/main.zig \
+    -Mraylib_h=src/raylib_h.zig -Mcamera=src/camera.zig \
+    -femit-bin="$TMP/gltf-view.o"
 
 emcc "$TMP/gltf-view.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" \
     "$TMP/rtext.o" "$TMP/rmodels.o" \

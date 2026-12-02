@@ -128,6 +128,9 @@ pub fn build(b: *std.Build) void {
     const raylib_h_mod = b.createModule(.{
         .root_source_file = b.path("src/raylib_h.zig"),
     });
+    const camera_mod = b.createModule(.{
+        .root_source_file = b.path("src/camera.zig"),
+    });
 
     const triangle_mod = b.createModule(.{
         .root_source_file = b.path("examples/triangle/main.zig"),
@@ -156,6 +159,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     gltf_view_mod.addImport("raylib_h", raylib_h_mod);
+    gltf_view_mod.addImport("camera", camera_mod);
     gltf_view_mod.linkLibrary(raylib_lib);
     gltf_view_mod.addLibraryPath(.{ .cwd_relative = "/usr/lib" });
     const gltf_view_exe = b.addExecutable(.{

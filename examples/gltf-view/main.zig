@@ -41,32 +41,15 @@ fn nativeShotArgs() ?Shot {
     return .{ .frames = frames, .path = text[comma + 1 ..] };
 }
 
-const Orbit = struct {
-    yaw: f32 = 0.7,
-    pitch: f32 = 0.5,
-    dist: f32 = 0,
+// Engine camera (src/camera.zig) drives the view; the app only feeds it
+// pointer deltas and maps the orbit position onto raylib's Camera.
+fn v3(p: [3]f32) rl.Vector3 {
+    return .{ .x = p[0], .y = p[1], .z = p[2] };
+}
 
-    fn position(self: Orbit, target: rl.Vector3) rl.Vector3 {
-        const cp = @cos(self.pitch);
-        return .{
-            .x = target.x + self.dist * cp * @sin(self.yaw),
-            .y = target.y + self.dist * @sin(self.pitch),
-            .z = target.z + self.dist * cp * @cos(self.yaw),
-        };
-    }
-
-    fn update(self: *Orbit, min_dist: f32, max_dist: f32) void {
-        if (rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT)) {
-            const d = rl.GetMouseDelta();
-            self.yaw -= d.x * 0.007;
-            self.pitch = std.math.clamp(self.pitch - d.y * 0.007, -1.3, 1.3);
-        }
-        const wheel = rl.GetMouseWheelMove();
-        if (wheel != 0) {
-            self.dist = std.math.clamp(self.dist * @exp(-wheel * 0.15), min_dist, max_dist);
-        }
-    }
-};
+fn f3(v: rl.Vector3) [3]f32 {
+    return .{ v.x, v.y, v.z };
+}
 
 // Simple directional + ambient lighting; raylib's default shader is unlit.
 // Discards below the material's alpha cutoff (glTF alphaMode MASK): without
@@ -210,11 +193,11 @@ fn run() !void {
     };
     const size = @max(@max(max.x - min.x, max.y - min.y), max.z - min.z);
 
-    var orbit = Orbit{ .dist = size * 2.1 };
-    if (shot == null) orbit.update(size * 0.3, size * 8.0);
+    var orbit = @import("camera").Orbit{};
+    orbit.frame(f3(center), size);
 
     var camera = rl.Camera{
-        .position = orbit.position(center),
+        .position = v3(orbit.position()),
         .target = center,
         .up = .{ .x = 0, .y = 1, .z = 0 },
         .fovy = 45.0,
@@ -223,8 +206,12 @@ fn run() !void {
 
     var frames: usize = 0;
     while (!rl.WindowShouldClose()) {
-        orbit.update(size * 0.3, size * 8.0);
-        camera.position = orbit.position(center);
+        if (rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT)) {
+            const d = rl.GetMouseDelta();
+            orbit.rotate(d.x, d.y);
+        }
+        orbit.zoom(rl.GetMouseWheelMove());
+        camera.position = v3(orbit.position());
 
         rl.BeginDrawing();
         defer rl.EndDrawing();

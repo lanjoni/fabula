@@ -256,3 +256,12 @@ Agents read this first; the latest entry is the current truth.
     bundles — all green (scripts/check). Headless verification:
     FABULA_SHOT feeds a synthetic key, the screenshot path proves the
     configure → poll → pressed?/just-pressed? chain end to end.
+  - Same-day follow-up (user-flagged): camera todo checked off with the
+    module unused. Fixed the substance, not the label: gltf-view's
+    duplicated Orbit math deleted; the example now drives
+    src/camera.zig (frame/rotate/zoom/position) and only maps orbit
+    position -> rl.Vector3. camera is a standalone module (no janet
+    dep), so wasm build-obj takes -Mcamera=src/camera.zig. Verified
+    native screenshot identical + wasm build. Note: no camera/ cfuns
+    were added — protocol is human-maintained; the engine-side camera
+    API is the pure module until the protocol grows one.

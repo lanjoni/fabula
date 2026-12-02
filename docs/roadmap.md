@@ -28,9 +28,11 @@ Acceptance gates:
 
 - [x] Window, orbit-camera (app-level), glTF mesh loading
   (2026-12-02, sessions 1–2; details in docs/journal.md)
-- [ ] Camera as engine system: orbit math exists in `src/camera.zig`
-      (tested), but no app uses it and no engine-level default camera API
-      yet — the demo/viewer still carry their own orbit code
+- [x] Camera as engine system: engine-orbit camera (`src/camera.zig`)
+      drives the glTF viewer; apps only feed pointer deltas and map the
+      orbit position onto raylib's Camera (2026-12-02). No camera/ cfuns
+      in the protocol yet — a default camera namespace waits for the
+      human's protocol sign-off
 - [x] Minimal ECS (entity store, transforms) — `src/ecs.zig`, tested;
       origin tags + bulk teardown match the protocol; no Janet cfuns yet
       (landed without a journal entry; verified by tests 2026-12-02)
