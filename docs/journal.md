@@ -489,3 +489,7 @@ Agents read this first; the latest entry is the current truth.
     ~0.55-1.1 ms/frame uncapped (iGPU, oscillating with sweep phase);
     moving spotlight + shadows are effectively free, shadow-caster
     budget policy validated with data.
+- Added: build.zig addHostLibPath now probes absolute dirs with
+  std.Io.Dir.accessAbsolute before adding them; Debian/Ubuntu multiarch
+  dirs are only added when they exist, so Arch hosts (/usr/lib only) no
+  longer emit FileNotFound warnings from the pinned-glibc link line.
