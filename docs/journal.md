@@ -59,3 +59,5 @@ Agents read this first; the latest entry is the current truth.
   boots and prints the Janet version. `scripts/check` runs tests +
   ReleaseSafe native build. Remaining Phase 0 gates: vendor Mach +
   zjolt + zrecast, wire emsdk/zig-cc wasm build, wasm triangle gate.
+- Roadmap updated with per-phase status; Phase 0 in progress (Janet
+  vendored, native build green; Mach/zjolt/zrecast + wasm gate open).
