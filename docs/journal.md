@@ -326,3 +326,16 @@ Agents read this first; the latest entry is the current truth.
   - Gates: zig build test (196 tests), ReleaseSafe native, wasm bundles,
     scripts/check — all green; input-demo and gltf-view screens
     re-verified unchanged.
+- Same-day follow-up (user-flagged): FPS readout + unlock knob in all
+  examples. Every example now shows an "FPS: n" label under its title and
+  reads FABULA_MAXFPS (<n> replaces the 60 cap, 0 = uncapped; web stays
+  browser-rAF-capped regardless). Uncapped batch-view measures ~187 fps
+  with the 528-object baked level (NVIDIA-host Mesa RPL-S iGPU), the
+  first live pre-render/stats perf data point for the batching decision.
+  Re-confirm: main() must not return an error in wasm examples — triangle
+  gained its first fallible op (FPS label bufPrintZ), which non-emptied
+  run()'s error set and pulled std.log -> Io.Threaded -> posix into the
+  wasm32-freestanding object (getrandom/IOV_MAX compile errors). Fixed by
+  the established void-main + catch-@panic pattern; note Chromium's
+  --screenshot finally captured the triangle canvas this time (3.3 KB),
+  so web gate flakiness above is --timeout/canvas-timing dependent.

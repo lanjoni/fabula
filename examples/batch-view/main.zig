@@ -12,6 +12,12 @@ const camera_mod = @import("camera");
 
 extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
 
+// FABULA_MAXFPS=<n> overrides the 60 fps cap; 0 uncaps (raylib target 0).
+fn targetFps() c_int {
+    const v = getenv("FABULA_MAXFPS") orelse return 60;
+    return std.fmt.parseInt(c_int, std.mem.span(v), 10) catch 60;
+}
+
 // rlgl state fns are compiled into raylib but not declared in raylib.h.
 extern fn rlDisableBackfaceCulling() void;
 extern fn rlEnableBackfaceCulling() void;
@@ -149,7 +155,7 @@ fn run() !void {
     rl.InitWindow(width, height, "fabula batch-view");
     defer rl.CloseWindow();
 
-    rl.SetTargetFPS(60);
+    rl.SetTargetFPS(targetFps());
 
     const model_path: [*:0]const u8 =
         if (@import("builtin").cpu.arch.isWasm()) "waterfallGuide18.gltf" else "assets/test/croctile/waterfallGuide18.gltf";
@@ -290,6 +296,9 @@ fn run() !void {
         var label_buf: [128]u8 = undefined;
         const label = try std.fmt.bufPrintZ(&label_buf, "fabula batch-view: {d} objects -> {d} draw calls", .{ instance_count * mesh_count, batches.len });
         rl.DrawText(label.ptr, 10, 10, 18, rl.DARKGREEN);
+        var fps_buf: [16]u8 = undefined;
+        const fps = try std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{rl.GetFPS()});
+        rl.DrawText(fps.ptr, 10, 34, 18, rl.DARKGREEN);
 
         frames += 1;
         if (shot) |s| {

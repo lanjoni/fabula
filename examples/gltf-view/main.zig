@@ -8,6 +8,12 @@ const rl = @import("raylib_h");
 
 extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
 
+// FABULA_MAXFPS=<n> overrides the 60 fps cap; 0 uncaps (raylib target 0).
+fn targetFps() c_int {
+    const v = getenv("FABULA_MAXFPS") orelse return 60;
+    return std.fmt.parseInt(c_int, std.mem.span(v), 10) catch 60;
+}
+
 // rlgl state fns are compiled into raylib but not declared in raylib.h.
 extern fn rlDisableBackfaceCulling() void;
 extern fn rlEnableBackfaceCulling() void;
@@ -150,7 +156,7 @@ fn run() !void {
     rl.InitWindow(width, height, "fabula gltf-view");
     defer rl.CloseWindow();
 
-    rl.SetTargetFPS(60);
+    rl.SetTargetFPS(targetFps());
 
     // Compiled as wasm32-freestanding on web (os tag is not .emscripten);
     // the model is preloaded at the FS root by scripts/wasm.
@@ -228,6 +234,9 @@ fn run() !void {
         rlEnableBackfaceCulling();
 
         rl.DrawText("fabula gltf-view: drag to orbit, wheel to zoom", 10, 10, 18, rl.DARKGREEN);
+        var fps_buf: [16]u8 = undefined;
+        const fps = try std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{rl.GetFPS()});
+        rl.DrawText(fps.ptr, 10, 34, 18, rl.DARKGREEN);
 
         frames += 1;
         if (shot) |s| {
