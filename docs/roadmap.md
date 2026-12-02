@@ -26,8 +26,11 @@ Acceptance gates:
 
 ## Phase 1 — Renderer core (8–15 sessions)
 
-- Window, input, camera; raylib triangle -> glTF mesh loading
-  (gate app lives in `examples/triangle`)
+- ~~Window, input, camera; raylib triangle -> glTF mesh loading~~ DONE
+  (2026-12-02, session 1+2: `examples/gltf-view` loads the Crocotile
+  fixture with orbit camera + lit shader; findings: glTF MASK needs
+  alpha discard, `doubleSided` must override global culling, and
+  `CAMERA_ORBITAL` ignores the mouse — see journal)
 - Minimal ECS (entity store, transforms)
 - **Static geometry batching**: level meshes merged per material at
   import; acceptance: a ~500-object test level imports to <20 draw calls
