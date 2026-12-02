@@ -56,7 +56,7 @@ Acceptance gates:
 Phase 1 status: complete (2026-12-02, sessions on this date). Open
 leftovers are recorded in docs/journal.md and belong to Phase 2+: engine
 boot on wasm (no example boots Janet on web yet), engine-side adoption of
-the shadow-map technique (moved to the Phase 2 "Shadow rendering" notes),
+the shadow-map technique (now scheduled in Phase 1, "Shadow rendering",
 and the cosmetic WebGL `vertexAttribPointer` noise in raylib's ES2 batch
 path.
 
