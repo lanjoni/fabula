@@ -27,10 +27,7 @@ Acceptance gates:
 ## Phase 1 — Renderer core (8–15 sessions)
 
 - [x] Window, orbit-camera (app-level), glTF mesh loading
-  (2026-12-02, sessions 1–2: `examples/gltf-view` loads the Crocotile
-  fixture with lit shader; findings: glTF MASK needs alpha discard,
-  `doubleSided` must override global culling, and `CAMERA_ORBITAL`
-  ignores the mouse — see journal)
+  (2026-12-02, sessions 1–2; details in docs/journal.md)
 - [ ] Input as engine system: action-based config (`input/configure`,
       `pressed?`/`just-pressed?` from protocol), no raw keys in apps
 - [ ] Camera as engine system: app-level orbit code above moves into
