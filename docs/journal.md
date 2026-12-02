@@ -99,3 +99,12 @@ Agents read this first; the latest entry is the current truth.
   renamed tools/zig-mach -> tools/zig so the language name does not inherit
   the dropped engine; the version's "mach" comes from ziglang's nominated
   nightlies scheme, not from any dependency.
+- Crocotile test fixture added (2026-12-02): the human installed Crocotile 3D
+  2.7.5 and exported the waterfall-guide example scene.
+  assets/test/croctile/waterfallGuide18.{crocotile,gltf}. glTF recon (glTF
+  2.0 via THREE.GLTFExporter): 33 nodes / 33 meshes / 1 material / 1 atlas
+  PNG embedded, ~0.2 MB total; custom properties survive as node extras (32
+  of 33 nodes); objects export as separate named nodes (Tree
+  Trunk/Branch/Top hierarchy, 16x "Tree Branch" for instancing), base
+  tilemesh under "default". Phase 1 glTF loading validates against this
+  file; Phase 5 extras->components maps against it.
