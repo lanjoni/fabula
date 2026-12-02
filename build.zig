@@ -1,7 +1,79 @@
 const std = @import("std");
 
-pub fn build(b: *std.Build) void {
+// Pin glibc so Zig builds its own CRT: host crt1.o (GCC 16 .sframe sections)
+// breaks this toolchain's linker, see docs/journal.md Phase 0 session 2.
+const pinned_glibc = std.SemanticVersion{ .major = 2, .minor = 38, .patch = 0 };
+
+fn resolveTarget(b: *std.Build) std.Build.ResolvedTarget {
     const target = b.standardTargetOptions(.{});
+    if (target.query.abi == null and target.query.os_tag == null and target.query.cpu_arch == null) {
+        // Only fix up the implicit native Linux target.
+        if (b.graph.host.result.os.tag == .linux) {
+            var query = target.query;
+            query.abi = .gnu;
+            query.glibc_version = pinned_glibc;
+            return b.resolveTargetQuery(query);
+        }
+    }
+    if (target.result.os.tag == .linux and target.result.abi.isGnu() and target.query.glibc_version == null) {
+        var query = target.query;
+        query.glibc_version = pinned_glibc;
+        return b.resolveTargetQuery(query);
+    }
+    return target;
+}
+
+const raylib_sources = [_][]const u8{
+    "src/rcore.c",
+    "src/rshapes.c",
+    "src/rtextures.c",
+    "src/rtext.c",
+    "src/rglfw.c",
+};
+
+// GLFW's X11 build needs headers the host dev packages may not provide;
+// vendor/x11-compat carries the Xcursor header (libXcursor 1.2.3), and
+// vendor/x11-headers covers XInput2.h/shape.h/Xresource.h.
+
+pub fn addRaylib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Step.Compile {
+    const module = b.createModule(.{
+        .target = target,
+        .optimize = optimize,
+    });
+    const lib = b.addLibrary(.{
+        .name = "raylib",
+        .linkage = .static,
+        .root_module = module,
+    });
+    module.link_libc = true;
+    module.addIncludePath(b.path("vendor/raylib/src"));
+    module.addIncludePath(b.path("vendor/raylib/src/external/glfw/include"));
+    module.addIncludePath(b.path("vendor/x11-compat"));
+    module.addSystemIncludePath(b.path("vendor/x11-headers"));
+    module.addCSourceFiles(.{
+        .root = b.path("vendor/raylib"),
+        .files = &raylib_sources,
+        .flags = &.{
+            "-std=c99",
+            "-fno-strict-aliasing",
+            "-DPLATFORM_DESKTOP",
+            "-DPLATFORM_DESKTOP_GLFW",
+            "-DGRAPHICS_API_OPENGL_33",
+            "-D_GLFW_X11",
+            "-D_FORTIFY_SOURCE=0",
+        },
+    });
+    // Same set raylib's Makefile links on Linux desktop.
+    // Same set raylib's Makefile links on Linux desktop. The pinned glibc
+    // target suppresses Zig's implicit host library paths, so name them.
+    module.linkSystemLibrary("GL", .{});
+    module.linkSystemLibrary("X11", .{});
+    module.addLibraryPath(.{ .cwd_relative = "/usr/lib" });
+    return lib;
+}
+
+pub fn build(b: *std.Build) void {
+    const target = resolveTarget(b);
     const optimize = b.standardOptimizeOption(.{});
 
     const engine_mod = b.createModule(.{
@@ -34,4 +106,35 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run engine tests");
     const tests = b.addTest(.{ .root_module = engine_mod });
     test_step.dependOn(&b.addRunArtifact(tests).step);
+
+    // Vendored C++/C deps must always compile: pull their artifacts and run
+    // their own test suites as part of the engine test step.
+    const zjolt_dep = b.dependency("zjolt", .{ .target = target, .optimize = optimize });
+    _ = zjolt_dep.artifact("joltc");
+    test_step.dependOn(&zjolt_dep.builder.top_level_steps.get("test").?.step);
+
+    const zrecast_dep = b.dependency("zrecast", .{ .target = target, .optimize = optimize });
+    _ = zrecast_dep.artifact("zrecast");
+    test_step.dependOn(&zrecast_dep.builder.top_level_steps.get("test").?.step);
+
+    // Phase 0 renderer gate: raylib renders a triangle in a native window.
+    const raylib_lib = addRaylib(b, target, optimize);
+
+    const triangle_mod = b.createModule(.{
+        .root_source_file = b.path("src/triangle/main.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    triangle_mod.linkLibrary(raylib_lib);
+    // The system library path must also be set on linkers pulling the libs.
+    triangle_mod.addLibraryPath(.{ .cwd_relative = "/usr/lib" });
+    const triangle_exe = b.addExecutable(.{
+        .name = "fabula-triangle",
+        .root_module = triangle_mod,
+    });
+    b.installArtifact(triangle_exe);
+
+    const triangle_run = b.addRunArtifact(triangle_exe);
+    const run_triangle_step = b.step("run-triangle", "Run the native triangle gate app");
+    run_triangle_step.dependOn(&triangle_run.step);
 }

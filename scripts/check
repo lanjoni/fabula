@@ -1,6 +1,14 @@
 #!/bin/sh
 set -e
 cd "$(dirname "$0")/.."
-zig build test
-zig build -Doptimize=ReleaseSafe
+
+ZIG=tools/zig-mach/zig
+if [ ! -x "$ZIG" ]; then
+    echo "missing $ZIG; see tools/UPSTREAM to install it" >&2
+    exit 1
+fi
+
+"$ZIG" build test
+"$ZIG" build -Doptimize=ReleaseSafe
+./scripts/wasm
 echo "check ok"

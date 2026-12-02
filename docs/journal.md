@@ -59,5 +59,36 @@ Agents read this first; the latest entry is the current truth.
   boots and prints the Janet version. `scripts/check` runs tests +
   ReleaseSafe native build. Remaining Phase 0 gates: vendor Mach +
   zjolt + zrecast, wire emsdk/zig-cc wasm build, wasm triangle gate.
-- Roadmap updated with per-phase status; Phase 0 in progress (Janet
-  vendored, native build green; Mach/zjolt/zrecast + wasm gate open).
+- Phase 0 session 2 (2026-12-02) — renderer spike + pivot + wasm gate.
+  - Toolchain: mach nominated Zig 2026.4.10-mach (== 0.16.0-dev.3142) is now
+    the project compiler (tools/zig-mach, pinned tarball sha). Mach main
+    hard-requires it via mach_zig_version; stock 0.17.1 cannot build mach.
+    Glibc pinned to 2.38 in build.zig: host crt1.o (GCC 16, .sframe
+    relocations) breaks this linker otherwise.
+  - Mach spike: vendored mach@4be8e50 (== upstream main tip as of the
+    session) + 5 deps; native gate passed (Vulkan triangle, NVIDIA RTX 4080,
+    X11; intermittent Mach-core startup segfault observed ~1/8 runs upstream
+    too, not investigated). Wasm gate IMPOSSIBLE: sysgpu `.webgpu` backend
+    is a @compileError stub in current upstream, core has no wasm32 path.
+  - Pivot (pre-authorized in architecture.md/roadmap): renderer = raylib 6.2
+    + Emscripten 7.0.1. Gates passed: native triangle (GLFW/X11, GL 3.3) and
+    browser tab triangle (WebGL2 via SwiftShader in headless Chromium).
+    Mach vendor tree deleted. Game code must stay behind the renderer seam
+    so a future Mach/wgpu swap stays contained.
+  - Vendored raylib (src only), Xcursor 1.2.3 header (real one — GLFW's
+    XcursorImage gained a `delay` field; a guessed stub misreads pixels for
+    NULL), and hexops/x11-headers (XInput2.h etc. the host lacks).
+  - zjolt vendored (zig-gamedev/zphysics@1414dba, Jolt 5.3.1, JoltPhysicsC
+    v0.0.6; two small patches for this Zig: std.Thread.Mutex removed ->
+    local spinlock, refAllDeclsRecursive removed) and zrecast v0.1.1
+    (unpatched). Root `zig build test` runs both suites: 174/174.
+  - Wasm wiring: `scripts/wasm` = emcc builds raylib PLATFORM_WEB objects +
+    zig build-obj (wasm32-freestanding) for engine code, emcc links. Web
+    entry point must be exported as `__main_argc_argv` (callMain convention)
+    and raylib's synchronous web loop needs -sASYNCIFY (emscripten_sleep in
+    WindowShouldClose). Verified in headless Chromium (screenshot: red
+    triangle on sky-blue). scripts/check now = tests + ReleaseSafe native +
+    wasm build.
+  - Open for Phase 1+ (noted, not blockers): janet.c wasm build (engine boot
+    on web), netrepl WebSocket bridge on web, raylib_h.zig regen procedure
+    (translate-c, committed like janet_h.zig).

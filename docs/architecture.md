@@ -8,10 +8,10 @@ writes games on top of it and lives in the Janet REPL.
 
 | Layer | Choice | Notes |
 |---|---|---|
-| Language | Zig (latest stable at project start) | freeze version in `build.zig.zon`, upgrades are explicit sessions |
-| Renderer | Mach (WebGPU) | modern path; see "Renderer decision" below |
-| Physics | Jolt via `zjolt` shim | single-threaded config; SharedArrayBuffer policy deferred |
-| Pathfinding | Recast/Detour via `zrecast` shim (or K4leri Zig port) | upstream is stable, low drift risk |
+| Language | Mach nominated Zig 2026.4.10-mach | == 0.16.0-dev.3142; pinned tarball in `tools/UPSTREAM` |
+| Renderer | raylib 6.2 | OpenGL 3.3 native, WebGL2 web via Emscripten 7; see "Renderer decision" |
+| Physics | Jolt 5.3.1 via vendored `zjolt` (zig-gamedev/zphysics + JoltPhysicsC) | single-threaded config; SharedArrayBuffer policy deferred |
+| Pathfinding | Recast/Detour via vendored `zrecast` v0.1.1 | upstream is stable, low drift risk |
 | Scripting | Janet (amalgamated build, vendored) | netrepl server inside the engine |
 
 ## Principles
@@ -33,23 +33,31 @@ writes games on top of it and lives in the Janet REPL.
 6. **No filesystem assumptions.** Assets load through an asset-manager
    abstraction from day one so the wasm virtual-FS build stays trivial.
 
-## Renderer decision (Phase 0 gate)
+## Renderer decision (Phase 0 gate, closed)
 
-Mach renders a triangle natively AND in a browser tab before Phase 1 starts.
-If the web gate fails on Mach, fallback is raylib + Emscripten; pivot happens
-before any game-facing code exists.
+Phase 0 spiked Mach: the native triangle gate passed (Vulkan on Linux), but
+Mach main@4be8e50 — still the upstream tip as of 2026-12-02 — has no wasm
+story: sysgpu's `.webgpu` backend is a `@compileError` stub and mach core
+has no wasm32 path. The pre-authorized pivot fired: the renderer is
+**raylib 6.2 + Emscripten** (OpenGL 3.3 native; WebGL2 in the browser).
+Both gates passed: a native triangle (raylib/GLFW/X11) and the same app
+running in a browser tab (raylib PLATFORM_WEB, asm.js-free wasm). If Mach
+ever lands a wasm/WebGPU backend, the swap happens behind the engine's
+renderer seam — game code never calls raylib directly.
 
 ## Platforms
 
-- Native: Linux (primary), Windows, macOS via Mach backends.
-- Web: `wasm32` + browser WebGPU. Single-threaded Jolt. Assets preloaded
-  into `.data` bundle. COOP/COEP headers required if SharedArrayBuffer
-  is ever adopted.
+- Native: Linux (primary), Windows, macOS (raylib platform backends).
+- Web: wasm32 (zig objects + emsdk link, `scripts/wasm`). Single-threaded
+  Jolt. Assets bundled via Emscripten file system. COOP/COEP only if
+  SharedArrayBuffer/threads ever adopted. Web renderer is WebGL2
+  (Emscripten); no WebGPU dependency.
 
 ## Binary budget (CI-enforced)
 
 Wasm release build stays under an agreed ceiling (start at ~20 MB).
-Regressions fail CI. Dawn/Jolt bloat is the main risk and is tracked here.
+Regressions fail CI. Bloat risk is engine code plus vendored C (Janet,
+JoltC, Recast); raylib contributes a known, trimmable core. Tracked here.
 
 ## Rendering performance policy (adopted from feles-tales post-mortem)
 
@@ -110,6 +118,9 @@ materials) explicitly, never relying on the GC.
 - A netrepl server starts with the engine (TCP on native, WebSocket bridge
   on web). Live evaluation against a running game is a core feature.
 - `os/` and `net/` modules are stubbed or disabled on the wasm target.
+- On wasm, Zig code is compiled to objects (`wasm32-freestanding` via the
+  pinned zig) and linked by emcc; the web entry point is exported as
+  `__main_argc_argv` (see `src/triangle/main.zig`, `scripts/wasm`).
 
 ## Inputs
 

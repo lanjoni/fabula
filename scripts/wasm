@@ -1,0 +1,49 @@
+#!/bin/sh
+# Wasm build: emsdk (C side) + zig cc (Zig side), linked by emcc.
+# Output: zig-out/web/fabula-triangle.html
+set -e
+cd "$(dirname "$0")/.."
+
+ZIG=tools/zig-mach/zig
+EMSDK=tools/emsdk
+
+if [ ! -x "$ZIG" ]; then
+    echo "missing $ZIG; see tools/UPSTREAM to install it" >&2
+    exit 1
+fi
+if [ ! -f "$EMSDK/emsdk" ]; then
+    echo "missing $EMSDK; see tools/UPSTREAM to install it" >&2
+    exit 1
+fi
+
+# emsdk needs `activate 7.0.1` run once after install.
+. "$EMSDK/emsdk_env.sh" >/dev/null 2>&1
+
+R=vendor/raylib/src
+OUT=zig-out/web
+TMP=$OUT/tmp
+mkdir -p "$TMP"
+
+for f in rcore rshapes rtextures rtext; do
+    emcc "$R/$f.c" -c -o "$TMP/$f.o" \
+        -std=gnu99 -Os -fno-strict-aliasing \
+        -DPLATFORM_WEB -DGRAPHICS_API_OPENGL_ES2 \
+        -I"$R" -I"$R/external/glfw/include"
+done
+
+# Zig side: engine code as an emscripten-linkable object. The web entry
+# point is exported as __main_argc_argv; _main maps to it in the glue.
+"$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
+    src/triangle/main.zig -femit-bin="$TMP/main.o"
+
+emcc "$TMP"/*.o -o "$OUT/fabula-triangle.html" \
+    --shell-file "$R/minshell.html" \
+    -sEXPORTED_FUNCTIONS='["_main"]' \
+    -sALLOW_MEMORY_GROWTH=1 \
+    -sUSE_GLFW=3 \
+    -sASYNCIFY \
+    -sMAX_WEBGL_VERSION=2 \
+    -sEXPORTED_RUNTIME_METHODS=ccall \
+    -sEXPORT_ALL
+
+echo "wasm ok: $OUT/fabula-triangle.html"

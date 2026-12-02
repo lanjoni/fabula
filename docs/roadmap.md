@@ -4,22 +4,25 @@ Method: short supervised agent sessions. One milestone per session. A session
 ends with native build + wasm build + tests green, and `journal.md` updated.
 Failed sessions are reverted, not debugged forward.
 
-## Phase 0 — Skeleton (2–4 sessions)
+## Phase 0 — Skeleton (3 sessions) — COMPLETE
 
-Status: in progress — session 1 (2026-12-02) done: Janet 1.43.1 vendored
-and booting, native build + tests green (`scripts/check`). Open:
-Mach + zjolt + zrecast vendoring, emsdk/zig-cc wasm wiring, wasm gate.
+Status: complete (2026-12-02, sessions 1–2). Janet 1.43.1 vendored; raylib
+6.2 vendored after the Mach pivot; zjolt (Jolt 5.3.1) + zrecast vendored and
+tested (174/174); wasm build green (`scripts/wasm`); `scripts/check` runs
+tests + ReleaseSafe native + wasm.
 
 Acceptance gates:
 
-- [ ] `build.zig` compiles Mach, zjolt (vendored Jolt), zrecast (vendored
-      Recast/Detour), Janet amalgamated — all pinned, all committed
-- [ ] emsdk + `zig cc` wasm target wired; one wasm build script or flag
-- [ ] CI or local script: `zig build test` + native build + wasm build
-      (local script exists; wasm build not covered yet)
-- [ ] WASM BINARY GATE: Mach renders a triangle natively AND in a browser
-      tab (WebGPU). If this fails, pivot renderer to raylib + Emscripten
-      before anything game-facing is written.
+- [x] `build.zig` compiles raylib (vendored), zjolt (vendored Jolt), zrecast
+      (vendored Recast/Detour), Janet amalgamated — all pinned, all committed
+      (Mach spike: native compiled + native triangle passed; web gate
+      impossible → pivot, see journal 2026-12-02)
+- [x] emsdk + zig wasm target wired (`scripts/wasm`: zig objects + emcc link)
+- [x] local script: `zig build test` + native build + wasm build
+      (`scripts/check`)
+- [x] WASM BINARY GATE (pivoted renderer): raylib renders a triangle
+      natively (X11/OpenGL 3.3) AND in a browser tab (WebGL2, verified via
+      headless Chromium screenshot)
 
 ## Phase 1 — Renderer core (8–15 sessions)
 
