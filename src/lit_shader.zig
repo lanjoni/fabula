@@ -14,6 +14,11 @@ pub const Config = struct {
     ambient: [4]f32,
 };
 
+pub const Point = struct {
+    pos: [3]f32,
+    color: [4]f32, // rgb color, a intensity
+};
+
 // Values tuned against the three.js reference on the Crocotile fixture
 // (docs/journal.md, gltf-view session).
 pub const default_config: Config = .{
@@ -36,14 +41,17 @@ const vs_gl33 =
     \\in vec3 vertexNormal;
     \\in vec4 vertexColor;
     \\uniform mat4 mvp;
+    \\uniform mat4 matModel;
     \\uniform mat4 matNormal;
     \\out vec2 fragTexCoord;
     \\out vec4 fragColor;
     \\out vec3 fragNormal;
+    \\out vec3 fragPos;
     \\void main() {
     \\    fragTexCoord = vertexTexCoord;
     \\    fragColor = vertexColor;
     \\    fragNormal = vec3(matNormal * vec4(vertexNormal, 1.0));
+    \\    fragPos = vec3(matModel * vec4(vertexPosition, 1.0));
     \\    gl_Position = mvp * vec4(vertexPosition, 1.0);
     \\}
 ;
@@ -53,17 +61,30 @@ const fs_gl33 =
     \\in vec2 fragTexCoord;
     \\in vec4 fragColor;
     \\in vec3 fragNormal;
+    \\in vec3 fragPos;
     \\out vec4 finalColor;
     \\uniform sampler2D texture0;
     \\uniform vec4 colDiffuse;
     \\uniform vec3 lightDir;
     \\uniform vec4 lightColor;
     \\uniform vec4 ambient;
+    \\uniform vec3 pointPos[4];
+    \\uniform vec4 pointColor[4];
+    \\uniform float pointRange;
     \\void main() {
     \\    vec4 texelColor = texture(texture0, fragTexCoord);
     \\    if (texelColor.a < 0.01) discard;
     \\    float ndl = max(dot(normalize(fragNormal), normalize(lightDir)), 0.0);
-    \\    finalColor = texelColor * colDiffuse * fragColor * (ambient + lightColor * ndl);
+    \\    vec3 lit = ambient.rgb + lightColor.rgb * ndl;
+    \\    for (int i = 0; i < 4; i++) {
+    \\        vec3 L = pointPos[i] - fragPos;
+    \\        float d = length(L);
+    \\        float atten = max(0.0, 1.0 - d / pointRange);
+    \\        atten *= atten;
+    \\        float nl = max(dot(normalize(fragNormal), normalize(L)), 0.0);
+    \\        lit += pointColor[i].rgb * pointColor[i].a * nl * atten;
+    \\    }
+    \\    finalColor = texelColor * colDiffuse * fragColor * vec4(lit, 1.0);
     \\}
 ;
 
@@ -75,14 +96,17 @@ const vs_es2 =
     \\attribute vec3 vertexNormal;
     \\attribute vec4 vertexColor;
     \\uniform mat4 mvp;
+    \\uniform mat4 matModel;
     \\uniform mat4 matNormal;
     \\varying vec2 fragTexCoord;
     \\varying vec4 fragColor;
     \\varying vec3 fragNormal;
+    \\varying vec3 fragPos;
     \\void main() {
     \\    fragTexCoord = vertexTexCoord;
     \\    fragColor = vertexColor;
     \\    fragNormal = vec3(matNormal * vec4(vertexNormal, 1.0));
+    \\    fragPos = vec3(matModel * vec4(vertexPosition, 1.0));
     \\    gl_Position = mvp * vec4(vertexPosition, 1.0);
     \\}
 ;
@@ -93,16 +117,29 @@ const fs_es2 =
     \\varying vec2 fragTexCoord;
     \\varying vec4 fragColor;
     \\varying vec3 fragNormal;
+    \\varying vec3 fragPos;
     \\uniform sampler2D texture0;
     \\uniform vec4 colDiffuse;
     \\uniform vec3 lightDir;
     \\uniform vec4 lightColor;
     \\uniform vec4 ambient;
+    \\uniform vec3 pointPos[4];
+    \\uniform vec4 pointColor[4];
+    \\uniform float pointRange;
     \\void main() {
     \\    vec4 texelColor = texture2D(texture0, fragTexCoord);
     \\    if (texelColor.a < 0.01) discard;
     \\    float ndl = max(dot(normalize(fragNormal), normalize(lightDir)), 0.0);
-    \\    gl_FragColor = texelColor * colDiffuse * fragColor * (ambient + lightColor * ndl);
+    \\    vec3 lit = ambient.rgb + lightColor.rgb * ndl;
+    \\    for (int i = 0; i < 4; i++) {
+    \\        vec3 L = pointPos[i] - fragPos;
+    \\        float d = length(L);
+    \\        float atten = max(0.0, 1.0 - d / pointRange);
+    \\        atten *= atten;
+    \\        float nl = max(dot(normalize(fragNormal), normalize(L)), 0.0);
+    \\        lit += pointColor[i].rgb * pointColor[i].a * nl * atten;
+    \\    }
+    \\    gl_FragColor = texelColor * colDiffuse * fragColor * vec4(lit, 1.0);
     \\}
 ;
 
@@ -115,4 +152,27 @@ pub fn setConfig(shader: rl.Shader, cfg: Config) void {
     rl.SetShaderValue(shader, rl.GetShaderLocation(shader, "lightDir"), &cfg.dir, rl.SHADER_UNIFORM_VEC3);
     rl.SetShaderValue(shader, rl.GetShaderLocation(shader, "lightColor"), &cfg.light_color, rl.SHADER_UNIFORM_VEC4);
     rl.SetShaderValue(shader, rl.GetShaderLocation(shader, "ambient"), &cfg.ambient, rl.SHADER_UNIFORM_VEC4);
+    // Fixed-size uniform arrays: slot count never changes, so programs
+    // never recompile for lighting; unused slots keep intensity 0.
+    const pos_loc = rl.GetShaderLocation(shader, "pointPos");
+    const color_loc = rl.GetShaderLocation(shader, "pointColor");
+    if (pos_loc != -1) rl.SetShaderValueV(shader, pos_loc, &zero_points_pos, rl.SHADER_UNIFORM_VEC3, 4);
+    if (color_loc != -1) rl.SetShaderValueV(shader, color_loc, &zero_points_color, rl.SHADER_UNIFORM_VEC4, 4);
+}
+
+const zero_points_pos = [4][3]f32{ .{ 0, 0, 0 }, .{ 0, 0, 0 }, .{ 0, 0, 0 }, .{ 0, 0, 0 } };
+const zero_points_color = [4][4]f32{ .{ 0, 0, 0, 0 }, .{ 0, 0, 0, 0 }, .{ 0, 0, 0, 0 }, .{ 0, 0, 0, 0 } };
+
+// Per-frame light updates (e.g. moving lights) reuse the same locations.
+// range: world-space falloff distance, squared smooth falloff.
+pub fn setPoints(shader: rl.Shader, points: []const Point, range: f32) void {
+    var pos: [4][3]f32 = zero_points_pos;
+    var color: [4][4]f32 = zero_points_color;
+    for (points[0..@min(points.len, 4)], 0..) |p, i| {
+        pos[i] = p.pos;
+        color[i] = p.color;
+    }
+    rl.SetShaderValueV(shader, rl.GetShaderLocation(shader, "pointPos"), &pos, rl.SHADER_UNIFORM_VEC3, 4);
+    rl.SetShaderValueV(shader, rl.GetShaderLocation(shader, "pointColor"), &color, rl.SHADER_UNIFORM_VEC4, 4);
+    rl.SetShaderValue(shader, rl.GetShaderLocation(shader, "pointRange"), &range, rl.SHADER_UNIFORM_FLOAT);
 }

@@ -439,3 +439,53 @@ Agents read this first; the latest entry is the current truth.
   light policy budget (one directional, no shadow pass yet) lighting
   is effectively free here. dGPU comparison: human-run, rerun with
   FABULA_STATS=1 FABULA_MAXFPS=0 when curious.
+- Same-day addendum 3: moving point lights A/B. lit_shader gained four
+  fixed point-light uniform slots (pointPos/pointColor arrays + a shared
+  pointRange): the slot count never changes, so programs never recompile
+  for lighting; unused slots keep intensity 0. FABULA_LIGHTS=<0..4>
+  (batch-view) animates that many orbiting lights per frame. Bench
+  (uncapped, iGPU): 0 lights 0.781 vs 4 moving lights 0.785 ms/frame —
+  four MOVING point lights cost nothing measurable. Contrast with the
+  feles-tales/three.js fingerprint: dynamic lights there dragged shader
+  recompiles and per-light passes; the fixed-slot design + no shadow pass
+  for point/spot keeps it a few ALU ops per pixel.
+- Same-day addendum 4: real shadow mapping via the spotlight demo
+  (examples/shadow-boxes): dark ambient + faint moonlight room of 12
+  boxes, one moving warm spotlight orbiting toward the center, 1024^2
+  depth FBO, spot cone + slope-scaled bias comparison in the shared
+  spot shader. Technique notes earned by painful debug:
+  - Depth-only FBOs need a dummy color attachment on desktop GL
+    (draw buffer defaults to the missing COLOR_ATTACHMENT0 ->
+    incomplete FBO). Color cleared white is INVISIBLE as a debug
+    signal (the default shader also renders white); read back DEPTH.
+  - SetShaderValueTexture's batch sampler registration is wiped by
+    every batch flush (activeTextureId reset) — for textures bound to
+    shaders outside the material maps, bind manually:
+    glActiveTexture(GL_TEXTURE1) + glBindTexture + rlEnableShader +
+    glUniform1i. Unit 1 is never touched by raylib's batch.
+  - Raw-GL FBO depth readback must run INSIDE the framebuffer binding;
+    after DisableFramebuffer it reads the window's depth.
+  - A point's depth == its own sc.z ALWAYS, regardless of matrix
+    correctness (tautology) — self-consistency checks CANNOT validate
+    the compare matrix. Validate with a known off-axis corner: project
+    it, read the texel, expect the corner's own z (the ground reads the
+    occluder's depth instead when the matrices disagree).
+  - raymath is the matrix source of truth (src/raymath_h.zig, committed
+    translate-c like janet_h/raylib_h): my hand-rolled lookAt had
+    transposed rows (shadow displaced in light space). raymath acting
+    convention: acting element (row i, col j) = stored m[j*4+i];
+    MatrixMultiply(A,B) applies A first; raylib composes model-view-
+    projection with these same functions, and the shader compare of
+    lightVP * fragPos matches the depth pass by construction.
+  - NDC bias scales hyperbolically: 0.0035 in z_ndc was ~2 world units
+    of peter-panning at this range. Bias = small base (0.0009) x
+    slope term (1 - nl) x 3.
+  - Web: raylib's PLATFORM_WEB depth path falls back to a renderbuffer
+    (texDepth ext not exposed on web), which cannot attach as a
+    texture — the demo attaches depth as a renderbuffer instead and
+    sets shadowEnabled=0 (shadowless light, no broken frame). Depth
+    TEXTURE shadows on web are deferred to the raylib-web session.
+  - Perf: 12 draws + the 1024^2 shadow depth pass + 12 draws =
+    ~0.55-1.1 ms/frame uncapped (iGPU, oscillating with sweep phase);
+    moving spotlight + shadows are effectively free, shadow-caster
+    budget policy validated with data.

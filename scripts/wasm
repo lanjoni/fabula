@@ -70,7 +70,7 @@ emcc "$TMP/gltf-view.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" \
 
 "$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
     --dep raylib_h --dep camera --dep render_batch \
-    --dep lit_shader --dep render_stats --dep lighting \
+    --dep lit_shader --dep render_stats --dep lighting --dep em_alloc \
     -Mroot=examples/batch-view/main.zig \
     -Mcamera=src/camera.zig \
     --dep raylib_h -Mrender_batch=src/render_batch.zig \
@@ -78,6 +78,7 @@ emcc "$TMP/gltf-view.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" \
     --dep raylib_h -Mlit_shader=src/lit_shader.zig \
     -Mrender_stats=src/render_stats.zig \
     -Mlighting=src/lighting.zig \
+    -Mem_alloc=src/em_alloc.zig \
     -femit-bin="$TMP/batch-view.o"
 
 emcc "$TMP/batch-view.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" \
@@ -87,4 +88,19 @@ emcc "$TMP/batch-view.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" \
     --preload-file assets/test/croctile/waterfallGuide18.gltf@/waterfallGuide18.gltf \
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
 
-echo "wasm ok: $OUT/fabula-triangle.html $OUT/fabula-gltf-view.html $OUT/fabula-batch-view.html"
+"$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
+    --dep raylib_h --dep camera --dep render_stats --dep em_alloc --dep raymath \
+    -Mroot=examples/shadow-boxes/main.zig \
+    -Mraylib_h=src/raylib_h.zig -Mcamera=src/camera.zig \
+    -Mrender_stats=src/render_stats.zig \
+    -Mem_alloc=src/em_alloc.zig \
+    -Mraymath=src/raymath_h.zig \
+    -femit-bin="$TMP/shadow-boxes.o"
+
+emcc "$TMP/shadow-boxes.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" \
+    "$TMP/rtext.o" "$TMP/rmodels.o" \
+    -o "$OUT/fabula-shadow-boxes.html" \
+    --shell-file "$R/minshell.html" \
+    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
+
+echo "wasm ok: $OUT/fabula-triangle.html $OUT/fabula-gltf-view.html $OUT/fabula-batch-view.html $OUT/fabula-shadow-boxes.html"

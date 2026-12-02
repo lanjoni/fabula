@@ -154,6 +154,9 @@ pub fn build(b: *std.Build) void {
     const lighting_h_mod = b.createModule(.{
         .root_source_file = b.path("src/lighting.zig"),
     });
+    const em_alloc_h_mod = b.createModule(.{
+        .root_source_file = b.path("src/em_alloc.zig"),
+    });
 
     const triangle_mod = b.createModule(.{
         .root_source_file = b.path("examples/triangle/main.zig"),
@@ -215,6 +218,7 @@ pub fn build(b: *std.Build) void {
     batch_view_mod.addImport("lit_shader", lit_shader_h_mod);
     batch_view_mod.addImport("render_stats", render_stats_h_mod);
     batch_view_mod.addImport("lighting", lighting_h_mod);
+    batch_view_mod.addImport("em_alloc", em_alloc_h_mod);
     batch_view_mod.linkLibrary(raylib_lib);
     addHostLibPath(batch_view_mod, target);
     const batch_view_exe = b.addExecutable(.{
@@ -226,6 +230,33 @@ pub fn build(b: *std.Build) void {
     const batch_view_run = b.addRunArtifact(batch_view_exe);
     const run_batch_view_step = b.step("run-batch-view", "Run the native batching demo");
     run_batch_view_step.dependOn(&batch_view_run.step);
+
+    // Phase 1 follow-up: real shadow mapping (dark room of boxes under a
+    // moving spotlight with one shadow map).
+    const shadow_boxes_mod = b.createModule(.{
+        .root_source_file = b.path("examples/shadow-boxes/main.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    shadow_boxes_mod.addImport("raylib_h", raylib_h_mod);
+    shadow_boxes_mod.addImport("camera", camera_mod);
+    shadow_boxes_mod.addImport("render_stats", render_stats_h_mod);
+    shadow_boxes_mod.addImport("em_alloc", em_alloc_h_mod);
+    const raymath_h_mod = b.createModule(.{
+        .root_source_file = b.path("src/raymath_h.zig"),
+    });
+    shadow_boxes_mod.addImport("raymath", raymath_h_mod);
+    shadow_boxes_mod.linkLibrary(raylib_lib);
+    addHostLibPath(shadow_boxes_mod, target);
+    const shadow_boxes_exe = b.addExecutable(.{
+        .name = "fabula-shadow-boxes",
+        .root_module = shadow_boxes_mod,
+    });
+    b.installArtifact(shadow_boxes_exe);
+
+    const shadow_boxes_run = b.addRunArtifact(shadow_boxes_exe);
+    const run_shadow_boxes_step = b.step("run-shadow-boxes", "Run the native spotlight shadow demo");
+    run_shadow_boxes_step.dependOn(&shadow_boxes_run.step);
 
     // Phase 1 milestone: input as engine system. Native only — web
     // examples do not boot the Janet engine yet (docs/journal.md).

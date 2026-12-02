@@ -12,45 +12,9 @@ const camera_mod = @import("camera");
 const lit_shader = @import("lit_shader");
 const render_stats = @import("render_stats");
 const lighting = @import("lighting");
+const em_alloc = @import("em_alloc");
 
 extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
-extern fn malloc(size: usize) ?*anyopaque;
-extern fn realloc(ptr: ?*anyopaque, size: usize) ?*anyopaque;
-extern fn free(ptr: ?*anyopaque) void;
-
-// Emscripten's dlmalloc owns the wasm linear-memory heap; a Zig
-// page_allocator side-tracks it via memory.grow and corrupts views
-// (bufferData assert mid-upload on web), so allocate through malloc.
-const em_alloc_vtable: std.mem.Allocator.VTable = .{
-    .alloc = emAlloc,
-    .resize = emResize,
-    .remap = emRemap,
-    .free = emFree,
-};
-
-const em_allocator: std.mem.Allocator = .{ .ptr = undefined, .vtable = &em_alloc_vtable };
-
-fn emAlloc(_: *anyopaque, len: usize, alignment: std.mem.Alignment, _: usize) ?[*]u8 {
-    // malloc guarantees max_align_t; every alignment used here is smaller.
-    if (alignment.toByteUnits() > 16) return null;
-    return @ptrCast(malloc(@max(len, 1)) orelse return null);
-}
-
-fn emResize(_: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, _: usize) bool {
-    if (new_len <= memory.len) return true;
-    // No malloc_usable_size on wasm; realloc via remap handles growth.
-    _ = alignment;
-    return false;
-}
-
-fn emRemap(_: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, _: usize) ?[*]u8 {
-    if (alignment.toByteUnits() > 16) return null;
-    return @ptrCast(realloc(memory.ptr, @max(new_len, 1)) orelse return null);
-}
-
-fn emFree(_: *anyopaque, memory: []u8, _: std.mem.Alignment, _: usize) void {
-    free(memory.ptr);
-}
 
 // FABULA_MAXFPS=<n> overrides the 60 fps cap; 0 uncaps (raylib target 0).
 fn targetFps() c_int {
@@ -97,6 +61,14 @@ fn nativeShotArgs() ?Shot {
     return .{ .frames = frames, .path = text[comma + 1 ..] };
 }
 
+// FABULA_LIGHTS=<0..4> animates that many moving point lights
+// (shader slots are fixed; no program recompiles). Default 0.
+fn lightCount() usize {
+    const v = getenv("FABULA_LIGHTS") orelse return 0;
+    const n = std.fmt.parseInt(usize, std.mem.span(v), 10) catch 0;
+    return @min(n, 4);
+}
+
 fn v3(p: [3]f32) rl.Vector3 {
     return .{ .x = p[0], .y = p[1], .z = p[2] };
 }
@@ -112,7 +84,7 @@ fn f3(v: rl.Vector3) [3]f32 {
 const grid_side = 4; // 4x4 instances of the fixture = 528 objects
 
 fn run() !void {
-    const allocator = em_allocator;
+    const allocator = em_alloc.allocator;
     const shot = nativeShotArgs();
     const width: c_int = 960;
     const height: c_int = 600;
@@ -223,6 +195,14 @@ fn run() !void {
     if (lit.id == 0) return error.ShaderLoadFailed;
     defer rl.UnloadShader(lit);
     lit_shader.setConfig(lit, if (envFlag("FABULA_UNLIT")) lit_shader.unlit_config else lit_shader.default_config);
+
+    // Moving point lights for the shader-cost A/B (FABULA_LIGHTS=<0..4>).
+    const n_lights = lightCount();
+    var lights_buf: [4]lit_shader.Point = undefined;
+    {
+        var li2: usize = 0;
+        while (li2 < n_lights) : (li2 += 1) lights_buf[li2].color = .{ 1, 0.8, 0.4, 2.5 };
+    }
     var li: usize = 0;
     while (li < @as(usize, @intCast(model.materialCount))) : (li += 1) {
         view.materials[li].shader = lit;
@@ -249,6 +229,17 @@ fn run() !void {
         }
         orbit.zoom(rl.GetMouseWheelMove());
         cam.position = v3(orbit.position());
+
+        if (n_lights > 0) {
+            const t: f32 = @floatCast(rl.GetTime() * 0.9);
+            const radius: f32 = spacing * 1.5;
+            var li0: usize = 0;
+            while (li0 < n_lights) : (li0 += 1) {
+                const a = t + @as(f32, @floatFromInt(li0)) * std.math.pi * 2.0 / @as(f32, @floatFromInt(n_lights));
+                lights_buf[li0].pos = .{ radius * std.math.cos(a), spacing * 0.9, radius * std.math.sin(a) };
+            }
+            lit_shader.setPoints(lit, lights_buf[0..n_lights], spacing * 2.0);
+        }
 
         rl.BeginDrawing();
         defer rl.EndDrawing();
