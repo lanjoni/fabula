@@ -7,6 +7,12 @@
         .mach = .{
             .path = "vendor/mach",
         },
+        .zjolt = .{
+            .path = "vendor/zjolt",
+        },
+        .zrecast = .{
+            .path = "vendor/zrecast",
+        },
     },
     .paths = .{
         "build.zig",

@@ -58,6 +58,16 @@ pub fn build(b: *std.Build) void {
     const tests = b.addTest(.{ .root_module = engine_mod });
     test_step.dependOn(&b.addRunArtifact(tests).step);
 
+    // Vendored C++/C deps must always compile: pull their artifacts and run
+    // their own test suites as part of the engine test step.
+    const zjolt_dep = b.dependency("zjolt", .{ .target = target, .optimize = optimize });
+    _ = zjolt_dep.artifact("joltc");
+    test_step.dependOn(&zjolt_dep.builder.top_level_steps.get("test").?.step);
+
+    const zrecast_dep = b.dependency("zrecast", .{ .target = target, .optimize = optimize });
+    _ = zrecast_dep.artifact("zrecast");
+    test_step.dependOn(&zrecast_dep.builder.top_level_steps.get("test").?.step);
+
     // Phase 0 renderer gate: Mach renders a triangle in a native window.
     const mach_dep = b.dependency("mach", .{
         .target = target,

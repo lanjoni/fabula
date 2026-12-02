@@ -1,0 +1,20 @@
+# Upstream pins for vendored engine libraries.
+
+vendor/janet/  janet 1.43.1 amalgamation; see SHA256SUMS
+
+vendor/mach/   hexops/mach @ 4be8e50fc89a532878887dba002f590cc50d8e89
+               (main, 2026-05-22; requires mach nominated Zig 2026.4.10-mach)
+               Local patches:
+               - core/linux/{Wayland,X11}.zig: _FORTIFY_SOURCE=0 inside
+                 @cImport (upstream pattern from gfx/font/native/ft.zig);
+                 glibc fortify headers break translate-c in optimized builds
+
+vendor/zjolt/  zig-gamedev/zphysics @ 1414dba86b281f89d72f81a5936ab5d03c15b2b9
+               (2026-10-24; Jolt 5.3.1 via JoltPhysicsC v0.0.6)
+               Local patches for Zig 0.16.0-dev.3142 (mach nominated Zig):
+               - std.Thread.Mutex -> local blocking spinlock in zphysics.zig
+               - testing.refAllDeclsRecursive -> testing.refAllDecls
+
+vendor/zrecast/ pedronaugusto/zrecast @ d748632d5a30ec62631f2feed2eb11b0b289a065
+               (v0.1.1, 2026-09-04; vendored recastnavigation at 1.4.0)
+               No patches.
