@@ -108,3 +108,122 @@ Agents read this first; the latest entry is the current truth.
   Trunk/Branch/Top hierarchy, 16x "Tree Branch" for instancing), base
   tilemesh under "default". Phase 1 glTF loading validates against this
   file; Phase 5 extras->components maps against it.
+
+- Phase 1 session 1 (2026-12-02) — glTF loading milestone.
+
+- rmodels.c added to the raylib build (native + web bundles) — glTF loader
+  via the vendored cgltf; the atlas PNG / buffers of the fixture are data
+  URIs, so no external assets.
+- New example `examples/gltf-view`: window + orbital camera (mouse drag /
+  wheel via raylib CAMERA_ORBITAL) + `LoadModel` of the Crocotile fixture
+  `assets/test/croctile/waterfallGuide18.gltf`, auto-framed from merged
+  per-mesh bounding boxes. Verified visually: the full waterfall-guide
+  scene renders (native GL 3.3 screenshot, then browser WebGL2 screenshot
+  via headless Chromium + `--headless --timeout`, old headless mode; the
+  new headless mode never wrote a frame alongside ASYNCIFY).
+- Native screenshot mode for gates: `FABULA_SHOT=<frames>,<path>` env var
+  writes a screenshot after N frames and exits (libc getenv, no
+  std.process dependency — this Zig's args API needs std.log, whose
+  default logger pulls posix APIs that do not exist on wasm32-freestanding;
+  same reason main() must not return an error in wasm examples).
+- Wasm: fixture preloaded with `--preload-file`; os tag is freestanding,
+  so web paths are selected via `builtin.cpu.arch.isWasm()` (not
+  `.emscripten`). Viewer wasm ~0.75 MB (fixture included) + emscripten
+  runtime; budget fine.
+- Open for later Phase 1 sessions: 33 meshes = 33 draw calls (batching is
+  the next-but-one milestone), render/stats unimplemented, input
+  configurator (input/configure) still to be designed at the Janet layer.
+- Same session, follow-up fixes (user-flagged):
+  - glTF transparency bug: tree canopy vanishes from the front. Not an
+    export defect — the same fixture renders correctly in three.js.
+    Root cause: rlglInit enables backface culling globally and rmodels
+    ignores glTF doubleSided, so mirrored (CW-wound) leaf quads cull
+    away from one side. Example now toggles culling off around model
+    draws (rlDisable/EnableBackfaceCulling, declared extern; the fns are
+    in rlgl, not raylib.h). Engine-side fix belongs to the Phase 1
+    renderer milestone: track doubleSided per material at import.
+  - Camera: raylib CAMERA_ORBITAL ignores the mouse entirely (it
+    auto-orbits at 0.5 rad/s, wheel zoom only). Replaced with a small
+    explicit orbit (drag + wheel) in the example; the engine camera
+    should not lean on rcamera modes.
+  - Debug knobs for headless inspection: FABULA_CAM=<yaw>,<pitch>,<distMul>,
+    FABULA_WIRES=1 (geometry-only), FABULA_NOTEX=1 (white texture).
+  - Verification method worth keeping: render the fixture in three.js
+    via headless Chromium and diff against raylib — caught this in one
+    step after the atlas alpha forensics (binary 0/255, no semi texels).
+  - Follow-up fix #3 (user-flagged, tree look): raylib's default texture
+    filter is linear, and LoadTextureFromImage does not generate mipmaps;
+    on a binary-alpha pixel-art atlas, linear interpolation blends the
+    RGB of transparent texels into leaf pixels — colors absent from the
+    atlas (measured 0/12 of the top render colors matched), canopy read
+    thin with sky bleeding through the dither. Fix: point filtering on
+    loaded model textures (examples/gltf-view; now the default, opt out
+    with FABULA_LINEAR=1). Result: 12/12 top colors are exact atlas
+    texels; canopy density matches the three.js reference. Remaining
+    visual gap vs the reference is lighting (three.js standard material
+    with dir+ambient), not sampling — engine lighting is its own Phase 1
+    item. Engine policy to carry into the importer: pixel-art atlases
+    must default to point filtering (or premultiplied-alpha-aware
+    filtering) decided per asset, not raylib's global default.
+  - Follow-up: lighting added to the viewer (same session): raylib's
+    default shader is unlit, which made the tree canopy's dark under-
+    side texels read as holes against the bright sky (user flagged).
+    Added a compact directional+ambient shader (GLSL 330 desktop / 100
+    ES2 web; standard raylib uniform names, matNormal auto-set by
+    DrawMesh), applied to glTF materials at load. Compiles and lights
+    correctly on native and WebGL2. Tunables: dir/color/ambient consts
+    in examples/gltf-view; FABULA_UNLIT=1 for the flat look. At matched
+    camera angles ours now matches three.js structurally and tonally.
+- ROOT CAUSE of the tree saga found (2026-12-02, after long bisect):
+  atlas tile bleed. The old export had Tile Spacing 0 in Crocotile, so
+  leaf quads' UVs sat exactly on tile boundaries and NEAREST sampling
+  flipped to the neighboring (transparent) atlas tile -> moth-eaten
+  canopy. Proven by: plain-C raylib reproducing the Zig app exactly,
+  software rasterizer matching raylib, pixel-overlay showing three.js
+  has ~0 holes raylib doesn't, and finally a re-export (Tile Spacing >=1,
+  POT atlas, Merge Vertices -> 512x512, buffer 223KB->157KB) making the
+  torn canopy dense in plain raylib with no engine change. Fix applied:
+  assets/test/croctile/waterfallGuide18.gltf replaced with the new
+  export (same 33 nodes, same material/sampler). Engine policy carried
+  into Phase 5 importer notes: asset checklist = tile spacing in the
+  Crocotile export (1-2px), POT textures, Merge Vertices on; engine docs
+  should surface a clear error when sampling hits tile gutters.
+  Process note: bisect order (culling -> filtering -> mipmaps -> UV
+  loader fixes -> export settings) was slow because the tear pattern
+  looked renderer-side; the A/B with a matching-angle three.js render
+  plus pixel overlay was the decisive tool; plain C raylib bench
+  (compile against the cached libraylib.a) removed the Zig layer from
+  every experiment.
+  - SECOND half of the root cause (also user-flagged): transparent-texel
+    depth occlusion. raylib's default shader blends alpha and never
+    discards, so front canopy quads WRITE DEPTH on their alpha-0 texels
+    and occlude the leaf tier behind -> sky-through-canopy, tree reads
+    torn. three.js honors glTF alphaMode MASK via discard (transparent
+    texels never write depth) -> dense canopy, which is why the reference
+    viewer looked correct. Fix: our material shader discards
+    texelColor.a < alphaCutoff (0.01 as in the fixture; TODO: read it
+    from maps[MATERIAL_MAP_ALPHA] per material at import). Combined with
+    the new export (spacing+POT), canopy matches the reference.
+  - Viewer defaults after the full bisect: NEAREST filtering (pixel art;
+    trilinear/mips opt-in via FABULA_MIPS=1, they blur dither), MSAA 4x
+    on, light dir (0.28,0.55,0.9) color 0.9/amb 0.58. Earlier
+    'trilinear default' call was a mistake - reverted.
+  - Final cleanup: debug env knobs removed; viewer keeps only the
+    FABULA_SHOT headless gate mode. One regression found while cleaning:
+    a dropped rl.ClearBackground meant raylib cleared neither color nor
+    depth each frame -> moving the camera accumulated ghosted grid/scene
+    geometry (white wireframe mess). Restored; verified with old + new
+    fixtures: the alpha-discard fix alone resolves the torn canopy even
+    with the OLD zero-spacing export; the new export (POT 512, spacing,
+    merged verts) stays as the fixture for cleaner rendering.
+  - Fixture settled: back to the INITIAL waterfallGuide18.gltf (default
+    Crocotile export, zero tile spacing, 256x256) - with the alpha-discard
+    fix it renders correctly, and the team wants default Crocotile output
+    validated rather than optimized exports. Spacing/POT/Merge-Vertices
+    stay documented as OPTIONAL future optimizations (they shrink the
+    buffer 30% and enable mip filtering), not requirements. Also removed
+    accidentally committed empty err.log from the Phase 0 wasm commit.
+- Gates: scripts/check green after follow-up fixes (tests, native
+  ReleaseSafe, wasm bundles incl. the culling fix).
+- Gates: zig build test (jolt 174/174 suites included), native
+  ReleaseSafe, wasm build — all green (scripts/check).
