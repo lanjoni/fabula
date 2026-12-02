@@ -55,9 +55,11 @@ Acceptance gates:
 
 Phase 1 status: complete (2026-12-02, sessions on this date). Open
 leftovers are recorded in docs/journal.md and belong to Phase 2+: engine
-boot on wasm (no example boots Janet on web yet), real shadow-map
-rasterization for the budgeted directional light, and the cosmetic
-WebGL `vertexAttribPointer` noise in raylib's ES2 batch path.
+boot on wasm (no example boots Janet on web yet), engine-side adoption
+of the spotlight shadow-map technique (the demo in examples/shadow-boxes
+proves it natively; depth-texture shadows on web deferred to the
+raylib-web session), and the cosmetic WebGL `vertexAttribPointer` noise
+in raylib's ES2 batch path.
 
 ## Phase 2 — Physics (6–10 sessions)
 
