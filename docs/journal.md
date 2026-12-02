@@ -339,3 +339,7 @@ Agents read this first; the latest entry is the current truth.
   the established void-main + catch-@panic pattern; note Chromium's
   --screenshot finally captured the triangle canvas this time (3.3 KB),
   so web gate flakiness above is --timeout/canvas-timing dependent.
+- Same-day addendum: user-measured uncapped batch-view at ~1200 fps
+  (RTX 4080, iGPU run above was 187) — frame budget < 1 ms for the
+  528-object / 2-draw-call level; strong headroom against the
+  draw-call-explosion fingerprint that killed feles-tales perf.
