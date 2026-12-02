@@ -152,6 +152,9 @@ fn run() !void {
         rl.DrawText("fabula input demo: WASD move, G grid, right-mouse fire", 10, 10, 18, rl.DARKGREEN);
 
         frames += 1;
+        // Protocol: just-pressed flags clear at end of frame, after the
+        // update callbacks.
+        e.input.endFrame();
         if (shot) |s| {
             if (frames >= s.frames) {
                 rl.TakeScreenshot(s.path.ptr);
