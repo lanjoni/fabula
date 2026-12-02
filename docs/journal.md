@@ -285,3 +285,103 @@ Agents read this first; the latest entry is the current truth.
   - wasm job: scripts/wasm had #!/bin/sh, and emsdk_env.sh is
     documented bash/zsh/ksh — dash on ubuntu broke PATH setting
     silently. Shebang switched to #!/usr/bin/env bash.
+- Phase 1 (2026-12-02) — static geometry batching milestone.
+  - `src/render_batch.zig` rewritten around a real import API: `batch()`
+    stable-sorts sources by material, bakes per-source translation offsets
+    into vertices, splits a material into repeated u16-index chunks when
+    the vertex total exceeds the index space (chunk = one extra draw
+    call), and errors on oversized single meshes and out-of-range
+    indices. The old `merge()` is gone. `freeBatchMesh` takes `*Batch`
+    and nulls the pointers: GPU upload frees the CPU copies mid-flow, and
+    examples free batches while an errdefer is still armed.
+  - Found while adding the batch tests: the old `merge` tests passed on
+    ALIASED data. `quadWith`'s `&[_]f32{...}` comptime const arrays dedup
+    into one global per call site, so every source mesh held the last
+    call's values (the old assertions were consistent with the aliasing,
+    not with distinct quads). Test fixtures now allocate per call. Also:
+    render_batch tests had never run — `engine.zig` now imports the
+    module so `zig build test` covers it (189 -> 196 tests).
+  - `examples/batch-view`: loads the Crocotile fixture, lays a 4x4 grid
+    of instances (16 x 33 meshes = 528 objects, the ~500-object level),
+    bakes via render_batch, assembles one raylib `Model` over the
+    fixture materials, uploads once, draws with the shared lit/discard
+    shader. Acceptance measured at startup (native log): 528 objects ->
+    2 batches = 2 draw calls/frame (chunk split at the u16 cap; 85152
+    verts), 28384 tris. Native screenshot verified visually.
+  - build.zig: exactly ONE raylib_h module instance now (a source file
+    may root only one module per compilation — input-demo's
+    engine-imported raylib_h vs its own root import collided into "file
+    exists in modules 'raylib_h' and 'raylib_h0'" the moment engine
+    started importing render_batch).
+  - scripts/wasm: fabula-batch-view.html bundle (deps raylib_h, camera,
+    render_batch). The startup stats print is native-only
+    (std.debug.print on wasm32-freestanding); the in-frame label carries
+    the numbers on web.
+  - Web verification note: this machine's headless chromium does init
+    WebGL2, but `--screenshot` never captures an ASYNCIFY canvas frame —
+    the previously validated gltf-view bundle shows the same black shot,
+    so it is environmental, not a regression. Console logs prove the web
+    loop: WebGL 2.0 context init + 34 VAO mesh uploads (fixture + 2
+    baked batches). Worth fixing the browser gate tooling later.
+  - Gates: zig build test (196 tests), ReleaseSafe native, wasm bundles,
+    scripts/check — all green; input-demo and gltf-view screens
+    re-verified unchanged.
+- Same-day follow-up (user-flagged): FPS readout + unlock knob in all
+  examples. Every example now shows an "FPS: n" label under its title and
+  reads FABULA_MAXFPS (<n> replaces the 60 cap, 0 = uncapped; web stays
+  browser-rAF-capped regardless). Uncapped batch-view measures ~187 fps
+  with the 528-object baked level (NVIDIA-host Mesa RPL-S iGPU), the
+  first live pre-render/stats perf data point for the batching decision.
+  Re-confirm: main() must not return an error in wasm examples — triangle
+  gained its first fallible op (FPS label bufPrintZ), which non-emptied
+  run()'s error set and pulled std.log -> Io.Threaded -> posix into the
+  wasm32-freestanding object (getrandom/IOV_MAX compile errors). Fixed by
+  the established void-main + catch-@panic pattern; note Chromium's
+  --screenshot finally captured the triangle canvas this time (3.3 KB),
+  so web gate flakiness above is --timeout/canvas-timing dependent.
+- Same-day addendum: user-measured uncapped batch-view at ~1200 fps
+  (RTX 4080, iGPU run above was 187) — frame budget < 1 ms for the
+  528-object / 2-draw-call level; strong headroom against the
+  draw-call-explosion fingerprint that killed feles-tales perf.
+- Same-day addendum 2: prime-run + uncapped measures ~3-5k fps on the RTX
+  4080 Laptop (oscillating number is GetFPS's recent-frame-time average
+  under near-zero load + DVFS; ms/frame ~0.2-0.33). Future render/stats
+  should report ms/frame instead of an integer fps for this regime.
+- Same-day addendum 3: mini bench run by the agent (ReleaseSafe binaries,
+  FABULA_MAXFPS=0, wall-clock over two frame counts, linear fit separating
+  startup from per-frame cost; 2 reps, second reported here):
+  steady fps / ms-frame / one-time startup: batch-view 1239/0.807/165ms
+  (iGPU Mesa RPL-S), gltf-view 1980/0.505/170ms, input-demo 3256/0.307/155ms;
+  batch-view 4678/0.214/211ms (RTX 4080 Laptop), gltf-view 5530/0.181/206ms,
+  input-demo 4554/0.220/172ms. Notes: startup includes window+context,
+  glTF load, bake and shader compile; the dGPU deltas match the CPU-side
+  submission story (2 draw calls) more than GPU workload; the batched
+  528-object level costs ~0.3 ms/frame more than the 33-mesh viewer on
+  iGPU (2x vertex data, still a single submission batch). Method: linear
+  fit of wall time over frame counts, better than single-shot wall time
+  (don't measure startup as frame cost) and steady enough for a fun bench;
+  render/stats remains the proper instrument.
+- Same-day addendum 4 (user asked for the wasm side; found one real bug):
+  CORRECTION to addendum on the earlier "34 VAO lines prove the web loop":
+  those raylib ES2 logs say "VBO:" not "VAO:", and the count was ~9
+  uploads followed by an abort — the wasm batch-view was NEVER correct.
+  - Bug: the example allocated Zig-side with std.heap.page_allocator,
+    which drives memory.grow directly; emscripten's dlmalloc owns the
+    same linear memory, so heap watermarks desync and WebGL bufferData
+    asserts ("srcOffset + length too large") mid-upload of the big merged
+    mesh. Fix: allocate through emscripten's malloc via a small
+    hand-rolled Allocator vtable around extern malloc/realloc/free (the
+    std c_allocator and -lc both flip freestanding's entry convention and
+    collide with the required __main_argc_argv export). Same allocator is
+    correct on native (malloc via libc).
+  - Wasm batch-view now renders the full 528-object scene in headless
+    Chromium (screenshot verified; the canvas capture ALSO worked this
+    time). Headless shows ~8 fps: hidden-page timer throttling plus
+    SwiftShader software rasterizer — environment artifact, not engine;
+    in a real browser raylib's 60 fps target caps it.
+  - Cosmetic: per-frame WebGL "vertexAttribPointer/enableVertexAttribArray:
+    index out of range" — raylib's default shader never queries
+    vertexNormal (defaultShaderLocs stays -1) and the non-VAO ES2 batch
+    path binds it without a -1 guard (VAO is what keeps desktop quiet).
+    Calls are ignored by GL; result is correct. Worth an engine-side
+    shader-locations fix in the raylib upgrade session.

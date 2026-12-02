@@ -12,6 +12,13 @@ const rl = @import("raylib_h");
 const eng = @import("engine");
 
 extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
+extern fn rlDrawRenderBatchActive() void;
+
+// FABULA_MAXFPS=<n> overrides the 60 fps cap; 0 uncaps (raylib target 0).
+fn targetFps() c_int {
+    const v = getenv("FABULA_MAXFPS") orelse return 60;
+    return std.fmt.parseInt(c_int, std.mem.span(v), 10) catch 60;
+}
 
 // raylib key codes: W/S/A/D, G (grid toggle). Fire = right mouse button
 // (1) or gamepad axis 5 (right trigger) — gamepad maps configured
@@ -56,7 +63,7 @@ fn run() !void {
 
     rl.InitWindow(960, 600, "fabula input demo");
     defer rl.CloseWindow();
-    rl.SetTargetFPS(60);
+    rl.SetTargetFPS(targetFps());
 
     const cam = rl.Camera{
         .position = .{ .x = 0, .y = 14, .z = 16 },
@@ -150,6 +157,9 @@ fn run() !void {
         rl.DrawCubeWires(cube, 1, 1, 1, rl.BLACK);
         rl.EndMode3D();
         rl.DrawText("fabula input demo: WASD move, G grid, right-mouse fire", 10, 10, 18, rl.DARKGREEN);
+        var fps_buf: [16]u8 = undefined;
+        const fps = try std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{rl.GetFPS()});
+        rl.DrawText(fps.ptr, 10, 34, 18, rl.DARKGREEN);
 
         frames += 1;
         // Protocol: just-pressed flags clear at end of frame, after the
@@ -157,6 +167,9 @@ fn run() !void {
         e.input.endFrame();
         if (shot) |s| {
             if (frames >= s.frames) {
+                // The 2D label quads still sit in raylib's render batch
+                // (EndDrawing flushes them too late for the read).
+                rlDrawRenderBatchActive();
                 rl.TakeScreenshot(s.path.ptr);
                 break;
             }

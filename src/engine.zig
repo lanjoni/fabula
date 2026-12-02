@@ -7,6 +7,7 @@ pub const input = @import("input.zig");
 pub const input_api = @import("input_api.zig");
 pub const camera = @import("camera.zig");
 pub const systems = @import("systems.zig");
+pub const render_batch = @import("render_batch.zig");
 
 // Keep all engine-module decls (and their tests) compiled into the test
 // build even when unreferenced.
