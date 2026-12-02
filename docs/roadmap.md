@@ -32,11 +32,11 @@ Acceptance gates:
       `pressed?`/`just-pressed?` from protocol), no raw keys in apps
 - [ ] Camera as engine system: app-level orbit code above moves into
       the engine with a default camera API
-- Minimal ECS (entity store, transforms)
-- **Static geometry batching**: level meshes merged per material at
-  import; acceptance: a ~500-object test level imports to <20 draw calls
-- Light budget defaults (one shadow-caster) + `(render/stats)` cfuns
-- wasm target keeps working through every milestone
+- [ ] Minimal ECS (entity store, transforms)
+- [ ] **Static geometry batching**: level meshes merged per material at
+      import; acceptance: a ~500-object test level imports to <20 draw calls
+- [ ] Light budget defaults (one shadow-caster) + `(render/stats)` cfuns
+- [ ] wasm target keeps working through every milestone
 
 ## Phase 2 — Physics (6–10 sessions)
 
