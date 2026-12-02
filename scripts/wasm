@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Wasm build: emsdk (C side) + zig cc (Zig side), linked by emcc.
 # Outputs: zig-out/web/fabula-triangle.html (Phase 0 gate) and
 # zig-out/web/fabula-gltf-view.html (glTF fixture, Phase 1).

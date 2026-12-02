@@ -275,3 +275,13 @@ Agents read this first; the latest entry is the current truth.
   cached emsdk 7.0.1. Local lint fix rode
   along: three files (render_batch, engine, input) were not fmt-clean
   since their commits; formatting only, gates re-run green.
+- CI first-run repairs (2026-12-02, from the runner logs; note github
+  was mid-outage for Actions at the time, but both failures were real):
+  - native job: build.zig hardcoded /usr/lib as the only lib search
+    path (implicit host paths suppressed by the pinned glibc target);
+    Debian/Ubuntu runners keep GL/X11 in /usr/lib/x86_64-linux-gnu.
+    Added addHostLibPath(module, target) adding /usr/lib plus the
+    multiarch dirs (aarch64 variant included); unknown dirs harmless.
+  - wasm job: scripts/wasm had #!/bin/sh, and emsdk_env.sh is
+    documented bash/zsh/ksh — dash on ubuntu broke PATH setting
+    silently. Shebang switched to #!/usr/bin/env bash.
