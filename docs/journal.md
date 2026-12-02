@@ -343,3 +343,7 @@ Agents read this first; the latest entry is the current truth.
   (RTX 4080, iGPU run above was 187) — frame budget < 1 ms for the
   528-object / 2-draw-call level; strong headroom against the
   draw-call-explosion fingerprint that killed feles-tales perf.
+- Same-day addendum 2: prime-run + uncapped measures ~3-5k fps on the RTX
+  4080 Laptop (oscillating number is GetFPS's recent-frame-time average
+  under near-zero load + DVFS; ms/frame ~0.2-0.33). Future render/stats
+  should report ms/frame instead of an integer fps for this regime.
