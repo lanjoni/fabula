@@ -9,6 +9,9 @@ const std = @import("std");
 const rl = @import("raylib_h");
 const rb = @import("render_batch");
 const camera_mod = @import("camera");
+const lit_shader = @import("lit_shader");
+const render_stats = @import("render_stats");
+const lighting = @import("lighting");
 
 extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
 extern fn malloc(size: usize) ?*anyopaque;
@@ -55,6 +58,12 @@ fn targetFps() c_int {
     return std.fmt.parseInt(c_int, std.mem.span(v), 10) catch 60;
 }
 
+// FABULA_UNLIT=1 compares against the lit default (flat texture colors).
+fn unlit() bool {
+    const v = getenv("FABULA_UNLIT") orelse return false;
+    return std.mem.eql(u8, std.mem.span(v), "1");
+}
+
 // rlgl state fns are compiled into raylib but not declared in raylib.h.
 extern fn rlDisableBackfaceCulling() void;
 extern fn rlEnableBackfaceCulling() void;
@@ -97,88 +106,7 @@ fn f3(v: rl.Vector3) [3]f32 {
 
 // Same directional+ambient+alpha-discard shader as the glTF viewer; see
 // docs/journal.md for the transparent-texel depth occlusion story.
-const lit_vs_gl33 =
-    \\#version 330
-    \\in vec3 vertexPosition;
-    \\in vec2 vertexTexCoord;
-    \\in vec3 vertexNormal;
-    \\in vec4 vertexColor;
-    \\uniform mat4 mvp;
-    \\uniform mat4 matNormal;
-    \\out vec2 fragTexCoord;
-    \\out vec4 fragColor;
-    \\out vec3 fragNormal;
-    \\void main() {
-    \\    fragTexCoord = vertexTexCoord;
-    \\    fragColor = vertexColor;
-    \\    fragNormal = vec3(matNormal * vec4(vertexNormal, 1.0));
-    \\    gl_Position = mvp * vec4(vertexPosition, 1.0);
-    \\}
-;
-
-const lit_fs_gl33 =
-    \\#version 330
-    \\in vec2 fragTexCoord;
-    \\in vec4 fragColor;
-    \\in vec3 fragNormal;
-    \\out vec4 finalColor;
-    \\uniform sampler2D texture0;
-    \\uniform vec4 colDiffuse;
-    \\uniform vec3 lightDir;
-    \\uniform vec4 lightColor;
-    \\uniform vec4 ambient;
-    \\void main() {
-    \\    vec4 texelColor = texture(texture0, fragTexCoord);
-    \\    if (texelColor.a < 0.01) discard;
-    \\    float ndl = max(dot(normalize(fragNormal), normalize(lightDir)), 0.0);
-    \\    finalColor = texelColor * colDiffuse * fragColor * (ambient + lightColor * ndl);
-    \\}
-;
-
-const lit_vs_es2 =
-    \\#version 100
-    \\precision highp float;
-    \\attribute vec3 vertexPosition;
-    \\attribute vec2 vertexTexCoord;
-    \\attribute vec3 vertexNormal;
-    \\attribute vec4 vertexColor;
-    \\uniform mat4 mvp;
-    \\uniform mat4 matNormal;
-    \\varying vec2 fragTexCoord;
-    \\varying vec4 fragColor;
-    \\varying vec3 fragNormal;
-    \\void main() {
-    \\    fragTexCoord = vertexTexCoord;
-    \\    fragColor = vertexColor;
-    \\    fragNormal = vec3(matNormal * vec4(vertexNormal, 1.0));
-    \\    gl_Position = mvp * vec4(vertexPosition, 1.0);
-    \\}
-;
-
-const lit_fs_es2 =
-    \\#version 100
-    \\precision highp float;
-    \\varying vec2 fragTexCoord;
-    \\varying vec4 fragColor;
-    \\varying vec3 fragNormal;
-    \\uniform sampler2D texture0;
-    \\uniform vec4 colDiffuse;
-    \\uniform vec3 lightDir;
-    \\uniform vec4 lightColor;
-    \\uniform vec4 ambient;
-    \\void main() {
-    \\    vec4 texelColor = texture2D(texture0, fragTexCoord);
-    \\    if (texelColor.a < 0.01) discard;
-    \\    float ndl = max(dot(normalize(fragNormal), normalize(lightDir)), 0.0);
-    \\    gl_FragColor = texelColor * colDiffuse * fragColor * (ambient + lightColor * ndl);
-    \\}
-;
-
-fn litShader() rl.Shader {
-    if (@import("builtin").cpu.arch.isWasm())
-        return rl.LoadShaderFromMemory(lit_vs_es2.ptr, lit_fs_es2.ptr);
-    return rl.LoadShaderFromMemory(lit_vs_gl33.ptr, lit_fs_gl33.ptr);
-}
+// Shared copy now lives in src/lit_shader.zig.
 
 const grid_side = 4; // 4x4 instances of the fixture = 528 objects
 
@@ -256,6 +184,15 @@ fn run() !void {
         rb.countTriangles(batches),
     });
 
+    // Engine render policy modules: the light budget rig tracks the
+    // default one-shadow-caster directional; stats back render/stats.
+    var rig = lighting.Rig{};
+    if (rig.add(.{ .kind = .directional, .casts_shadow = true }).warning) |w| {
+        if (!@import("builtin").cpu.arch.isWasm()) std.debug.print("light budget: {s}\n", .{@tagName(w)});
+    }
+    var stats = render_stats.State{};
+    stats.setMeshes(@intCast(batches.len));
+
     // Upload each batch and assemble one Model over the fixture materials.
     const meshes = try allocator.alloc(rl.Mesh, batches.len);
     defer allocator.free(meshes);
@@ -281,15 +218,10 @@ fn run() !void {
         .meshMaterial = mesh_material.ptr,
     };
 
-    const lit = litShader();
+    const lit = lit_shader.load();
     if (lit.id == 0) return error.ShaderLoadFailed;
     defer rl.UnloadShader(lit);
-    const dir = [3]f32{ 0.28, 0.55, 0.9 };
-    const color = [4]f32{ 0.9, 0.88, 0.84, 1.0 };
-    const amb = [4]f32{ 0.58, 0.59, 0.61, 1.0 };
-    rl.SetShaderValue(lit, rl.GetShaderLocation(lit, "lightDir"), &dir, rl.SHADER_UNIFORM_VEC3);
-    rl.SetShaderValue(lit, rl.GetShaderLocation(lit, "lightColor"), &color, rl.SHADER_UNIFORM_VEC4);
-    rl.SetShaderValue(lit, rl.GetShaderLocation(lit, "ambient"), &amb, rl.SHADER_UNIFORM_VEC4);
+    lit_shader.setConfig(lit, if (unlit()) lit_shader.unlit_config else lit_shader.default_config);
     var li: usize = 0;
     while (li < @as(usize, @intCast(model.materialCount))) : (li += 1) {
         view.materials[li].shader = lit;
@@ -309,6 +241,7 @@ fn run() !void {
 
     var frames: usize = 0;
     while (!rl.WindowShouldClose()) {
+        stats.beginFrame();
         if (rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT)) {
             const d = rl.GetMouseDelta();
             orbit.rotate(d.x, d.y);
@@ -325,7 +258,13 @@ fn run() !void {
         // mirrored leaf quads (CW winding) vanish under backface culling.
         rlDisableBackfaceCulling();
         rl.BeginMode3D(cam);
-        rl.DrawModel(view, .{ .x = 0, .y = 0, .z = 0 }, 1.0, rl.WHITE);
+        // Same per-mesh expansion DrawModel does; every batch mesh is
+        // one draw call, recorded for render/stats (the grid is debug
+        // geometry, not counted).
+        for (meshes, mesh_material) |*mesh, mat| {
+            rl.DrawMesh(mesh.*, view.materials[@intCast(mat)], view.transform);
+            stats.recordMesh(@intCast(mesh.triangleCount));
+        }
         rl.DrawGrid(20, spacing);
         rl.EndMode3D();
         rlEnableBackfaceCulling();
@@ -337,6 +276,7 @@ fn run() !void {
         const fps = try std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{rl.GetFPS()});
         rl.DrawText(fps.ptr, 10, 34, 18, rl.DARKGREEN);
 
+        stats.endFrame(@intCast(rl.GetFPS()));
         frames += 1;
         if (shot) |s| {
             if (frames >= s.frames) {

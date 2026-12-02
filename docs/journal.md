@@ -385,3 +385,40 @@ Agents read this first; the latest entry is the current truth.
     path binds it without a -1 guard (VAO is what keeps desktop quiet).
     Calls are ignored by GL; result is correct. Worth an engine-side
     shader-locations fix in the raylib upgrade session.
+- Phase 1 (2026-12-02) — light budget defaults + (render/stats) cfuns;
+  Phase 1 checklist complete.
+  - `src/lighting.zig`: budget policy as a pure tested module — default
+    budget = 1 shadow-caster + 4 non-shadow point/spot (ambient free).
+    Floors not ceilings: over-budget lights are still admitted; the
+    violation warning latches (once per kind per rig) instead of
+    spamming per frame. Shadow-map rasterization for the directional is
+    NOT in this session — the budget slot is tracked and validated; the
+    shadow pass lands with the engine render system (Phase 2+).
+  - `src/render_stats.zig` (+ `render_stats_api.zig`): the render/stats
+    cfun. State is fed by the app's render adapter (input's pattern):
+    beginFrame/recordMesh(tris)/setMeshes(n)/endFrame(fps); endFrame
+    publishes the snapshot the Janet side reads. Examples now draw
+    per-mesh (DrawModel's own expansion) so every scene draw is counted;
+    the debug grid is excluded. Snapshot survives until the next
+    endFrame so repl queries between frames are stale-but-valid.
+  - Janet C-API gotcha worth keeping: intern the struct keys
+    (janet_ckeywordv) BEFORE janet_struct_begin. Interning can allocate
+    and a GC there sweeps the still-unrooted half-built struct
+    (segfault inside janet_struct_put; bit me in the first test run).
+  - Engine wiring: Engine.boot now owns input + render_stats states and
+    registers both cfun sets; shutdown clears both.
+  - `src/lit_shader.zig`: the directional+ambient+alpha-discard GLSL
+    (gl33 + es2 pairs) and its uniform upload moved out of the two
+    examples into the engine — same bytes, fewer copies to keep in sync.
+  - Comparison knob: FABULA_UNLIT=1 runs the same shader with light
+    zeroed and ambient white (unlit_config) — clean lit/unlit A/B
+    because discard/MSAA/camera are unchanged. Native for now (web
+    would need the var baked at build time).
+  - Wasm: bundles rebuilt green (gltf-view 753909 B, batch-view
+    794557 B of the 20 MB budget). Web GLTF viewer screenshot verified
+    via headless Chromium; the batch-view headless capture stayed
+    flaky, but the human opened the bundle in a real browser and it
+    renders (528 objects -> 2 draw calls, rAF-capped 59 fps) — same
+    environmental headless issue as recorded earlier.
+  - Gates: zig build test 203/203 (zjolt+zaprecast suites included),
+    ReleaseSafe native, wasm build, scripts/check — all green.

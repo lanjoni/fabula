@@ -53,8 +53,12 @@ emcc "$TMP/triangle.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" "$TMP/
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
 
 "$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
-    --dep raylib_h --dep camera -Mroot=examples/gltf-view/main.zig \
+    --dep raylib_h --dep camera --dep lit_shader --dep render_stats --dep lighting \
+    -Mroot=examples/gltf-view/main.zig \
     -Mraylib_h=src/raylib_h.zig -Mcamera=src/camera.zig \
+    --dep raylib_h -Mlit_shader=src/lit_shader.zig \
+    -Mrender_stats=src/render_stats.zig \
+    -Mlighting=src/lighting.zig \
     -femit-bin="$TMP/gltf-view.o"
 
 emcc "$TMP/gltf-view.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" \
@@ -66,10 +70,14 @@ emcc "$TMP/gltf-view.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" \
 
 "$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
     --dep raylib_h --dep camera --dep render_batch \
+    --dep lit_shader --dep render_stats --dep lighting \
     -Mroot=examples/batch-view/main.zig \
     -Mcamera=src/camera.zig \
     --dep raylib_h -Mrender_batch=src/render_batch.zig \
     -Mraylib_h=src/raylib_h.zig \
+    --dep raylib_h -Mlit_shader=src/lit_shader.zig \
+    -Mrender_stats=src/render_stats.zig \
+    -Mlighting=src/lighting.zig \
     -femit-bin="$TMP/batch-view.o"
 
 emcc "$TMP/batch-view.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" \

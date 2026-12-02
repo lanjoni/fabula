@@ -1,10 +1,14 @@
 // Phase 1 milestone: window, input, camera, glTF mesh loading.
 // Loads the Crocotile test fixture and displays it with a drag/wheel
-// orbit camera under simple directional+ambient lighting.
+// orbit camera under the engine lit shader (lit_shader) and the default
+// light budget rig (lighting). Feed render_stats to back render/stats.
 // Headless verification: FABULA_SHOT=<frames>,<path.png> screenshots
 // after N frames and exits.
 const std = @import("std");
 const rl = @import("raylib_h");
+const lit_shader = @import("lit_shader");
+const render_stats = @import("render_stats");
+const lighting = @import("lighting");
 
 extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
 
@@ -12,6 +16,12 @@ extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
 fn targetFps() c_int {
     const v = getenv("FABULA_MAXFPS") orelse return 60;
     return std.fmt.parseInt(c_int, std.mem.span(v), 10) catch 60;
+}
+
+// FABULA_UNLIT=1 compares against the lit default (flat texture colors).
+fn unlit() bool {
+    const v = getenv("FABULA_UNLIT") orelse return false;
+    return std.mem.eql(u8, std.mem.span(v), "1");
 }
 
 // rlgl state fns are compiled into raylib but not declared in raylib.h.
@@ -63,6 +73,8 @@ fn f3(v: rl.Vector3) [3]f32 {
 // discard, transparent texels still write depth and occlude the foliage
 // tier behind them. Standard uniform/attribute names so raylib auto-fills
 // the matrix/sampler locations. Web links as ES2 (WebGL2), desktop GL 3.3.
+//
+// Moved to src/lit_shader.zig so the engine and examples share one copy.
 const lit_vs_gl33 =
     \\#version 330
     \\in vec3 vertexPosition;
@@ -158,6 +170,15 @@ fn run() !void {
 
     rl.SetTargetFPS(targetFps());
 
+    // Light budget policy (architecture.md): one shadow-casting
+    // directional by default; ambient is free. Shadow-map rasterization
+    // lands with the engine render system; the budget is tracked now.
+    var rig = lighting.Rig{};
+    if (rig.add(.{ .kind = .directional, .casts_shadow = true }).warning) |w| {
+        if (!@import("builtin").cpu.arch.isWasm()) std.debug.print("light budget: {s}\n", .{@tagName(w)});
+    }
+    var stats = render_stats.State{};
+
     // Compiled as wasm32-freestanding on web (os tag is not .emscripten);
     // the model is preloaded at the FS root by scripts/wasm.
     const model_path: [*:0]const u8 =
@@ -166,19 +187,15 @@ fn run() !void {
     if (!rl.IsModelValid(model)) return error.ModelLoadFailed;
     defer rl.UnloadModel(model);
 
-    const lit = litShader();
+    const lit = lit_shader.load();
     if (lit.id == 0) return error.ShaderLoadFailed;
     defer rl.UnloadShader(lit);
-    const dir = [3]f32{ 0.28, 0.55, 0.9 };
-    const color = [4]f32{ 0.9, 0.88, 0.84, 1.0 };
-    const amb = [4]f32{ 0.58, 0.59, 0.61, 1.0 };
-    rl.SetShaderValue(lit, rl.GetShaderLocation(lit, "lightDir"), &dir, rl.SHADER_UNIFORM_VEC3);
-    rl.SetShaderValue(lit, rl.GetShaderLocation(lit, "lightColor"), &color, rl.SHADER_UNIFORM_VEC4);
-    rl.SetShaderValue(lit, rl.GetShaderLocation(lit, "ambient"), &amb, rl.SHADER_UNIFORM_VEC4);
+    lit_shader.setConfig(lit, if (unlit()) lit_shader.unlit_config else lit_shader.default_config);
     var mi: usize = 0;
     while (mi < @as(usize, @intCast(model.materialCount))) : (mi += 1) {
         model.materials[mi].shader = lit;
     }
+    stats.setMeshes(@intCast(model.meshCount));
 
     // Frame the whole scene: merge per-mesh bounds, orbit around the center.
     var min = rl.Vector3{ .x = std.math.floatMax(f32), .y = std.math.floatMax(f32), .z = std.math.floatMax(f32) };
@@ -212,6 +229,7 @@ fn run() !void {
 
     var frames: usize = 0;
     while (!rl.WindowShouldClose()) {
+        stats.beginFrame();
         if (rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT)) {
             const d = rl.GetMouseDelta();
             orbit.rotate(d.x, d.y);
@@ -228,7 +246,16 @@ fn run() !void {
         // mirrored leaf quads (CW winding) vanish under backface culling.
         rlDisableBackfaceCulling();
         rl.BeginMode3D(camera);
-        rl.DrawModel(model, .{ .x = 0, .y = 0, .z = 0 }, 1.0, rl.WHITE);
+        // DrawModel expands to one DrawMesh per mesh; expand it here to
+        // feed render/stats per draw (the grid is debug geometry, not
+        // counted).
+        const ident = rl.Matrix{ .m0 = 1, .m5 = 1, .m10 = 1, .m15 = 1 };
+        var smi: usize = 0;
+        while (smi < @as(usize, @intCast(model.meshCount))) : (smi += 1) {
+            const mat = model.materials[@intCast(model.meshMaterial[smi])];
+            rl.DrawMesh(model.meshes[smi], mat, ident);
+            stats.recordMesh(@intCast(model.meshes[smi].triangleCount));
+        }
         rl.DrawGrid(20, size / 10.0);
         rl.EndMode3D();
         rlEnableBackfaceCulling();
@@ -238,6 +265,7 @@ fn run() !void {
         const fps = try std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{rl.GetFPS()});
         rl.DrawText(fps.ptr, 10, 34, 18, rl.DARKGREEN);
 
+        stats.endFrame(@intCast(rl.GetFPS()));
         frames += 1;
         if (shot) |s| {
             if (frames >= s.frames) {

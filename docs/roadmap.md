@@ -45,8 +45,19 @@ Acceptance gates:
       import; acceptance: a ~500-object test level imports to <20 draw calls
       (2026-12-02; `src/render_batch.zig` + `examples/batch-view`: 528
       objects bake to 2 batches = 2 draw calls/frame, native + wasm)
-- [ ] Light budget defaults (one shadow-caster) + `(render/stats)` cfuns
-- [ ] wasm target keeps working through every milestone
+- [x] Light budget defaults (one shadow-caster) + `(render/stats)` cfuns
+      (2026-12-02; `src/lighting.zig` budget with warn-once, `render_stats`
+      + `render_stats_api` cfun, `lit_shader.zig` shared; `FABULA_UNLIT=1`
+      knob for the lit/unlit A/B; wasm verified in-browser by the human)
+- [x] wasm target keeps working through every milestone — bundles rebuilt
+      green at every session; final Phase 1 check: batch-view in a real
+      browser at the rAF-capped 59 fps (2026-12-02)
+
+Phase 1 status: complete (2026-12-02, sessions on this date). Open
+leftovers are recorded in docs/journal.md and belong to Phase 2+: engine
+boot on wasm (no example boots Janet on web yet), real shadow-map
+rasterization for the budgeted directional light, and the cosmetic
+WebGL `vertexAttribPointer` noise in raylib's ES2 batch path.
 
 ## Phase 2 — Physics (6–10 sessions)
 

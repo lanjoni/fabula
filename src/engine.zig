@@ -5,6 +5,9 @@ const c = @import("janet_h.zig");
 pub const ecs = @import("ecs.zig");
 pub const input = @import("input.zig");
 pub const input_api = @import("input_api.zig");
+pub const render_stats = @import("render_stats.zig");
+pub const render_stats_api = @import("render_stats_api.zig");
+pub const lighting = @import("lighting.zig");
 pub const camera = @import("camera.zig");
 pub const systems = @import("systems.zig");
 pub const render_batch = @import("render_batch.zig");
@@ -19,8 +22,9 @@ pub const Error = error{ JanetInitFailed, EvalFailed, OutOfMemory };
 
 pub const Engine = struct {
     env: [*c]c.JanetTable,
-    // Owned by the engine; cfuns reach it through input_api.
+    // Owned by the engine; cfuns reach them through *_api.
     input: *input.State,
+    render: *render_stats.State,
 
     pub fn boot() Error!Engine {
         if (c.janet_init() != 0) return error.JanetInitFailed;
@@ -28,14 +32,19 @@ pub const Engine = struct {
         const env = c.janet_core_env(null) orelse return error.JanetInitFailed;
         const st = std.heap.c_allocator.create(input.State) catch return error.OutOfMemory;
         st.* = input.State.init(std.heap.c_allocator);
+        const rs = std.heap.c_allocator.create(render_stats.State) catch return error.OutOfMemory;
+        rs.* = .{};
         input_api.register(env, st);
-        return .{ .env = env, .input = st };
+        render_stats_api.register(env, rs);
+        return .{ .env = env, .input = st, .render = rs };
     }
 
     pub fn shutdown(self: Engine) void {
         input_api.clearRegistered(self.input);
         self.input.deinit();
         std.heap.c_allocator.destroy(self.input);
+        render_stats_api.clearRegistered(self.render);
+        std.heap.c_allocator.destroy(self.render);
         c.janet_deinit();
     }
 
@@ -82,6 +91,28 @@ test "input cfuns configure bindings and query actions" {
     engine.input.endFrame();
     const after = try engine.eval("(input/just-pressed? :forward)");
     try std.testing.expectEqual(@as(c_int, 0), c.janet_truthy(after));
+}
+
+test "render cfun returns the last published frame snapshot" {
+    const engine = try Engine.boot();
+    defer engine.shutdown();
+
+    const empty = try engine.eval("(length (render/stats))");
+    try std.testing.expectEqual(@as(c_int, 4), c.janet_unwrap_integer(empty));
+
+    engine.render.setMeshes(2);
+    engine.render.beginFrame();
+    engine.render.recordMesh(85152);
+    // Pre-publication queries see the previous (empty) snapshot.
+    const before = try engine.eval("((render/stats) :draw-calls)");
+    try std.testing.expectEqual(@as(c_int, 0), c.janet_unwrap_integer(before));
+    engine.render.endFrame(1239);
+
+    const stats = try engine.eval("(render/stats)");
+    try std.testing.expectEqual(@as(c_int, 1239), c.janet_unwrap_integer(c.janet_get(stats, c.janet_ckeywordv("fps"))));
+    try std.testing.expectEqual(@as(c_int, 1), c.janet_unwrap_integer(c.janet_get(stats, c.janet_ckeywordv("draw-calls"))));
+    try std.testing.expectEqual(@as(c_int, 85152), c.janet_unwrap_integer(c.janet_get(stats, c.janet_ckeywordv("triangles"))));
+    try std.testing.expectEqual(@as(c_int, 2), c.janet_unwrap_integer(c.janet_get(stats, c.janet_ckeywordv("meshes"))));
 }
 
 test "input cfuns reject invalid configs and unknown actions" {
