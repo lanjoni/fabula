@@ -65,6 +65,8 @@ path.
 - Jolt init (single-threaded), body create/destroy, entity<->body sync
 - Raycast, character controller
 - Determinism notes documented (fixed timestep)
+- Shadow rendering: de-risking spike (option A, gltf-view) then engine
+  adoption — toggle-scoped per the notes below
 
 ### Shadow rendering (design captured 2026-12-02, pending slot)
 
@@ -86,7 +88,8 @@ scenes see zero behavior or frame-cost change until a scene opts in:
   with the lit shader's alpha-discard semantics — the one unproven
   wrinkle (transparent texels must discard in the shadow pass too, or
   the canopy self-shadows wrongly). Candidate host: examples/gltf-view.
-  Moves over from Phase 1's deferred leftovers.
+- [ ] Engine adoption behind the toggle structure above (per-light
+  `cast_shadows`, runtime knob, zero-cost off-path).
 
 ## Phase 3 — Navigation (5–8 sessions)
 
