@@ -75,14 +75,18 @@ pub fn addRaylib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
 
 // Explicit library paths for the pinned-glibc native target. Also adds
 // the distribution multiarch dir (Debian/Ubuntu), which /usr/lib alone
-// misses; unknown dirs in the search list are harmless.
+// misses; skipped when absent (e.g. Arch puts everything in /usr/lib).
 fn addHostLibPath(module: *std.Build.Module, target: std.Build.ResolvedTarget) void {
+    const b = module.owner;
     module.addLibraryPath(.{ .cwd_relative = "/usr/lib" });
-    module.addLibraryPath(.{ .cwd_relative = "/usr/lib/x86_64-linux-gnu" });
-    module.addLibraryPath(.{ .cwd_relative = "/lib/x86_64-linux-gnu" });
-    if (target.result.cpu.arch == .aarch64) {
-        module.addLibraryPath(.{ .cwd_relative = "/usr/lib/aarch64-linux-gnu" });
-        module.addLibraryPath(.{ .cwd_relative = "/lib/aarch64-linux-gnu" });
+    const extra_dirs = if (target.result.cpu.arch == .aarch64)
+        [_][]const u8{ "/usr/lib/aarch64-linux-gnu", "/lib/aarch64-linux-gnu" }
+    else
+        [_][]const u8{ "/usr/lib/x86_64-linux-gnu", "/lib/x86_64-linux-gnu" };
+    for (extra_dirs) |dir| {
+        if (std.Io.Dir.accessAbsolute(b.graph.io, dir, .{})) |_| {
+            module.addLibraryPath(.{ .cwd_relative = dir });
+        } else |_| {}
     }
 }
 
