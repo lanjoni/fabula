@@ -68,6 +68,27 @@ in raylib's ES2 batch path.
 - Raycast, character controller
 - Determinism notes documented (fixed timestep)
 
+### Shadow rendering (design captured 2026-12-02, pending slot)
+
+The light budget's shadow-caster slot grows an actual render pass
+(supersedes "deferred" notes above). Agreed toggle structure so existing
+scenes see zero behavior or frame-cost change until a scene opts in:
+
+- Per-light `cast_shadows` flag (script-visible): budgeted directional
+  defaults to off; point/spot stay no-shadow unless flagged (matches the
+  floors-not-ceiling policy).
+- Runtime knob `FABULA_SHADOWS=0` (web: baked at build time) skips the
+  pass and sets `shadowEnabled = 0` in the shader — identical output and
+  frame cost to today.
+- Shader term uses the fixed-slot pattern (uniforms always present, no
+  recompiles); unbound sampler or disabled flag evaluates to `lit`.
+- The pass belongs to the render system (adapters may not need new calls
+  if the engine drives the shadow pass when a caster is enabled).
+- De-risking spike first (option A): shadow-map over real glTF data with
+  the lit shader's alpha-discard semantics — the one unproven wrinkle
+  (transparent texels must discard in the shadow pass too, or the canopy
+  self-shadows wrongly). Candidate host: examples/gltf-view.
+
 ## Phase 3 — Navigation (5–8 sessions)
 
 - Navmesh bake from level meshes, Detour path query
