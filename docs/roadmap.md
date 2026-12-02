@@ -56,17 +56,9 @@ Acceptance gates:
 Phase 1 status: complete (2026-12-02, sessions on this date). Open
 leftovers are recorded in docs/journal.md and belong to Phase 2+: engine
 boot on wasm (no example boots Janet on web yet), engine-side adoption of
-the shadow-map technique (see the Phase 2 "Shadow rendering" notes), and
-the cosmetic WebGL `vertexAttribPointer` noise in raylib's ES2 batch path.
-
-Open TODOs for Phase 1 scope:
-
-- [ ] De-risking spike (option A): cast shadows over the glTF fixture in
-      examples/gltf-view using the examples/shadowmap technique — first
-      shadow pass over real glTF data with the lit shader's alpha-discard
-      semantics (transparent texels must discard in the shadow pass too,
-      or the canopy self-shadows wrongly). Feeds the Phase 2 engine
-      adoption; see the Phase 2 "Shadow rendering" notes.
+the shadow-map technique (moved to the Phase 2 "Shadow rendering" notes),
+and the cosmetic WebGL `vertexAttribPointer` noise in raylib's ES2 batch
+path.
 
 ## Phase 2 — Physics (6–10 sessions)
 
@@ -90,10 +82,11 @@ scenes see zero behavior or frame-cost change until a scene opts in:
   recompiles); unbound sampler or disabled flag evaluates to `lit`.
 - The pass belongs to the render system (adapters may not need new calls
   if the engine drives the shadow pass when a caster is enabled).
-- De-risking spike first (option A): shadow-map over real glTF data with
-  the lit shader's alpha-discard semantics — the one unproven wrinkle
-  (transparent texels must discard in the shadow pass too, or the canopy
-  self-shadows wrongly). Candidate host: examples/gltf-view.
+- [ ] De-risking spike first (option A): shadow-map over real glTF data
+  with the lit shader's alpha-discard semantics — the one unproven
+  wrinkle (transparent texels must discard in the shadow pass too, or
+  the canopy self-shadows wrongly). Candidate host: examples/gltf-view.
+  Moves over from Phase 1's deferred leftovers.
 
 ## Phase 3 — Navigation (5–8 sessions)
 
