@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Wasm build: emsdk (C side) + zig cc (Zig side), linked by emcc.
-# Outputs: zig-out/web/fabula-triangle.html (Phase 0 gate) and
-# zig-out/web/fabula-gltf-view.html (glTF fixture, Phase 1).
+# Outputs: zig-out/web/fabula-triangle.html (Phase 0 gate),
+# zig-out/web/fabula-gltf-view.html (glTF fixture, Phase 1) and
+# zig-out/web/fabula-batch-view.html (batching demo, Phase 1).
 set -e
 cd "$(dirname "$0")/.."
 
@@ -63,4 +64,19 @@ emcc "$TMP/gltf-view.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" \
     --preload-file assets/test/croctile/waterfallGuide18.gltf@/waterfallGuide18.gltf \
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
 
-echo "wasm ok: $OUT/fabula-triangle.html $OUT/fabula-gltf-view.html"
+"$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
+    --dep raylib_h --dep camera --dep render_batch \
+    -Mroot=examples/batch-view/main.zig \
+    -Mcamera=src/camera.zig \
+    --dep raylib_h -Mrender_batch=src/render_batch.zig \
+    -Mraylib_h=src/raylib_h.zig \
+    -femit-bin="$TMP/batch-view.o"
+
+emcc "$TMP/batch-view.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" \
+    "$TMP/rtext.o" "$TMP/rmodels.o" \
+    -o "$OUT/fabula-batch-view.html" \
+    --shell-file "$R/minshell.html" \
+    --preload-file assets/test/croctile/waterfallGuide18.gltf@/waterfallGuide18.gltf \
+    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
+
+echo "wasm ok: $OUT/fabula-triangle.html $OUT/fabula-gltf-view.html $OUT/fabula-batch-view.html"

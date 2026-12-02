@@ -41,8 +41,10 @@ Acceptance gates:
       (2026-12-02; cfuns in `src/input_api.zig`, systems startup graph in
       `src/systems.zig`, demo in `examples/input-demo`; engine boot on
       wasm still pending, so the demo is native-only)
-- [ ] **Static geometry batching**: level meshes merged per material at
+- [x] **Static geometry batching**: level meshes merged per material at
       import; acceptance: a ~500-object test level imports to <20 draw calls
+      (2026-12-02; `src/render_batch.zig` + `examples/batch-view`: 528
+      objects bake to 2 batches = 2 draw calls/frame, native + wasm)
 - [ ] Light budget defaults (one shadow-caster) + `(render/stats)` cfuns
 - [ ] wasm target keeps working through every milestone
 

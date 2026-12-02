@@ -285,3 +285,44 @@ Agents read this first; the latest entry is the current truth.
   - wasm job: scripts/wasm had #!/bin/sh, and emsdk_env.sh is
     documented bash/zsh/ksh — dash on ubuntu broke PATH setting
     silently. Shebang switched to #!/usr/bin/env bash.
+- Phase 1 (2026-12-02) — static geometry batching milestone.
+  - `src/render_batch.zig` rewritten around a real import API: `batch()`
+    stable-sorts sources by material, bakes per-source translation offsets
+    into vertices, splits a material into repeated u16-index chunks when
+    the vertex total exceeds the index space (chunk = one extra draw
+    call), and errors on oversized single meshes and out-of-range
+    indices. The old `merge()` is gone. `freeBatchMesh` takes `*Batch`
+    and nulls the pointers: GPU upload frees the CPU copies mid-flow, and
+    examples free batches while an errdefer is still armed.
+  - Found while adding the batch tests: the old `merge` tests passed on
+    ALIASED data. `quadWith`'s `&[_]f32{...}` comptime const arrays dedup
+    into one global per call site, so every source mesh held the last
+    call's values (the old assertions were consistent with the aliasing,
+    not with distinct quads). Test fixtures now allocate per call. Also:
+    render_batch tests had never run — `engine.zig` now imports the
+    module so `zig build test` covers it (189 -> 196 tests).
+  - `examples/batch-view`: loads the Crocotile fixture, lays a 4x4 grid
+    of instances (16 x 33 meshes = 528 objects, the ~500-object level),
+    bakes via render_batch, assembles one raylib `Model` over the
+    fixture materials, uploads once, draws with the shared lit/discard
+    shader. Acceptance measured at startup (native log): 528 objects ->
+    2 batches = 2 draw calls/frame (chunk split at the u16 cap; 85152
+    verts), 28384 tris. Native screenshot verified visually.
+  - build.zig: exactly ONE raylib_h module instance now (a source file
+    may root only one module per compilation — input-demo's
+    engine-imported raylib_h vs its own root import collided into "file
+    exists in modules 'raylib_h' and 'raylib_h0'" the moment engine
+    started importing render_batch).
+  - scripts/wasm: fabula-batch-view.html bundle (deps raylib_h, camera,
+    render_batch). The startup stats print is native-only
+    (std.debug.print on wasm32-freestanding); the in-frame label carries
+    the numbers on web.
+  - Web verification note: this machine's headless chromium does init
+    WebGL2, but `--screenshot` never captures an ASYNCIFY canvas frame —
+    the previously validated gltf-view bundle shows the same black shot,
+    so it is environmental, not a regression. Console logs prove the web
+    loop: WebGL 2.0 context init + 34 VAO mesh uploads (fixture + 2
+    baked batches). Worth fixing the browser gate tooling later.
+  - Gates: zig build test (196 tests), ReleaseSafe native, wasm bundles,
+    scripts/check — all green; input-demo and gltf-view screens
+    re-verified unchanged.

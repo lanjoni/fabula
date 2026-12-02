@@ -154,8 +154,7 @@ fn run() !void {
     // Compiled as wasm32-freestanding on web (os tag is not .emscripten);
     // the model is preloaded at the FS root by scripts/wasm.
     const model_path: [*:0]const u8 =
-        if (@import("builtin").cpu.arch.isWasm()) "waterfallGuide18.gltf"
-        else "assets/test/croctile/waterfallGuide18.gltf";
+        if (@import("builtin").cpu.arch.isWasm()) "waterfallGuide18.gltf" else "assets/test/croctile/waterfallGuide18.gltf";
     const model = rl.LoadModel(model_path);
     if (!rl.IsModelValid(model)) return error.ModelLoadFailed;
     defer rl.UnloadModel(model);

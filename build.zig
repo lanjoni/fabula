@@ -96,13 +96,16 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
+    // One raylib_h module instance for the whole build: a file may root
+    // only one module per compilation, so duplicate instances collide.
+    const raylib_h_mod = b.createModule(.{
+        .root_source_file = b.path("src/raylib_h.zig"),
+    });
     engine_mod.addIncludePath(b.path("vendor/janet"));
     engine_mod.addCSourceFile(.{ .file = b.path("vendor/janet/janet.c"), .flags = &.{} });
     // render_batch needs the raylib C declarations (no linking; only
     // buffer math runs in tests). The examples link the raylib lib.
-    engine_mod.addImport("raylib_h", b.createModule(.{
-        .root_source_file = b.path("src/raylib_h.zig"),
-    }));
+    engine_mod.addImport("raylib_h", raylib_h_mod);
 
     const exe = b.addExecutable(.{
         .name = "fabula",
@@ -138,9 +141,6 @@ pub fn build(b: *std.Build) void {
 
     // Phase 0 renderer gate: raylib renders a triangle in a native window.
     const raylib_lib = addRaylib(b, target, optimize);
-    const raylib_h_mod = b.createModule(.{
-        .root_source_file = b.path("src/raylib_h.zig"),
-    });
     const camera_mod = b.createModule(.{
         .root_source_file = b.path("src/camera.zig"),
     });
@@ -184,6 +184,32 @@ pub fn build(b: *std.Build) void {
     const gltf_view_run = b.addRunArtifact(gltf_view_exe);
     const run_gltf_view_step = b.step("run-gltf-view", "Run the native glTF viewer");
     run_gltf_view_step.dependOn(&gltf_view_run.step);
+
+    // Phase 1 milestone: static geometry batching — a 528-object level
+    // baked into one mesh per material via render_batch.
+    const render_batch_h_mod = b.createModule(.{
+        .root_source_file = b.path("src/render_batch.zig"),
+    });
+    render_batch_h_mod.addImport("raylib_h", raylib_h_mod);
+    const batch_view_mod = b.createModule(.{
+        .root_source_file = b.path("examples/batch-view/main.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    batch_view_mod.addImport("raylib_h", raylib_h_mod);
+    batch_view_mod.addImport("camera", camera_mod);
+    batch_view_mod.addImport("render_batch", render_batch_h_mod);
+    batch_view_mod.linkLibrary(raylib_lib);
+    addHostLibPath(batch_view_mod, target);
+    const batch_view_exe = b.addExecutable(.{
+        .name = "fabula-batch-view",
+        .root_module = batch_view_mod,
+    });
+    b.installArtifact(batch_view_exe);
+
+    const batch_view_run = b.addRunArtifact(batch_view_exe);
+    const run_batch_view_step = b.step("run-batch-view", "Run the native batching demo");
+    run_batch_view_step.dependOn(&batch_view_run.step);
 
     // Phase 1 milestone: input as engine system. Native only — web
     // examples do not boot the Janet engine yet (docs/journal.md).
