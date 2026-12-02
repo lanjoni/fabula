@@ -2,7 +2,7 @@
 set -e
 cd "$(dirname "$0")/.."
 
-ZIG=tools/zig-mach/zig
+ZIG=tools/zig/zig
 if [ ! -x "$ZIG" ]; then
     echo "missing $ZIG; see tools/UPSTREAM to install it" >&2
     exit 1

@@ -92,3 +92,10 @@ Agents read this first; the latest entry is the current truth.
   - Open for Phase 1+ (noted, not blockers): janet.c wasm build (engine boot
     on web), netrepl WebSocket bridge on web, raylib_h.zig regen procedure
     (translate-c, committed like janet_h.zig).
+- Post-Phase 0 housekeeping (2026-12-02): gate apps moved to `examples/`
+  (Mach-style layout; Phase 1 adds mesh/stats demos there). Canonical raylib
+  bindings are `src/raylib_h.zig` (translate-c of the pinned raylib.h,
+  regenerating like janet_h.zig when raylib is upgraded). Toolchain dir
+  renamed tools/zig-mach -> tools/zig so the language name does not inherit
+  the dropped engine; the version's "mach" comes from ziglang's nominated
+  nightlies scheme, not from any dependency.
