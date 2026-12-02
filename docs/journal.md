@@ -347,3 +347,17 @@ Agents read this first; the latest entry is the current truth.
   4080 Laptop (oscillating number is GetFPS's recent-frame-time average
   under near-zero load + DVFS; ms/frame ~0.2-0.33). Future render/stats
   should report ms/frame instead of an integer fps for this regime.
+- Same-day addendum 3: mini bench run by the agent (ReleaseSafe binaries,
+  FABULA_MAXFPS=0, wall-clock over two frame counts, linear fit separating
+  startup from per-frame cost; 2 reps, second reported here):
+  steady fps / ms-frame / one-time startup: batch-view 1239/0.807/165ms
+  (iGPU Mesa RPL-S), gltf-view 1980/0.505/170ms, input-demo 3256/0.307/155ms;
+  batch-view 4678/0.214/211ms (RTX 4080 Laptop), gltf-view 5530/0.181/206ms,
+  input-demo 4554/0.220/172ms. Notes: startup includes window+context,
+  glTF load, bake and shader compile; the dGPU deltas match the CPU-side
+  submission story (2 draw calls) more than GPU workload; the batched
+  528-object level costs ~0.3 ms/frame more than the 33-mesh viewer on
+  iGPU (2x vertex data, still a single submission batch). Method: linear
+  fit of wall time over frame counts, better than single-shot wall time
+  (don't measure startup as frame cost) and steady enough for a fun bench;
+  render/stats remains the proper instrument.
