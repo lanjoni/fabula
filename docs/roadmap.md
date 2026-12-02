@@ -26,7 +26,8 @@ Acceptance gates:
 
 ## Phase 1 — Renderer core (8–15 sessions)
 
-- Window, input, camera; Mach triangle -> glTF mesh loading
+- Window, input, camera; raylib triangle -> glTF mesh loading
+  (gate app lives in `examples/triangle`)
 - Minimal ECS (entity store, transforms)
 - **Static geometry batching**: level meshes merged per material at
   import; acceptance: a ~500-object test level imports to <20 draw calls

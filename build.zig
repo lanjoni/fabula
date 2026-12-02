@@ -119,12 +119,16 @@ pub fn build(b: *std.Build) void {
 
     // Phase 0 renderer gate: raylib renders a triangle in a native window.
     const raylib_lib = addRaylib(b, target, optimize);
+    const raylib_h_mod = b.createModule(.{
+        .root_source_file = b.path("src/raylib_h.zig"),
+    });
 
     const triangle_mod = b.createModule(.{
-        .root_source_file = b.path("src/triangle/main.zig"),
+        .root_source_file = b.path("examples/triangle/main.zig"),
         .target = target,
         .optimize = optimize,
     });
+    triangle_mod.addImport("raylib_h", raylib_h_mod);
     triangle_mod.linkLibrary(raylib_lib);
     // The system library path must also be set on linkers pulling the libs.
     triangle_mod.addLibraryPath(.{ .cwd_relative = "/usr/lib" });

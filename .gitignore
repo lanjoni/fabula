@@ -1,6 +1,6 @@
 /zig-out/
 /zig-cache/
 **/.zig-cache/
-/tools/zig-mach/
+/tools/zig/
 /tools/emsdk/
 /zig-pkg/

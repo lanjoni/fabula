@@ -1,4 +1,6 @@
-const rl = @import("raylib_h.zig");
+// Generated with `zig translate-c vendor/raylib/src/raylib.h` (pinned
+// raylib 6.2); canonical copy lives at src/raylib_h.zig.
+const rl = @import("raylib_h");
 
 // Web entry point: emscripten's callMain invokes `__main_argc_argv`; native
 // builds use `main` directly. See docs/journal.md Phase 0 session 2.

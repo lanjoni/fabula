@@ -4,7 +4,7 @@
 set -e
 cd "$(dirname "$0")/.."
 
-ZIG=tools/zig-mach/zig
+ZIG=tools/zig/zig
 EMSDK=tools/emsdk
 
 if [ ! -x "$ZIG" ]; then
@@ -34,7 +34,8 @@ done
 # Zig side: engine code as an emscripten-linkable object. The web entry
 # point is exported as __main_argc_argv; _main maps to it in the glue.
 "$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
-    src/triangle/main.zig -femit-bin="$TMP/main.o"
+    --dep raylib_h -Mroot=examples/triangle/main.zig \
+    -Mraylib_h=src/raylib_h.zig -femit-bin="$TMP/main.o"
 
 emcc "$TMP"/*.o -o "$OUT/fabula-triangle.html" \
     --shell-file "$R/minshell.html" \

@@ -8,7 +8,7 @@ writes games on top of it and lives in the Janet REPL.
 
 | Layer | Choice | Notes |
 |---|---|---|
-| Language | Mach nominated Zig 2026.4.10-mach | == 0.16.0-dev.3142; pinned tarball in `tools/UPSTREAM` |
+| Language | Zig 0.16.0-dev.3142+5ccfeb926 | mach-nominated nightly (hexops); pinned tarball in `tools/UPSTREAM` |
 | Renderer | raylib 6.2 | OpenGL 3.3 native, WebGL2 web via Emscripten 7; see "Renderer decision" |
 | Physics | Jolt 5.3.1 via vendored `zjolt` (zig-gamedev/zphysics + JoltPhysicsC) | single-threaded config; SharedArrayBuffer policy deferred |
 | Pathfinding | Recast/Detour via vendored `zrecast` v0.1.1 | upstream is stable, low drift risk |

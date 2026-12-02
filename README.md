@@ -9,7 +9,7 @@ Crocotile 3D and imported — Fabula never authors levels.
 
 ## Stack
 
-- Zig 2026.4.10-mach (mach nominated Zig 0.16.0-dev.3142, pinned in tools/)
+- Zig 0.16.0-dev.3142 (mach-nominated nightly, pinned in tools/)
 - raylib 6.2 renderer (OpenGL 3.3 native, WebGL2 on web via Emscripten)
 - Jolt physics (single-threaded), Recast/Detour navigation, via vendored shims
 - Janet 1.43.1 embedded (amalgamated, vendored)
