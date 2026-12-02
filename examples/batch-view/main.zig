@@ -15,6 +15,7 @@ extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
 // rlgl state fns are compiled into raylib but not declared in raylib.h.
 extern fn rlDisableBackfaceCulling() void;
 extern fn rlEnableBackfaceCulling() void;
+extern fn rlDrawRenderBatchActive() void;
 
 pub fn main() void {
     run() catch @panic("batch-view: run failed");
@@ -287,12 +288,15 @@ fn run() !void {
         rlEnableBackfaceCulling();
 
         var label_buf: [128]u8 = undefined;
-        const label = try std.fmt.bufPrint(&label_buf, "fabula batch-view: {d} objects -> {d} draw calls", .{ instance_count * mesh_count, batches.len });
+        const label = try std.fmt.bufPrintZ(&label_buf, "fabula batch-view: {d} objects -> {d} draw calls", .{ instance_count * mesh_count, batches.len });
         rl.DrawText(label.ptr, 10, 10, 18, rl.DARKGREEN);
 
         frames += 1;
         if (shot) |s| {
             if (frames >= s.frames) {
+                // The 2D label quads still sit in raylib's render batch
+                // (EndDrawing flushes them too late for the read).
+                rlDrawRenderBatchActive();
                 rl.TakeScreenshot(s.path.ptr);
                 break;
             }

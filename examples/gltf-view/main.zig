@@ -11,6 +11,7 @@ extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
 // rlgl state fns are compiled into raylib but not declared in raylib.h.
 extern fn rlDisableBackfaceCulling() void;
 extern fn rlEnableBackfaceCulling() void;
+extern fn rlDrawRenderBatchActive() void;
 
 // Web entry point: emscripten's callMain invokes `__main_argc_argv`; native
 // builds use `main` directly. See docs/journal.md Phase 0 session 2.
@@ -231,6 +232,9 @@ fn run() !void {
         frames += 1;
         if (shot) |s| {
             if (frames >= s.frames) {
+                // The 2D label quads still sit in raylib's render batch
+                // (EndDrawing flushes them too late for the read).
+                rlDrawRenderBatchActive();
                 rl.TakeScreenshot(s.path.ptr);
                 break;
             }
