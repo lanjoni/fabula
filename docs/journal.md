@@ -361,3 +361,27 @@ Agents read this first; the latest entry is the current truth.
   fit of wall time over frame counts, better than single-shot wall time
   (don't measure startup as frame cost) and steady enough for a fun bench;
   render/stats remains the proper instrument.
+- Same-day addendum 4 (user asked for the wasm side; found one real bug):
+  CORRECTION to addendum on the earlier "34 VAO lines prove the web loop":
+  those raylib ES2 logs say "VBO:" not "VAO:", and the count was ~9
+  uploads followed by an abort — the wasm batch-view was NEVER correct.
+  - Bug: the example allocated Zig-side with std.heap.page_allocator,
+    which drives memory.grow directly; emscripten's dlmalloc owns the
+    same linear memory, so heap watermarks desync and WebGL bufferData
+    asserts ("srcOffset + length too large") mid-upload of the big merged
+    mesh. Fix: allocate through emscripten's malloc via a small
+    hand-rolled Allocator vtable around extern malloc/realloc/free (the
+    std c_allocator and -lc both flip freestanding's entry convention and
+    collide with the required __main_argc_argv export). Same allocator is
+    correct on native (malloc via libc).
+  - Wasm batch-view now renders the full 528-object scene in headless
+    Chromium (screenshot verified; the canvas capture ALSO worked this
+    time). Headless shows ~8 fps: hidden-page timer throttling plus
+    SwiftShader software rasterizer — environment artifact, not engine;
+    in a real browser raylib's 60 fps target caps it.
+  - Cosmetic: per-frame WebGL "vertexAttribPointer/enableVertexAttribArray:
+    index out of range" — raylib's default shader never queries
+    vertexNormal (defaultShaderLocs stays -1) and the non-VAO ES2 batch
+    path binds it without a -1 guard (VAO is what keeps desktop quiet).
+    Calls are ignored by GL; result is correct. Worth an engine-side
+    shader-locations fix in the raylib upgrade session.

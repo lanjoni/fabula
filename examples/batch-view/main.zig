@@ -11,6 +11,43 @@ const rb = @import("render_batch");
 const camera_mod = @import("camera");
 
 extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
+extern fn malloc(size: usize) ?*anyopaque;
+extern fn realloc(ptr: ?*anyopaque, size: usize) ?*anyopaque;
+extern fn free(ptr: ?*anyopaque) void;
+
+// Emscripten's dlmalloc owns the wasm linear-memory heap; a Zig
+// page_allocator side-tracks it via memory.grow and corrupts views
+// (bufferData assert mid-upload on web), so allocate through malloc.
+const em_alloc_vtable: std.mem.Allocator.VTable = .{
+    .alloc = emAlloc,
+    .resize = emResize,
+    .remap = emRemap,
+    .free = emFree,
+};
+
+const em_allocator: std.mem.Allocator = .{ .ptr = undefined, .vtable = &em_alloc_vtable };
+
+fn emAlloc(_: *anyopaque, len: usize, alignment: std.mem.Alignment, _: usize) ?[*]u8 {
+    // malloc guarantees max_align_t; every alignment used here is smaller.
+    if (alignment.toByteUnits() > 16) return null;
+    return @ptrCast(malloc(@max(len, 1)) orelse return null);
+}
+
+fn emResize(_: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, _: usize) bool {
+    if (new_len <= memory.len) return true;
+    // No malloc_usable_size on wasm; realloc via remap handles growth.
+    _ = alignment;
+    return false;
+}
+
+fn emRemap(_: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, _: usize) ?[*]u8 {
+    if (alignment.toByteUnits() > 16) return null;
+    return @ptrCast(realloc(memory.ptr, @max(new_len, 1)) orelse return null);
+}
+
+fn emFree(_: *anyopaque, memory: []u8, _: std.mem.Alignment, _: usize) void {
+    free(memory.ptr);
+}
 
 // FABULA_MAXFPS=<n> overrides the 60 fps cap; 0 uncaps (raylib target 0).
 fn targetFps() c_int {
@@ -146,7 +183,7 @@ fn litShader() rl.Shader {
 const grid_side = 4; // 4x4 instances of the fixture = 528 objects
 
 fn run() !void {
-    const allocator = std.heap.page_allocator;
+    const allocator = em_allocator;
     const shot = nativeShotArgs();
     const width: c_int = 960;
     const height: c_int = 600;
