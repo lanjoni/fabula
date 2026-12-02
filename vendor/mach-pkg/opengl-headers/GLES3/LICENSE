@@ -1,9 +1,0 @@
-The upstream repository does not include a standalone LICENSE file.
-See: https://github.com/KhronosGroup/OpenGL-Registry/issues/628
-
-SPDX license identifiers extracted from each file:
-
-  gl3.h: MIT
-  gl31.h: MIT
-  gl32.h: MIT
-  gl3platform.h: Apache-2.0

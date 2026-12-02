@@ -23,6 +23,55 @@ fn resolveTarget(b: *std.Build) std.Build.ResolvedTarget {
     return target;
 }
 
+const raylib_sources = [_][]const u8{
+    "src/rcore.c",
+    "src/rshapes.c",
+    "src/rtextures.c",
+    "src/rtext.c",
+    "src/rglfw.c",
+};
+
+// GLFW's X11 build needs headers the host dev packages may not provide;
+// vendor/x11-compat carries the Xcursor header (libXcursor 1.2.3), and
+// vendor/x11-headers covers XInput2.h/shape.h/Xresource.h.
+
+pub fn addRaylib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Step.Compile {
+    const module = b.createModule(.{
+        .target = target,
+        .optimize = optimize,
+    });
+    const lib = b.addLibrary(.{
+        .name = "raylib",
+        .linkage = .static,
+        .root_module = module,
+    });
+    module.link_libc = true;
+    module.addIncludePath(b.path("vendor/raylib/src"));
+    module.addIncludePath(b.path("vendor/raylib/src/external/glfw/include"));
+    module.addIncludePath(b.path("vendor/x11-compat"));
+    module.addSystemIncludePath(b.path("vendor/x11-headers"));
+    module.addCSourceFiles(.{
+        .root = b.path("vendor/raylib"),
+        .files = &raylib_sources,
+        .flags = &.{
+            "-std=c99",
+            "-fno-strict-aliasing",
+            "-DPLATFORM_DESKTOP",
+            "-DPLATFORM_DESKTOP_GLFW",
+            "-DGRAPHICS_API_OPENGL_33",
+            "-D_GLFW_X11",
+            "-D_FORTIFY_SOURCE=0",
+        },
+    });
+    // Same set raylib's Makefile links on Linux desktop.
+    // Same set raylib's Makefile links on Linux desktop. The pinned glibc
+    // target suppresses Zig's implicit host library paths, so name them.
+    module.linkSystemLibrary("GL", .{});
+    module.linkSystemLibrary("X11", .{});
+    module.addLibraryPath(.{ .cwd_relative = "/usr/lib" });
+    return lib;
+}
+
 pub fn build(b: *std.Build) void {
     const target = resolveTarget(b);
     const optimize = b.standardOptimizeOption(.{});
@@ -68,38 +117,24 @@ pub fn build(b: *std.Build) void {
     _ = zrecast_dep.artifact("zrecast");
     test_step.dependOn(&zrecast_dep.builder.top_level_steps.get("test").?.step);
 
-    // Phase 0 renderer gate: Mach renders a triangle in a native window.
-    const mach_dep = b.dependency("mach", .{
-        .target = target,
-        .optimize = optimize,
-        .core = true,
-        .sysgpu = true,
-    });
-    const mach_mod = mach_dep.module("mach");
+    // Phase 0 renderer gate: raylib renders a triangle in a native window.
+    const raylib_lib = addRaylib(b, target, optimize);
 
     const triangle_mod = b.createModule(.{
-        .root_source_file = b.path("src/triangle/App.zig"),
+        .root_source_file = b.path("src/triangle/main.zig"),
         .target = target,
         .optimize = optimize,
     });
-    triangle_mod.addImport("mach", mach_mod);
-
-    // Mirrors Mach's public addExecutable: app module imported by the Mach
-    // core entrypoint.
-    const entrypoint_mod = mach_dep.builder.createModule(.{
-        .root_source_file = mach_dep.builder.path("src/entrypoint/main.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    entrypoint_mod.addImport("app", triangle_mod);
+    triangle_mod.linkLibrary(raylib_lib);
+    // The system library path must also be set on linkers pulling the libs.
+    triangle_mod.addLibraryPath(.{ .cwd_relative = "/usr/lib" });
     const triangle_exe = b.addExecutable(.{
         .name = "fabula-triangle",
-        .root_module = entrypoint_mod,
+        .root_module = triangle_mod,
     });
-    const install_triangle = b.addInstallArtifact(triangle_exe, .{});
-    b.getInstallStep().dependOn(&install_triangle.step);
+    b.installArtifact(triangle_exe);
 
     const triangle_run = b.addRunArtifact(triangle_exe);
-    const run_triangle_step = b.step("run-triangle", "Run the Mach triangle gate app");
+    const run_triangle_step = b.step("run-triangle", "Run the native triangle gate app");
     run_triangle_step.dependOn(&triangle_run.step);
 }
