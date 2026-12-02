@@ -26,6 +26,7 @@ fn resolveTarget(b: *std.Build) std.Build.ResolvedTarget {
 const raylib_sources = [_][]const u8{
     "src/rcore.c",
     "src/rshapes.c",
+    "src/rmodels.c",
     "src/rtextures.c",
     "src/rtext.c",
     "src/rglfw.c",
@@ -141,4 +142,24 @@ pub fn build(b: *std.Build) void {
     const triangle_run = b.addRunArtifact(triangle_exe);
     const run_triangle_step = b.step("run-triangle", "Run the native triangle gate app");
     run_triangle_step.dependOn(&triangle_run.step);
+
+    // Phase 1 milestone: glTF mesh loading, validated against the Crocotile
+    // fixture. Camera/input exercised via raylib's orbital camera.
+    const gltf_view_mod = b.createModule(.{
+        .root_source_file = b.path("examples/gltf-view/main.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    gltf_view_mod.addImport("raylib_h", raylib_h_mod);
+    gltf_view_mod.linkLibrary(raylib_lib);
+    gltf_view_mod.addLibraryPath(.{ .cwd_relative = "/usr/lib" });
+    const gltf_view_exe = b.addExecutable(.{
+        .name = "fabula-gltf-view",
+        .root_module = gltf_view_mod,
+    });
+    b.installArtifact(gltf_view_exe);
+
+    const gltf_view_run = b.addRunArtifact(gltf_view_exe);
+    const run_gltf_view_step = b.step("run-gltf-view", "Run the native glTF viewer");
+    run_gltf_view_step.dependOn(&gltf_view_run.step);
 }

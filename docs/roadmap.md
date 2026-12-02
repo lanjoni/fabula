@@ -26,13 +26,17 @@ Acceptance gates:
 
 ## Phase 1 — Renderer core (8–15 sessions)
 
-- Window, input, camera; raylib triangle -> glTF mesh loading
-  (gate app lives in `examples/triangle`)
-- Minimal ECS (entity store, transforms)
-- **Static geometry batching**: level meshes merged per material at
-  import; acceptance: a ~500-object test level imports to <20 draw calls
-- Light budget defaults (one shadow-caster) + `(render/stats)` cfuns
-- wasm target keeps working through every milestone
+- [x] Window, orbit-camera (app-level), glTF mesh loading
+  (2026-12-02, sessions 1–2; details in docs/journal.md)
+- [ ] Input as engine system: action-based config (`input/configure`,
+      `pressed?`/`just-pressed?` from protocol), no raw keys in apps
+- [ ] Camera as engine system: app-level orbit code above moves into
+      the engine with a default camera API
+- [ ] Minimal ECS (entity store, transforms)
+- [ ] **Static geometry batching**: level meshes merged per material at
+      import; acceptance: a ~500-object test level imports to <20 draw calls
+- [ ] Light budget defaults (one shadow-caster) + `(render/stats)` cfuns
+- [ ] wasm target keeps working through every milestone
 
 ## Phase 2 — Physics (6–10 sessions)
 

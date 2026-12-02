@@ -1,6 +1,7 @@
 #!/bin/sh
 # Wasm build: emsdk (C side) + zig cc (Zig side), linked by emcc.
-# Output: zig-out/web/fabula-triangle.html
+# Outputs: zig-out/web/fabula-triangle.html (Phase 0 gate) and
+# zig-out/web/fabula-gltf-view.html (glTF fixture, Phase 1).
 set -e
 cd "$(dirname "$0")/.."
 
@@ -24,27 +25,41 @@ OUT=zig-out/web
 TMP=$OUT/tmp
 mkdir -p "$TMP"
 
+# Common raylib objects; rmodels goes to the viewer bundle only.
 for f in rcore rshapes rtextures rtext; do
     emcc "$R/$f.c" -c -o "$TMP/$f.o" \
         -std=gnu99 -Os -fno-strict-aliasing \
         -DPLATFORM_WEB -DGRAPHICS_API_OPENGL_ES2 \
         -I"$R" -I"$R/external/glfw/include"
 done
+emcc "$R/rmodels.c" -c -o "$TMP/rmodels.o" \
+    -std=gnu99 -Os -fno-strict-aliasing \
+    -DPLATFORM_WEB -DGRAPHICS_API_OPENGL_ES2 \
+    -I"$R" -I"$R/external/glfw/include"
+
+BUNDLE="-sALLOW_MEMORY_GROWTH=1 -sUSE_GLFW=3 -sASYNCIFY -sMAX_WEBGL_VERSION=2 \
+    -sEXPORTED_RUNTIME_METHODS=ccall -sEXPORT_ALL"
 
 # Zig side: engine code as an emscripten-linkable object. The web entry
 # point is exported as __main_argc_argv; _main maps to it in the glue.
 "$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
     --dep raylib_h -Mroot=examples/triangle/main.zig \
-    -Mraylib_h=src/raylib_h.zig -femit-bin="$TMP/main.o"
+    -Mraylib_h=src/raylib_h.zig -femit-bin="$TMP/triangle.o"
 
-emcc "$TMP"/*.o -o "$OUT/fabula-triangle.html" \
+emcc "$TMP/triangle.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" "$TMP/rtext.o" \
+    -o "$OUT/fabula-triangle.html" \
     --shell-file "$R/minshell.html" \
-    -sEXPORTED_FUNCTIONS='["_main"]' \
-    -sALLOW_MEMORY_GROWTH=1 \
-    -sUSE_GLFW=3 \
-    -sASYNCIFY \
-    -sMAX_WEBGL_VERSION=2 \
-    -sEXPORTED_RUNTIME_METHODS=ccall \
-    -sEXPORT_ALL
+    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
 
-echo "wasm ok: $OUT/fabula-triangle.html"
+"$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
+    --dep raylib_h -Mroot=examples/gltf-view/main.zig \
+    -Mraylib_h=src/raylib_h.zig -femit-bin="$TMP/gltf-view.o"
+
+emcc "$TMP/gltf-view.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" \
+    "$TMP/rtext.o" "$TMP/rmodels.o" \
+    -o "$OUT/fabula-gltf-view.html" \
+    --shell-file "$R/minshell.html" \
+    --preload-file assets/test/croctile/waterfallGuide18.gltf@/waterfallGuide18.gltf \
+    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
+
+echo "wasm ok: $OUT/fabula-triangle.html $OUT/fabula-gltf-view.html"
