@@ -55,11 +55,33 @@ Acceptance gates:
 
 Phase 1 status: complete (2026-12-02, sessions on this date). Open
 leftovers are recorded in docs/journal.md and belong to Phase 2+: engine
-boot on wasm (no example boots Janet on web yet), engine-side adoption
-of the spotlight shadow-map technique (the demo in examples/shadow-boxes
-proves it natively; depth-texture shadows on web deferred to the
-raylib-web session), and the cosmetic WebGL `vertexAttribPointer` noise
-in raylib's ES2 batch path.
+boot on wasm (no example boots Janet on web yet), engine-side adoption of
+the shadow-map technique (now scheduled in Phase 1, "Shadow rendering",
+and the cosmetic WebGL `vertexAttribPointer` noise in raylib's ES2 batch
+path.
+
+### Shadow rendering — to happen in Phase 1
+
+The light budget's shadow-caster slot grows an actual render pass
+(supersedes "deferred" notes above). Agreed toggle structure so existing
+scenes see zero behavior or frame-cost change until a scene opts in:
+
+- Per-light `cast_shadows` flag (script-visible): budgeted directional
+  defaults to off; point/spot stay no-shadow unless flagged (matches the
+  floors-not-ceiling policy).
+- Runtime knob `FABULA_SHADOWS=0` (web: baked at build time) skips the
+  pass and sets `shadowEnabled = 0` in the shader — identical output and
+  frame cost to today.
+- Shader term uses the fixed-slot pattern (uniforms always present, no
+  recompiles); unbound sampler or disabled flag evaluates to `lit`.
+- The pass belongs to the render system (adapters may not need new calls
+  if the engine drives the shadow pass when a caster is enabled).
+- [ ] De-risking spike first (option A): shadow-map over real glTF data
+  with the lit shader's alpha-discard semantics — the one unproven
+  wrinkle (transparent texels must discard in the shadow pass too, or
+  the canopy self-shadows wrongly). Candidate host: examples/gltf-view.
+- [ ] Engine adoption behind the toggle structure above (per-light
+  `cast_shadows`, runtime knob, zero-cost off-path).
 
 ## Phase 2 — Physics (6–10 sessions)
 

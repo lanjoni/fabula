@@ -103,4 +103,19 @@ emcc "$TMP/shadow-boxes.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" \
     --shell-file "$R/minshell.html" \
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
 
-echo "wasm ok: $OUT/fabula-triangle.html $OUT/fabula-gltf-view.html $OUT/fabula-batch-view.html $OUT/fabula-shadow-boxes.html"
+"$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
+    --dep raylib_h --dep camera --dep render_stats --dep raymath \
+    -Mroot=examples/shadowmap/main.zig \
+    -Mraylib_h=src/raylib_h.zig -Mcamera=src/camera.zig \
+    -Mrender_stats=src/render_stats.zig \
+    -Mraymath=src/raymath_h.zig \
+    -femit-bin="$TMP/shadowmap.o"
+
+emcc "$TMP/shadowmap.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" \
+    "$TMP/rtext.o" "$TMP/rmodels.o" \
+    -o "$OUT/fabula-shadowmap.html" \
+    --shell-file "$R/minshell.html" \
+    --preload-file assets/examples/robot.glb@/robot.glb \
+    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
+
+echo "wasm ok: $OUT/fabula-triangle.html $OUT/fabula-gltf-view.html $OUT/fabula-batch-view.html $OUT/fabula-shadow-boxes.html $OUT/fabula-shadowmap.html"
