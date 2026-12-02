@@ -1,0 +1,6 @@
+The upstream repository does not include a standalone LICENSE file.
+See: https://github.com/KhronosGroup/OpenGL-Registry/issues/628
+
+SPDX license identifiers extracted from each file:
+
+  khrplatform.h: (no SPDX identifier; see file header) Copyright (c) 2008-2018 The Khronos Group Inc.

@@ -1,0 +1,11 @@
+# Upstream pins for the extracted Mach dependency packages.
+#
+# These were fetched from pkg.hexops.org by the Zig package manager and
+# committed here unpacked. vendor/mach/build.zig.zon references them with
+# .path; the original URL + content hash is the pin record.
+
+opengl-headers/     https://pkg.hexops.org/pkg/hexops/opengl-headers/8b45e5dbbbff0a65c9bcbec4918acdff911dcb2d.tar.gz     N-V-__8AAFJgJABLNrdmvVVv7_dxFGpR1QHnHYYudPC31bNS
+vulkan-zig/         https://pkg.hexops.org/pkg/thirdparty/vulkan-zig/8dd11cfb44b3897b2cd8b026184306e46e7b1e40.tar.gz     vulkan-0.0.0-r7Ytx-lrAwDA6o57xnZ2Fs7AGKNBEkyGgsfQKyBlJw-2
+vulkan-headers/     https://pkg.hexops.org/pkg/thirdparty/vulkan-headers/f6a6f7ab165cedbfa2a7d0c93fe27a2d01ce09c8.tar.gz N-V-__8AAC1ZbAIG2kVq3iPpAWaOlDTQ3MOyOyQQR0o_-9ez
+wayland-headers/    https://pkg.hexops.org/pkg/hexops/wayland-headers/bf463e018b9e36974898ce31b92f8a031eea45a2.tar.gz    N-V-__8AAGn4CgBM_vzz1o5HRh08JarL3_6N6-VV9XJBgigL
+x11-headers/        https://pkg.hexops.org/pkg/hexops/x11-headers/ea933d71f13816b25bf8533e44e105aed8fe4ba7.tar.gz        N-V-__8AAIxIRwBTt3m8YLYIjDLGc2J6d1X6v2kdQRUZJQSk

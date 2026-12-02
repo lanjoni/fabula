@@ -1,0 +1,9 @@
+The upstream repository does not include a standalone LICENSE file.
+See: https://github.com/KhronosGroup/OpenGL-Registry/issues/628
+
+SPDX license identifiers extracted from each file:
+
+  egl.h: Apache-2.0
+  gl.h: MIT
+  glext.h: MIT
+  glplatform.h: Apache-2.0
