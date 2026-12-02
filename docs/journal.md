@@ -493,3 +493,96 @@ Agents read this first; the latest entry is the current truth.
   std.Io.Dir.accessAbsolute before adding them; Debian/Ubuntu multiarch
   dirs are only added when they exist, so Arch hosts (/usr/lib only) no
   longer emit FileNotFound warnings from the pinned-glibc link line.
+- Phase 1 (2026-12-02, user-driven) — official raylib shadowmap example: C
+  verification, wasm repair, then port to examples/shadowmap.
+  - User task: check the official "shadowmap rendering" example against the
+    vendored raylib 6.2, natively and on web, before porting. Built the plain
+    C example (source + shaders + robot.glb from the 6.2 tag snapshot) against
+    the vendored sources with gcc: native renders perfectly (shadow under the
+    cube, textured animated robot). The wasm build of the same C example was
+    broken in three independent ways; all were diagnosed and fixed in the
+    example C file (web branch) before the port.
+  - Finding 1 (toolchain, affects any wasm app): emsdk 7.0.1 silently skips
+    the Binaryen ASYNCIFY pass when the LINK step is compiled at -Os
+    (-O0/-O1 links are fine). Symptom: "_asyncify_start_unwind is not a
+    function" abort on the first emscripten_sleep (entering the main loop).
+    Bisect proven: -Os -sASYNCIFY -> no asyncify exports; -O0 or
+    -sASSERTIONS>=1 -> exports present, loop runs. scripts/wasm links at the
+    default level and fabula bundles were unaffected; do not set a link
+    optimization there.
+  - Finding 2 (web depth shadows, resolves the deferred roadmap item): on
+    web raylib's ES2 path makes LoadTextureDepth return a 16-bit depth
+    RENDERBUFFER (texDepth ext not exposed), which cannot attach as a
+    texture -> the example's depth-only FBO is incomplete ("missing
+    attachment", checkFramebufferStatus 0x8cd7) -> cleared/draw calls die
+    with GL_INVALID_FRAMEBUFFER_OPERATION and the shadow-compare shader
+    shadows the whole scene (dark platform, robot invisible). Fix used in
+    both the patched C example and the Zig port: create the shadow texture
+    via raw GLES3 on the WebGL2 context — glGenTextures + glTexImage2D with
+    the core DEPTH_COMPONENT24 (0x81A6), NEAREST + CLAMP_TO_EDGE, then
+    rlFramebufferAttach as TEXTURE2D. No EXT needed on WebGL2. Shadows work
+    on web identically to desktop now (verified in Firefox and Chromium by
+    the user; cube/robot shadows render and react to the arrow keys).
+  - Finding 3 (skinned glTF + ES2 no-VAO draw): the robot.glb meshes have no
+    TEXCOORD_0 at all (JOINTS_0/NORMAL/POSITION/WEIGHTS_0 only). Desktop
+    works because the VAO captures a default attribute value at upload;
+    raylib's no-VAO DrawMesh enables the texcoord attribute UNCONDITIONALLY
+    (no loc != -1 or vboId != 0 guard, unlike color), so WebGL drops every
+    robot draw with "attrib array 1 is enabled but has no buffer bound" —
+    robot invisible on all three engines (Firefox/Chrome/headless), and no
+    robot shadow. Fix: fill zeroed texcoord VBOs for such meshes at load
+    (rlLoadVertexBuffer, malloc/free — the memory path is fine on web).
+    Engine note for the raylib-upgrade session: guard the texcoord enable
+    upstream or track missing texcoords at import.
+  - Port landed as examples/shadowmap (fabula-shadowmap native +
+    fabula-shadowmap.html web): faithful directional-Light + ortho
+    1024x1024 shadow map + 9-tap PCF, embedded glsl330/glsl100 shader pairs
+    verbatim, engine camera drives the auto-orbit (raylib CAMERA_ORBITAL
+    speed 0.5 rad/s kept), arrow-key light control, render/stats adapter,
+    FABULA_SHOT/FABULA_MAXFPS/FABULA_STATS knobs. robot.glb vendored at
+    assets/examples/robot.glb (1.6 MB; bundle ~2.4 MB total, fine vs 20 MB).
+  - Debug lesson worth keeping: a hand-rolled MatrixMultiply from the old
+    row-major mental model produced a transposed light VP under the current
+    raymath acting convention (column-major, acting(i,j) = field m[j*4+i],
+    MatrixMultiply(A,B) applied B first to a column vector) -> z_ndc ~ -15.2
+    instead of ~-0.99, shadows never fire (scene silently fully lit). The
+    decisive instrument was a consistency probe: project a known surface
+    point through the shader's lightVP and read the depth-texel it samples
+    in the dumped map — equal (within rasterization) means the pipeline is
+    consistent, mismatching means the compare matrix disagrees with the map.
+    The probe + PGM dump lived under FABULA_SHADOWDBG and were removed
+    after diagnosis.
+  - Wasm verification note: this page's headless Chromium --screenshot kept
+    failing (same environmental flakiness as batch-view); console logs
+    prove the loop (WebGL2 context, MSAA, model/animation loads, no error
+    lines, TIMER entered). Visual web confirmation done by the user in real
+    Firefox + Chrome.
+  - Gates: zig build test 203/203 (fmt clean), ReleaseSafe native,
+    scripts/wasm bundles green, wasm budget check fine.
+- Same-day follow-up (user-reported: "cube shadow is wonky", raylib vs
+  fabula side-by-side). Two causes found; both fixed and verified.
+  - BUG A (real port bug, now the example's key lesson): the manual FBO
+    shadow pass never flips raylib into texture mode, so raylib's
+    BeginMode3D still picks the projection aspect from the WINDOW
+    framebuffer (800x450 -> 1.78) instead of the 1024x1024 FBO viewport.
+    The map raster then uses a +-17.8 x-extent while the compare VP built
+    by hand (rm.MatrixOrtho +-10, aspect 1) assumed square -> every pass-2
+    sample slid along the light ray -> displaced, stretched, smudged
+    shadows. Proof was a shadow-map bbox diff: C's map spans 723 px for
+    14.14 world units of platform diagonal (51.2 px/unit, square ortho)
+    while the port's spanned 407 px (28.8 px/unit = the window aspect).
+    Fix: capture the light VP exactly like the original C example —
+    rlGetMatrixModelview()/rlGetMatrixProjection() AFTER BeginMode3D —
+    never hand-rolled rm.MatrixOrtho here. Verified by a shader-level
+    probe (platform fragments now sample their own depth exactly;
+    shadowF 0 on lit faces, 0.75 where the robot self-occludes).
+  - BUG B (not a bug, cost an hour): the platform's apparent white
+    gradient is the ORIGINAL shader's specular term (pow16, white mix up
+    to ~45% near the camera-aligned corner). The C example produces the
+    identical ramp — captured its window at the ~3.15 s orbit phase where
+    viewD aligns with the light's reflection vector and the same glow
+    appears. Not a specular/viewPos bug: viewPos debug output encoded
+    correctly once decoded properly (0.05-scalar + 0.5 offset, clamped).
+    Lesson: when comparing captures, both binaries must be at the same
+    orbit phase — the auto-orbit makes lighting a function of capture
+    time.

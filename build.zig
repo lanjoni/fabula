@@ -262,6 +262,32 @@ pub fn build(b: *std.Build) void {
     const run_shadow_boxes_step = b.step("run-shadow-boxes", "Run the native spotlight shadow demo");
     run_shadow_boxes_step.dependOn(&shadow_boxes_run.step);
 
+    // Official raylib shadowmap example port: directional light + ortho
+    // shadow map, PCF. Proves the web depth-texture shadow technique.
+    const shadowmap_mod = b.createModule(.{
+        .root_source_file = b.path("examples/shadowmap/main.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    shadowmap_mod.addImport("raylib_h", raylib_h_mod);
+    shadowmap_mod.addImport("camera", camera_mod);
+    shadowmap_mod.addImport("render_stats", render_stats_h_mod);
+    const raymath_h_mod_ = b.createModule(.{
+        .root_source_file = b.path("src/raymath_h.zig"),
+    });
+    shadowmap_mod.addImport("raymath", raymath_h_mod_);
+    shadowmap_mod.linkLibrary(raylib_lib);
+    addHostLibPath(shadowmap_mod, target);
+    const shadowmap_exe = b.addExecutable(.{
+        .name = "fabula-shadowmap",
+        .root_module = shadowmap_mod,
+    });
+    b.installArtifact(shadowmap_exe);
+
+    const shadowmap_run = b.addRunArtifact(shadowmap_exe);
+    const run_shadowmap_step = b.step("run-shadowmap", "Run the native directional shadowmap demo");
+    run_shadowmap_step.dependOn(&shadowmap_run.step);
+
     // Phase 1 milestone: input as engine system. Native only — web
     // examples do not boot the Janet engine yet (docs/journal.md).
     const input_demo_mod = b.createModule(.{
