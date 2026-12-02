@@ -429,3 +429,13 @@ Agents read this first; the latest entry is the current truth.
   The cfun shape stays the protocol's integer :fps; the ms/frame column
   answers the earlier note about reporting real frame time in the
   near-zero-load regime without touching the protocol.
+- Same-day addendum 2: lit vs unlit bench (rep2 of the mini-bench
+  method, uncapped, iGPU Mesa RPL-S): gltf-view 0.594 lit vs 0.589
+  unlit ms/frame, batch-view 0.953 lit vs 0.942 unlit — the
+  directional+ambient fragment shader costs nothing measurable next to
+  vertex/draw overhead (<= ~1% frame time at 1-1.7k fps). Contrast
+  with the feles-tales/three.js fingerprint where shader workload
+  (PBR + many shadow-casting point lights) halved the fps: with the
+  light policy budget (one directional, no shadow pass yet) lighting
+  is effectively free here. dGPU comparison: human-run, rerun with
+  FABULA_STATS=1 FABULA_MAXFPS=0 when curious.
