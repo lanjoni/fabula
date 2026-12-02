@@ -28,11 +28,17 @@ Acceptance gates:
 
 - [x] Window, orbit-camera (app-level), glTF mesh loading
   (2026-12-02, sessions 1–2; details in docs/journal.md)
-- [ ] Input as engine system: action-based config (`input/configure`,
+- [ ] Camera as engine system: orbit math exists in `src/camera.zig`
+      (tested), but no app uses it and no engine-level default camera API
+      yet — the demo/viewer still carry their own orbit code
+- [x] Minimal ECS (entity store, transforms) — `src/ecs.zig`, tested;
+      origin tags + bulk teardown match the protocol; no Janet cfuns yet
+      (landed without a journal entry; verified by tests 2026-12-02)
+- [x] Input as engine system: action-based config (`input/configure`,
       `pressed?`/`just-pressed?` from protocol), no raw keys in apps
-- [ ] Camera as engine system: app-level orbit code above moves into
-      the engine with a default camera API
-- [ ] Minimal ECS (entity store, transforms)
+      (2026-12-02; cfuns in `src/input_api.zig`, systems startup graph in
+      `src/systems.zig`, demo in `examples/input-demo`; engine boot on
+      wasm still pending, so the demo is native-only)
 - [ ] **Static geometry batching**: level meshes merged per material at
       import; acceptance: a ~500-object test level imports to <20 draw calls
 - [ ] Light budget defaults (one shadow-caster) + `(render/stats)` cfuns

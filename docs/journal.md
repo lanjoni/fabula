@@ -227,3 +227,32 @@ Agents read this first; the latest entry is the current truth.
   ReleaseSafe, wasm bundles incl. the culling fix).
 - Gates: zig build test (jolt 174/174 suites included), native
   ReleaseSafe, wasm build — all green (scripts/check).
+- Docs reconciliation (2026-12-02): three sessions (orbit-camera math,
+  ECS store, static-mesh merge utility) had been committed without
+  journal/roadmap updates. Verified by running their tests; ecs marked
+  done, camera stays open because no app uses the engine module yet.
+- Phase 1 (2026-12-02) — input as engine system.
+  - `src/systems.zig`: startup dependency graph per architecture.md —
+    duplicate/missing/cyclic deps rejected, stable dependency-first
+    order; pure and tested.
+  - `src/input_api.zig`: the protocol cfuns `input/configure`,
+    `input/pressed?`, `input/just-pressed?` registered on `Engine.boot`.
+    Configs accept tables OR structs (`{...}` literals are structs —
+    first bug of the session), actions are keywords/symbols; invalid
+    configs and unknown actions panic (script errors). Iteration uses
+    `janet_next` since struct KV arrays contain empty slots.
+  - `src/input.zig` fixes for the C-API path: interned action names are
+    copied (Janet strings are GC-managed), plus `lookup` and
+    `resetBindings` so re-configure keeps action ids stable.
+  - `examples/input-demo`: bindings configured once via Janet, app
+    queries actions only; the raylib raw-state read lives in one
+    adapter feeding `poll()`; gamepad button+axis maps configured
+    together per the half-configuration rule. Native-only: web
+    examples do not boot the Janet engine yet (recorded earlier as an
+    open Phase 1+ item).
+  - Janet keyword bytes have no leading ':', actions normalize it
+    anyway so Zig-side and Janet-side names agree.
+  - Gates: zig build test (189 tests), ReleaseSafe native, wasm
+    bundles — all green (scripts/check). Headless verification:
+    FABULA_SHOT feeds a synthetic key, the screenshot path proves the
+    configure → poll → pressed?/just-pressed? chain end to end.

@@ -167,4 +167,27 @@ pub fn build(b: *std.Build) void {
     const gltf_view_run = b.addRunArtifact(gltf_view_exe);
     const run_gltf_view_step = b.step("run-gltf-view", "Run the native glTF viewer");
     run_gltf_view_step.dependOn(&gltf_view_run.step);
+
+    // Phase 1 milestone: input as engine system. Native only — web
+    // examples do not boot the Janet engine yet (docs/journal.md).
+    const input_demo_mod = b.createModule(.{
+        .root_source_file = b.path("examples/input-demo/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "engine", .module = engine_mod },
+            .{ .name = "raylib_h", .module = raylib_h_mod },
+        },
+    });
+    input_demo_mod.linkLibrary(raylib_lib);
+    input_demo_mod.addLibraryPath(.{ .cwd_relative = "/usr/lib" });
+    const input_demo_exe = b.addExecutable(.{
+        .name = "fabula-input-demo",
+        .root_module = input_demo_mod,
+    });
+    b.installArtifact(input_demo_exe);
+
+    const input_demo_run = b.addRunArtifact(input_demo_exe);
+    const run_input_demo_step = b.step("run-input-demo", "Run the native input demo");
+    run_input_demo_step.dependOn(&input_demo_run.step);
 }

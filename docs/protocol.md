@@ -50,6 +50,9 @@ Game code queries actions, never raw keys:
 - `(input/pressed? action)`, `(input/just-pressed? action)`
 - `just-pressed?` flags clear at end of frame after update callbacks
 
+Status: `:done` for the three cfuns above (native; wasm pending engine
+boot on web). Arguments are tables or structs; actions are keywords.
+
 ## phys/ — physics (Jolt)
 
 - `(phys/raycast from to)` -> hit table `{:body :pos :normal :dist}` or nil
@@ -99,5 +102,5 @@ The mapping table lives in game scripts, not in the engine.
 No deliverable in the current roadmap. If it ever happens: selection,
 gizmos, grid/plane snap, tile stamping, undo/redo as cfuns here.
 
-Status: nothing implemented yet. Mark each function `:planned`, `:wip`, or
-`:done` as phases complete.
+Status: `input/` is implemented (see above); ent/ and scene/ exist
+Zig-side without cfuns; everything else remains planned.

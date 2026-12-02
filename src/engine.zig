@@ -4,7 +4,9 @@ const c = @import("janet_h.zig");
 
 pub const ecs = @import("ecs.zig");
 pub const input = @import("input.zig");
+pub const input_api = @import("input_api.zig");
 pub const camera = @import("camera.zig");
+pub const systems = @import("systems.zig");
 
 // Keep all engine-module decls (and their tests) compiled into the test
 // build even when unreferenced.
@@ -12,18 +14,27 @@ test {
     std.testing.refAllDecls(@This());
 }
 
-pub const Error = error{ JanetInitFailed, EvalFailed };
+pub const Error = error{ JanetInitFailed, EvalFailed, OutOfMemory };
 
 pub const Engine = struct {
     env: [*c]c.JanetTable,
+    // Owned by the engine; cfuns reach it through input_api.
+    input: *input.State,
 
     pub fn boot() Error!Engine {
         if (c.janet_init() != 0) return error.JanetInitFailed;
-        return .{ .env = c.janet_core_env(null) orelse return error.JanetInitFailed };
+        errdefer c.janet_deinit();
+        const env = c.janet_core_env(null) orelse return error.JanetInitFailed;
+        const st = std.heap.c_allocator.create(input.State) catch return error.OutOfMemory;
+        st.* = input.State.init(std.heap.c_allocator);
+        input_api.register(env, st);
+        return .{ .env = env, .input = st };
     }
 
     pub fn shutdown(self: Engine) void {
-        _ = self;
+        input_api.clearRegistered(self.input);
+        self.input.deinit();
+        std.heap.c_allocator.destroy(self.input);
         c.janet_deinit();
     }
 
@@ -33,6 +44,10 @@ pub const Engine = struct {
             return error.EvalFailed;
         }
         return out;
+    }
+
+    pub fn evalBoolean(self: Engine, source: []const u8) Error!bool {
+        return c.janet_truthy(try self.eval(source)) != 0;
     }
 };
 
@@ -44,3 +59,36 @@ test "boot evaluates expressions" {
     const result = try engine.eval("(+ 40 2)");
     try std.testing.expectEqual(@as(c_int, 42), c.janet_unwrap_integer(result));
 }
+
+test "input cfuns configure bindings and query actions" {
+    const engine = try Engine.boot();
+    defer engine.shutdown();
+    _ = try engine.eval("(input/configure {:key->action {87 :forward 71 :toggle} :button->action {1 :fire} :axis-index->action {5 :fire}})");
+
+    const none = try engine.eval("(tuple (input/pressed? :forward) (input/just-pressed? :forward))");
+    try std.testing.expectEqual(@as(c_int, 0), c.janet_truthy(c.janet_unwrap_tuple(none)[0]));
+    try std.testing.expectEqual(@as(c_int, 0), c.janet_truthy(c.janet_unwrap_tuple(none)[1]));
+
+    // The device feed is engine-internal (the renderer adapter); games
+    // only see the action queries from the repl-side, plus configure
+    // invalid-state errors below.
+    engine.input.poll(.{ .keys = &.{87} });
+    const on = try engine.eval("(tuple (input/pressed? :forward) (input/just-pressed? :forward))");
+    try std.testing.expectEqual(@as(c_int, 1), c.janet_truthy(c.janet_unwrap_tuple(on)[0]));
+    try std.testing.expectEqual(@as(c_int, 1), c.janet_truthy(c.janet_unwrap_tuple(on)[1]));
+    engine.input.endFrame();
+    const after = try engine.eval("(input/just-pressed? :forward)");
+    try std.testing.expectEqual(@as(c_int, 0), c.janet_truthy(after));
+}
+
+test "input cfuns reject invalid configs and unknown actions" {
+    const engine = try Engine.boot();
+    defer engine.shutdown();
+    try std.testing.expectError(error.EvalFailed, engine.eval("(input/configure {:button->action {1 :fire}})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(input/configure {:key->action {87 :fire :a 87}})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(config :bad :key->action)"));
+    _ = try engine.eval("(input/configure {:key->action {87 :forward}})");
+    try std.testing.expectError(error.EvalFailed, engine.eval("(input/pressed? :missing)"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(input/configure {:key->action {87 1}})"));
+}
+

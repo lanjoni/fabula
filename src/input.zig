@@ -71,6 +71,8 @@ pub const State = struct {
     }
 
     pub fn deinit(self: *State) void {
+        var it = self.names.iterator();
+        while (it.next()) |kv| self.allocator.free(kv.key_ptr.*);
         self.names.deinit(self.allocator);
         self.key_to_action.deinit(self.allocator);
         self.button_to_action.deinit(self.allocator);
@@ -81,12 +83,28 @@ pub const State = struct {
         self.* = undefined;
     }
 
-    // Intern an action name; identical names share the id.
+    // Intern an action name; identical names share the id. The name is
+    // copied: Janet keywords/symbols are GC-managed and may move or be
+    // collected, so the map must own its keys.
     pub fn action(self: *State, name: []const u8) std.mem.Allocator.Error!Action {
         if (self.names.get(name)) |a| return a;
+        const owned = try self.allocator.dupe(u8, normalize(name));
+        errdefer self.allocator.free(owned);
         const a: Action = @intCast(self.names.count());
-        try self.names.put(self.allocator, name, a);
+        try self.names.put(self.allocator, owned, a);
         return a;
+    }
+
+    pub fn lookup(self: *const State, name: []const u8) ?Action {
+        return self.names.get(name);
+    }
+
+    // Drops key/button/axis bindings; action names stay interned so ids
+    // referenced by a re-configure keep their meaning.
+    pub fn resetBindings(self: *State) void {
+        self.key_to_action.clearRetainingCapacity();
+        self.button_to_action.clearRetainingCapacity();
+        self.axis_to_action.clearRetainingCapacity();
     }
 
     pub fn bind(self: *State, config: *const Config) Config.Error!void {
@@ -165,6 +183,11 @@ pub const State = struct {
         const was_held = self.held_flags[a];
         self.held_flags[a] = now_held;
         if (now_held and !was_held) self.just_pressed[a] = true;
+    }
+
+    // Action names exclude the leading ':' of Janet keywords.
+    fn normalize(name: []const u8) []const u8 {
+        return if (name.len > 0 and name[0] == ':') name[1..] else name;
     }
 
     pub fn held(self: *const State, a: Action) bool {
