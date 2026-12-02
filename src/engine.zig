@@ -3,12 +3,11 @@ const std = @import("std");
 const c = @import("janet_h.zig");
 
 pub const ecs = @import("ecs.zig");
+pub const input = @import("input.zig");
+pub const camera = @import("camera.zig");
 
-// Keep all engine-module decls (and their tests) compiled into the test // build even when unreferenced.
-comptime {
-    _ = ecs;
-}
-
+// Keep all engine-module decls (and their tests) compiled into the test
+// build even when unreferenced.
 test {
     std.testing.refAllDecls(@This());
 }
