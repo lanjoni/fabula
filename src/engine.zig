@@ -2,6 +2,17 @@ const std = @import("std");
 // Generated with `zig translate-c vendor/janet/janet.h` (pinned janet 1.43.1).
 const c = @import("janet_h.zig");
 
+pub const ecs = @import("ecs.zig");
+
+// Keep all engine-module decls (and their tests) compiled into the test // build even when unreferenced.
+comptime {
+    _ = ecs;
+}
+
+test {
+    std.testing.refAllDecls(@This());
+}
+
 pub const Error = error{ JanetInitFailed, EvalFailed };
 
 pub const Engine = struct {
