@@ -65,7 +65,6 @@ pub const State = struct {
     desired: []bool = &.{},
     just_pressed: []bool = &.{},
 
-
     pub fn init(allocator: std.mem.Allocator) State {
         return .{ .allocator = allocator };
     }
@@ -139,7 +138,6 @@ pub const State = struct {
         if (old_held.len > 0) self.allocator.free(old_held);
         if (old_just.len > 0) self.allocator.free(old_just);
     }
-
 
     // Update action state from one frame of raw device state.
     // Axis value is pressed above 0.5 (analog trigger style).

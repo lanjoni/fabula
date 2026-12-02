@@ -58,7 +58,7 @@ pub fn merge(allocator: std.mem.Allocator, meshes: []const rl.Mesh) !Merged {
         allocator.free(out.vertices.?[0 .. vtotal * 3]);
         allocator.free(out.texcoords.?[0 .. vtotal * 2]);
         allocator.free(out.normals.?[0 .. vtotal * 3]);
-        if (itotal > 0) allocator.free(out.indices.?[0 .. itotal]);
+        if (itotal > 0) allocator.free(out.indices.?[0..itotal]);
     }
 
     var voff: usize = 0;

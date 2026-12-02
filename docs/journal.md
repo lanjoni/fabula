@@ -265,3 +265,13 @@ Agents read this first; the latest entry is the current truth.
     native screenshot identical + wasm build. Note: no camera/ cfuns
     were added — protocol is human-maintained; the engine-side camera
     API is the pure module until the protocol grows one.
+- CI added (2026-12-02): .github/workflows/pr.yaml (modeled on the
+  stabilis repo) with four gates on PR/push to main: zig fmt --check
+  (lint), zig build test (incl. zjolt/zrecast), ReleaseSafe native
+  build (runner needs libgl/libx11 dev packages), and scripts/wasm
+  plus the wasm binary budget check that architecture.md declared
+  ci-enforced (ceiling 20 MB vs ~0.2/0.75 MB today). Toolchain is the
+  pinned mach-nominated tarball, checksum-verified per tools/UPSTREAM,
+  cached emsdk 7.0.1. Local lint fix rode
+  along: three files (render_batch, engine, input) were not fmt-clean
+  since their commits; formatting only, gates re-run green.

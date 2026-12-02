@@ -63,7 +63,9 @@ test "boot evaluates expressions" {
 test "input cfuns configure bindings and query actions" {
     const engine = try Engine.boot();
     defer engine.shutdown();
-    _ = try engine.eval("(input/configure {:key->action {87 :forward 71 :toggle} :button->action {1 :fire} :axis-index->action {5 :fire}})");
+    _ = try engine.eval(
+        "(input/configure {:key->action {87 :forward 71 :toggle} :button->action {1 :fire} :axis-index->action {5 :fire}})",
+    );
 
     const none = try engine.eval("(tuple (input/pressed? :forward) (input/just-pressed? :forward))");
     try std.testing.expectEqual(@as(c_int, 0), c.janet_truthy(c.janet_unwrap_tuple(none)[0]));
@@ -91,4 +93,3 @@ test "input cfuns reject invalid configs and unknown actions" {
     try std.testing.expectError(error.EvalFailed, engine.eval("(input/pressed? :missing)"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(input/configure {:key->action {87 1}})"));
 }
-
