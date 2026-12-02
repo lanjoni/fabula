@@ -422,3 +422,10 @@ Agents read this first; the latest entry is the current truth.
     environmental headless issue as recorded earlier.
   - Gates: zig build test 203/203 (zjolt+zaprecast suites included),
     ReleaseSafe native, wasm build, scripts/check — all green.
+- Same-day addendum: FABULA_STATS=1 (native) prints the live render/stats
+  snapshot every 60 frames in the viewers, plus ms/frame from
+  GetFrameTime: measured at the 60-cap both report 2 draws (batch level)
+  vs 33 draws (unbatched gltf-view) per frame with the expected 16.67 ms.
+  The cfun shape stays the protocol's integer :fps; the ms/frame column
+  answers the earlier note about reporting real frame time in the
+  near-zero-load regime without touching the protocol.

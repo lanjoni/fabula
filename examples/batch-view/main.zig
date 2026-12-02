@@ -59,8 +59,9 @@ fn targetFps() c_int {
 }
 
 // FABULA_UNLIT=1 compares against the lit default (flat texture colors).
-fn unlit() bool {
-    const v = getenv("FABULA_UNLIT") orelse return false;
+// FABULA_STATS=1 prints the live render/stats snapshot every 60 frames.
+fn envFlag(name: [*:0]const u8) bool {
+    const v = getenv(name) orelse return false;
     return std.mem.eql(u8, std.mem.span(v), "1");
 }
 
@@ -221,7 +222,7 @@ fn run() !void {
     const lit = lit_shader.load();
     if (lit.id == 0) return error.ShaderLoadFailed;
     defer rl.UnloadShader(lit);
-    lit_shader.setConfig(lit, if (unlit()) lit_shader.unlit_config else lit_shader.default_config);
+    lit_shader.setConfig(lit, if (envFlag("FABULA_UNLIT")) lit_shader.unlit_config else lit_shader.default_config);
     var li: usize = 0;
     while (li < @as(usize, @intCast(model.materialCount))) : (li += 1) {
         view.materials[li].shader = lit;
@@ -277,6 +278,12 @@ fn run() !void {
         rl.DrawText(fps.ptr, 10, 34, 18, rl.DARKGREEN);
 
         stats.endFrame(@intCast(rl.GetFPS()));
+        if (!@import("builtin").cpu.arch.isWasm() and envFlag("FABULA_STATS") and frames % 60 == 0) {
+            const s = stats.read();
+            std.debug.print("render/stats: fps={d} draw-calls={d} triangles={d} meshes={d} ms/frame={d:.2}\n", .{
+                s.fps, s.draw_calls, s.triangles, s.meshes, rl.GetFrameTime() * 1000.0,
+            });
+        }
         frames += 1;
         if (shot) |s| {
             if (frames >= s.frames) {
