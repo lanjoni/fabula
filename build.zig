@@ -144,6 +144,16 @@ pub fn build(b: *std.Build) void {
     const camera_mod = b.createModule(.{
         .root_source_file = b.path("src/camera.zig"),
     });
+    const lit_shader_h_mod = b.createModule(.{
+        .root_source_file = b.path("src/lit_shader.zig"),
+    });
+    lit_shader_h_mod.addImport("raylib_h", raylib_h_mod);
+    const render_stats_h_mod = b.createModule(.{
+        .root_source_file = b.path("src/render_stats.zig"),
+    });
+    const lighting_h_mod = b.createModule(.{
+        .root_source_file = b.path("src/lighting.zig"),
+    });
 
     const triangle_mod = b.createModule(.{
         .root_source_file = b.path("examples/triangle/main.zig"),
@@ -173,6 +183,9 @@ pub fn build(b: *std.Build) void {
     });
     gltf_view_mod.addImport("raylib_h", raylib_h_mod);
     gltf_view_mod.addImport("camera", camera_mod);
+    gltf_view_mod.addImport("lit_shader", lit_shader_h_mod);
+    gltf_view_mod.addImport("render_stats", render_stats_h_mod);
+    gltf_view_mod.addImport("lighting", lighting_h_mod);
     gltf_view_mod.linkLibrary(raylib_lib);
     addHostLibPath(gltf_view_mod, target);
     const gltf_view_exe = b.addExecutable(.{
@@ -199,6 +212,9 @@ pub fn build(b: *std.Build) void {
     batch_view_mod.addImport("raylib_h", raylib_h_mod);
     batch_view_mod.addImport("camera", camera_mod);
     batch_view_mod.addImport("render_batch", render_batch_h_mod);
+    batch_view_mod.addImport("lit_shader", lit_shader_h_mod);
+    batch_view_mod.addImport("render_stats", render_stats_h_mod);
+    batch_view_mod.addImport("lighting", lighting_h_mod);
     batch_view_mod.linkLibrary(raylib_lib);
     addHostLibPath(batch_view_mod, target);
     const batch_view_exe = b.addExecutable(.{
