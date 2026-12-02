@@ -85,6 +85,11 @@ pub fn build(b: *std.Build) void {
     });
     engine_mod.addIncludePath(b.path("vendor/janet"));
     engine_mod.addCSourceFile(.{ .file = b.path("vendor/janet/janet.c"), .flags = &.{} });
+    // render_batch needs the raylib C declarations (no linking; only
+    // buffer math runs in tests). The examples link the raylib lib.
+    engine_mod.addImport("raylib_h", b.createModule(.{
+        .root_source_file = b.path("src/raylib_h.zig"),
+    }));
 
     const exe = b.addExecutable(.{
         .name = "fabula",
