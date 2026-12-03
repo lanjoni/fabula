@@ -894,3 +894,11 @@ Agents read this first; the latest entry is the current truth.
   capture: shadowed-vs-shadowless pixel diff went from 0 to 27k px,
   and the top-view sweep shows shadows tapering to every edge with no
   frustum cuts.
+- Decision (user, 2026-12-02): the example-level render boilerplate
+  (shadow pass orchestration, shader swaps, per-frame uniform uploads,
+  sampler binding) stays as-is for the remaining Phase 2+ demos and
+  gets tidied into a single engine renderer module (owning Pass +
+  lit_shader + stats; scenes declare rigs, never touch materials or
+  locations) right BEFORE the Janet integration — the Janet cfuns
+  must wrap that renderer, not the raw pass dance, to keep the
+  protocol's render/ surface small.
