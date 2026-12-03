@@ -1392,3 +1392,76 @@ Agents read this first; the latest entry is the current truth.
     headless Chromium console pass (WebGL2 init, PLATFORM: WEB
     Initialized successfully, no uncaught aborts / GL errors),
     FABULA_SHOT verified. Real-browser visual check pending as usual.
+
+- Pre-Phase-4 prep session (2026-12-03, no engine code): the user
+  flagged the example scenes' Zig host boilerplate as a game-dev pain
+  point. Decision: fold the API cleanup INTO Phase 4 rather than a
+  detour before it — window/loop/camera/physics setup is exactly what
+  the Janet layer absorbs; Zig-side helpers would be thrown away.
+  Deliverables: Phase 4 session plan added to docs/roadmap.md (10
+  flex-boundary sessions, session 1 = the human protocol day), and
+  docs/protocol-gaps.md — a disposable evidence-backed gap list pulled
+  from the examples for that protocol tuning day (camera/ missing
+  entirely, no light cfuns, no asset/spawn surface in render/, phys/
+  body signature gaps + missing character controller, nav/bake format
+  unspecified, game/ loop ownership). Biggest open decision flagged for
+  the human: `ent/spawn` archetype semantics, since it gates both the
+  spawn surface and Phase 5's level/.
+
+- Phase 4 session 1 — human protocol tuning day (2026-12-03, no engine
+  code). The human answered every gap in docs/protocol-gaps.md
+  (### decision blocks), citing the feles-tales wrappers as the model.
+  Studied them before writing: rapier.builder (props-table -> engine
+  objects), scenes.entities/new! (origin-tagged entity maps) and
+  app.entities.player create! (glb data + inputs -> composed entity).
+  protocol.md rewritten with the signed-off surfaces: camera/ becomes
+  a namespace with modes (orbit/first-person/follow), ent/ becomes
+  data-first `(ent/new! origin props)` with a per-entity mutable data
+  table, phys/ moves to builder-style props tables + a character
+  sub-surface, nav/bake! takes mesh handles (high level, per decision)
+  and nav/random-point stays engine-side (must lie on the navmesh —
+  resolves the human's "pure math fn?" question), render/ grows
+  load-gltf + gltf-nodes + light add/remove/set cfuns, game/set-update!
+  is the single per-frame hook (raw delta; scene factors untouched),
+  `!` suffixes normalized per docs/scripting.md. Mesh physics shape
+  dropped (never exercised). Agent fills flagged for veto: mutable
+  data table as the entity state answer, bake from mesh handles.
+  docs/protocol-gaps.md is consumed; delete when Phase 4 port work
+  starts if nothing refers back to it. Gates not run this session —
+  docs only.
+- Post protocol-day follow-up (2026-12-03): entity state immutability
+  clarified — `(ent/data id)` returns one engine-owned mutable bag, but
+  values inside stay immutable (Janet structs/tuples, swap-whole like
+  an atom; the feles-tales `:data` atom behaved the same). Whole-table
+  copies rejected: deep-copy per read would GC-churn the update loop
+  against the no-per-frame-allocation policy. Noted in protocol.md
+  ent/data.
+- Protocol amendment (2026-12-03, user): :mesh body shape re-added to
+  phys/body-add! after being dropped earlier the same day. Rationale:
+  mesh-based terrain cannot be box-approximated, and Phase 5 Crocotile
+  import makes it likely; matches feles-tales static-trimesh!. Scope:
+  static-only (Jolt MeshShape); dynamic mesh props get a convex hull
+  shape instead; implemented only when the first mesh-terrain level
+  needs it, protocol entry carries that caveat.
+- Entity state direction (2026-12-03, user): focus on performance and
+  event reaction, not immutability. (ent/data id) stays a plain
+  mutable bag on the hot path (no copies, no per-frame allocation);
+  change-notifying hooks are intentionally open until gameplay proves
+  the need — the FSM end-of-frame transition pattern covers it for
+  now. protocol.md ent/data updated accordingly.
+- Post protocol-day (2026-12-03, user): two extra Phase 4 proof
+  examples planned beyond the ports — a combat example (entity
+  interaction: sensors/triggers or raycast hit tests, health in
+  ent/data, impulse knockback) and a score example (HUD). Known gaps
+  they will force: text/HUD rendering surface and sensor/trigger
+  overlap queries (feles-tales: sensor colliders +
+  intersect-sensor); both get a tuning round when the ports reach
+  them. Expecting more gaps to surface during translation is by
+  design — ports are the API review.
+- Phase 4 kick-off housekeeping (2026-12-03, user): tuning-day work
+  moved to branch phase4/janet-layer; docs/protocol-gaps.md deleted —
+  its decisions live in protocol.md, roadmap.md and journal.md. Extra
+  proof targets (combat, score/HUD) noted in roadmap.md; their gaps
+  (text/HUD surface, sensor/trigger overlap) get a mini tuning round
+  when the ports reach them. Session 2 (Janet boot + cfun bridge) is
+  next on this branch.

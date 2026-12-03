@@ -159,6 +159,47 @@ push them.
 - Script hot-reload; environment survives reload
 - Human day: write/tune the protocol doc before this phase starts
 
+Session plan (boundaries flex; one milestone per session; the examples'
+host boilerplate is the agenda — window/loop/camera/physics setup all
+move behind the protocol, games become Janet scripts; tuning-day gap
+evidence in git history + journal, 2026-12-03):
+
+1. **Human protocol day — DONE (2026-12-03).** protocol.md signed
+   off: camera/, light cfuns, phys/ body+character surface, nav/bake
+   format, ent data-first spawn + data table, game/ update hook.
+2. **Janet boot + cfun bridge.** Environment boots with protocol
+   cfuns; error propagation (a script error never crashes the engine);
+   `game/quit` + frame counter.
+3. **Engine-owned loop + scene/.** Fixed timestep, hidden-window skip,
+   per-frame order (scene update -> physics -> input end-of-frame);
+   scene/register/switch/push/pop + delta factor. Proof: input-demo
+   runs from Janet.
+4. **ent/ + render spawn surface.** `(ent/new! origin props)` /
+   destroy/remove-by-origin + data table, mesh/model load + attach
+   (glTF path proven in gltf-view).
+5. **phys/ + nav/ cfuns.** Full body params (motion/friction/
+   restitution/damping, cylinder), character controller surface,
+   raycast, find-path/bake/randomPoint. Proof: physics-shapes or
+   nav-agents from Janet.
+6. **camera/ + lighting.** Default orbit camera + script cameras;
+   Rig add/remove + cast_shadows flag. Proof: nav-physics from Janet.
+7. **NetREPL** (TCP native, in-process).
+8. **Hot reload** — environment survives re-evaluation.
+9. **Web boot** — Janet engine boot on wasm + netrepl WebSocket bridge
+   (Phase 1/2 leftover). wasm gate green all along.
+10. **Backstop** — only leftovers shed from earlier sessions: decide
+    example-harness dedupe (FABULA_* env, shot args) after the ports
+    show what survives; docs updates.
+
+Extra proof targets (user, 2026-12-03; expected to surface gaps as
+the ports do): (1) a combat example — player damaging entities, via
+sensor/trigger overlap or raycast hit tests, health in `ent/data`,
+knockback via apply-impulse; forces the sensor/trigger decision
+(feles-tales precedent: sensor colliders + intersect-sensor queries).
+(2) a score example — exposes the missing text/HUD surface (nothing
+in the protocol renders text today). Both get a mini protocol-tuning
+round when reached.
+
 ## Phase 5 — Crocotile integration (4–8 sessions)
 
 Levels are built in Crocotile 3D; Fabula imports its output.
