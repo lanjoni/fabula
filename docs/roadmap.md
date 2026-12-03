@@ -7,7 +7,7 @@ Failed sessions are reverted, not debugged forward.
 ## Phase 0 — Skeleton (3 sessions) — COMPLETE
 
 Status: complete (2026-12-02, sessions 1–2). Janet 1.43.1 vendored; raylib
-6.2 vendored after the Mach pivot; zjolt (Jolt 5.3.1) + zrecast vendored and
+6.2 vendored after the renderer pivot; zjolt (Jolt 5.3.1) + zrecast vendored and
 tested (174/174); wasm build green (`scripts/wasm`); `scripts/check` runs
 tests + ReleaseSafe native + wasm.
 
@@ -15,7 +15,7 @@ Acceptance gates:
 
 - [x] `build.zig` compiles raylib (vendored), zjolt (vendored Jolt), zrecast
       (vendored Recast/Detour), Janet amalgamated — all pinned, all committed
-      (Mach spike: native compiled + native triangle passed; web gate
+      (spike: native compiled + native triangle passed; web gate
       impossible → pivot, see journal 2026-12-02)
 - [x] emsdk + zig wasm target wired (`scripts/wasm`: zig objects + emcc link)
 - [x] local script: `zig build test` + native build + wasm build

@@ -2,11 +2,8 @@
 # Upgrade sessions edit this file AND the pins in tools/install.sh together.
 
 tools/zig — build compiler
-    version    2026.4.10-mach — upstream ziglang's "mach nominated"
-               nightly label; installed via the hexops mirror. The name
-               is the tarball's identity only (no mach dependency).
-    zig        0.16.0-dev.3142+5ccfeb926
-    sha256     ab4e7bf6358a63e50aeec2243547b63791c75523685ad458d0c339448d723a88
+    version    0.16.0 (stable; official ziglang.org tarball)
+    sha256     70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00
 
 tools/emsdk — wasm build (scripts/wasm)
     version    7.0.1 (git clone + ./emsdk install/activate 7.0.1)

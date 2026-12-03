@@ -5,9 +5,9 @@
 set -e
 cd "$(dirname "$0")/.."
 
-ZIG_URL=https://pkg.hexops.org/zig/zig-x86_64-linux-0.16.0-dev.3142+5ccfeb926.tar.xz
-ZIG_DIR=zig-x86_64-linux-0.16.0-dev.3142+5ccfeb926
-ZIG_SHA=ab4e7bf6358a63e50aeec2243547b63791c75523685ad458d0c339448d723a88
+ZIG_URL=https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz
+ZIG_DIR=zig-x86_64-linux-0.16.0
+ZIG_SHA=70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00
 EMSDK_REPO=https://github.com/emscripten-core/emsdk
 EMSDK_VER=7.0.1
 

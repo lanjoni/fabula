@@ -2,7 +2,7 @@
     .name = .fabula,
     .version = "0.0.1",
     .fingerprint = 0xfbd5f34f4dd587a7, // Changing this has security and trust implications.
-    .minimum_zig_version = "0.17.1",
+    .minimum_zig_version = "0.16.0",
     .dependencies = .{
         .zjolt = .{
             .path = "vendor/zjolt",
