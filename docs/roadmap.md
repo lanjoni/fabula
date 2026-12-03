@@ -117,8 +117,26 @@ scenes see zero behavior or frame-cost change until a scene opts in:
 
 ## Phase 3 — Navigation (5–8 sessions)
 
-- Navmesh bake from level meshes, Detour path query
-- `nav/find-path` in protocol, agent follows path sample
+User-shaped deliverables (2026-12-03): (1) a sample with agents moving
+and avoiding obstacles; (2) the same combined with physics — static
+geometry is baked as obstacles, dynamic bodies are not, so agents can
+push them.
+
+- [x] Navmesh bake from level meshes, Detour path query (2026-12-03,
+      session 1; `src/nav.zig` seam: `Nav.bake` from an indexed
+      triangle soup with agent dims (radius/2 cell size), buffer-based
+      `findPath` (nearest-poly -> corridor -> straight path, `.partial`
+      for unreachable goals) and `randomPoint`; tested — detour around a
+      wall, partial-in-island, off-mesh -> null, random-on-mesh; host
+      `examples/nav-agents`: one triangle soup feeds both bake and draw,
+      six agents wander by random-goal -> corners; native gate, wasm
+      bundle (245 KB, nav ffi minus tilecache/crowd/abi units) and
+      headless Chromium pass)
+- [ ] `nav/find-path` in protocol, agent follows path sample — engine
+      seam landed above; the Janet cfuns join the protocol surface in
+      Phase 4 (precedent: ent/ exist Zig-side without cfuns)
+- [ ] Deliverable 2: physics + nav — static colliders baked as
+      obstacles, dynamic pushable bodies excluded from the mesh
 
 ## Phase 4 — Janet layer (6–10 sessions)
 

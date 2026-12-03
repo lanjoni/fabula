@@ -1235,3 +1235,124 @@ Agents read this first; the latest entry is the current truth.
     wasm bundle (physics bundle ~1.59 MB), headless Chromium console
     pass (WebGL2 init, rAF loop, no GL errors). Real-browser visual
     confirmation pending for the human as usual.
+
+- Phase 3 session 1 (2026-12-03) — navmesh bake + Detour path query
+  milestone (deliverable 1 of the user-shaped Phase 3: sample with
+  agents moving and avoiding obstacles; deliverable 2 — static physics
+  geometry as baked obstacles with dynamic pushables excluded from the
+  bake — is the next session).
+  - `src/nav.zig`: engine nav seam over vendored zrecast. `Nav.bake`
+    takes an indexed triangle soup (Y up) + agent dims (radius 0.4,
+    height 1.8, climb 0.4, slope 50 defaults; cell size = radius/2),
+    installs zrecast's allocator seam for the bake window and RE-INSTALLS
+    it around destroy — Detour frees its create-time allocations through
+    the installed allocator, so reset-before-destroy crashed glibc
+    (double free) in all four tests until the window covered both ends.
+    `findPath(from, to, out)` is buffer-based (no per-frame allocation:
+    caller-owned waypoint slice over a fixed corridor+corners stack),
+    returns null when either endpoint is off-mesh, `.partial` when the
+    goal is unreachable (agent walks to the closest reachable point and
+    re-plans — zrecast's partial-is-a-result ruling). `randomPoint` via
+    Detour's findRandomPoint with an owned xorshift source
+    (`random_source.Source` must live at a stable address; init() binds
+    the state pointer).
+  - Tests (4): path detours a wall (no waypoint inside the eroded
+    footprint, swing past the wall ends, non-partial), a 4 m pit yields
+    a partial path confined to the start island, off-mesh goal ->
+    null, random point on the mesh (y quantizes one cell_height above
+    the floor, so <= 0.15, not == 0).
+  - Host example: `examples/nav-agents` (native + wasm). The level is
+    ONE triangle soup (floor + two doorway walls + pillars via
+    `nav.geometry.appendPlane/appendBox`) feeding both the bake and the
+    draw pass — the sample's point is that agents plan through exactly
+    the geometry they see. Six colored agents wander (findRandomPoint
+    goal -> findPath corners -> arrive -> re-goal); left-click sends all
+    agents to the picked floor point; path polylines + goal spheres
+    drawn; orbit camera right-drag. Verified FABULA_SHOT (agents around
+    the doorway walls). No physics: dynamic bodies never enter the
+    bake by design; pushing interactions land next session.
+  - Wasm bake findings: zrecast FFI units minus tilecache/crowd/
+    steering/corridor/abi (abi's static_asserts assume 64-bit pointers;
+    unused externs emit no undefined symbols) -> nav bundle 245 KB wasm.
+    `scripts/wasm` grew the zrecast compile (flags mirror
+    vendor/zrecast/build.zig ReleaseSafe: NDEBUG, -fno-exceptions)
+    plus `$TMP/zrecast_options.zig` (version must match
+    vendor/zrecast/build.zig.zon) and the build-obj dep order
+    (--dep lines attach to the NEXT -M, root first). The example needs
+    rmodels.o in the emcc link (DrawCube/Cylinder/Grid live there).
+    Engine modules must not call std.log on the wasm32-freestanding
+    target: the default logger pulls std.debug -> Io.Threaded -> posix
+    (IOV_MAX/getrandom) and fails to compile even when only warn() is
+    referenced. lighting.zig's pattern holds — warnings travel as data:
+    `Nav.bake` grew a `log_out` out-param carrying Recast's failure
+    log; the host example prints it via printf and panics.
+  - Environment note: `zig build test` now prints "failed command: test
+    ... --listen=-" lines while exiting 0 with all 214 tests passing —
+    reproduced at HEAD without my changes (stash-verified) — Janet's
+    eval-error prints to the IPC stream are the suspect. Exit code
+    remains the gate.
+  - Gates: zig build test 214/214 (4 nav tests included), fmt clean,
+    ReleaseSafe native + FABULA_SHOT verified, scripts/wasm green,
+    headless Chromium pass over http (WebGL2 init, "PLATFORM: WEB
+    Initialized successfully", no uncaught aborts, no GL errors; file://
+    CORS blocks wasm fetch — serve the bundle). Real-browser visual
+    confirmation pending for the human as usual.
+
+- Follow-up (user: "render the navmesh as debug, toggle it"): the seam
+  grew `Nav.debugSurface(allocator)` — the walkable surface read back
+  out of the RUNTIME navmesh (tiles -> coarse verts -> convex polys
+  fan-triangulated, off-mesh connections skipped, both slices caller-
+  freed), not from the bake input, so what it draws is what Detour
+  walks. Note the mesh includes wall/table TOPS: they are walkable
+  polys even when isolated (recast walks them only via connections) —
+  expected. Test added (index bounds, floor-or-top y range, eroded
+  margin off the wall sides). The demo uploads it once as a raylib
+  Mesh (vertex colors, +Y normals, lifted 2 cm off the floor, 16-bit
+  index cap with a printf fallback), draws it behind the level with
+  the N key toggle (label shows navmesh: on/off), alpha-120 vertex
+  colors blend over the floor. Ownership finding: raylib-owned mesh
+  arrays freed with its internal free() on UnloadModel, so they come
+  from the em_alloc seam (malloc-family), NOT std.heap.c_allocator —
+  which also does not compile on wasm32-freestanding (libc-unsigned
+  target; the em_alloc comment's rule generalizes: any raylib-owned
+  buffer an example passes to raylib goes through em_alloc). Also
+  learned: stdout redirected to a file is fully buffered — printf
+  diagnostics vanish from a log read before process exit; wrap runs
+  in stdbuf -oL when probing live output. XTEST keyboard injection
+  reaches raylib with erratic latency (immediate press+release pairs
+  were sometimes dropped; press-and-hold 2.5 s landed) — mouse
+  injected reliably; the N toggle verified by prints + screenshots
+  (navmesh: on/off, overlay visible/hidden). Gates: green check
+  (test + ReleaseSafe native + wasm, nav bundle rebuilt).
+
+- Follow-up (user: "not transparent mesh"): the overlay WAS alpha-blending
+  but raylib 6's default MODEL shader re-lights the mesh — measured opaque
+  run rendered vertex (170,110,255) as (146,113,215) — so vertex alpha
+  never reached the framebuffer as authored and 120-alpha read as a solid
+  slab. Fix: the overlay material gets its own unlit vertex-color shader
+  (LoadShaderFromMemory; "#version 330" native, "#version 300 es" web,
+  mvp + vertexColor only), draw order per the transparency rule: mesh
+  drawn LAST inside BeginMode3D, depth-TEST on (walls occlude it) and
+  explicit BeginBlendMode(BLEND_ALPHA)/End; vertex color now light cyan
+  (120,200,255,120). Floor green reads through; agents/walls crisp.
+  Verified native (FABULA_SHOT); gates green (check: test + ReleaseSafe
+  + wasm).
+
+- Follow-up (user: "purple transparent, floor visible below it"): the
+  cyan iteration exposed the REAL bug behind "not transparent": raylib's
+  DrawPlane/Grid/lines/cylinders accumulate into ONE deferred rlgl vertex
+  batch while DrawMesh renders IMMEDIATELY — so the plane (and grid) in
+  the batch flushed AFTER the overlay and their fragments got depth-
+  rejected against the overlay's written depth (mesh y~0.12 vs floor
+  y=0): the overlay blended over the cleared sky, never over the floor,
+  whatever the shader. Pixel forensics nailed it: mesh-over-sky matched
+  (170,110,255)*a + (102,191,255)*(1-a) EXACTLY at every alpha. Fix:
+  the overlay draws LAST inside BeginMode3D, preceded by an explicit
+  rlDrawRenderBatchActive() — committed buffered geometry, then the
+  mesh blends against it; earlier flush probes were invalid because a
+  bisect move had accidentally placed the mesh BEFORE the plane.
+  Lesson for engine policy: any DrawMesh mixed with immediate-mode
+  geometry needs a batch flush at the seam — worth remembering for the
+  level mesh import work (Phase 5). Vertex color now (190,110,255,
+  alpha 165): purple reads clearly, grid lines show through. Gates:
+  green check.
