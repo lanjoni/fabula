@@ -902,3 +902,97 @@ Agents read this first; the latest entry is the current truth.
   locations) right BEFORE the Janet integration — the Janet cfuns
   must wrap that renderer, not the raw pass dance, to keep the
   protocol's render/ surface small.
+- Phase 2 session 1 (2026-12-03) — Jolt engine seam + Hello World port
+  (native + wasm).
+  - `src/physics.zig`: the engine physics seam (pure Zig, imports zjolt
+    + ecs only). Jolt init pinned to `num_threads = 0` (no worker
+    threads; jobs execute on the calling thread during barrier Wait —
+    sequential and deterministic, and Jolt's JPH_CPU_WASM path ignores
+    thread counts entirely when built without pthreads, so no pthread
+    dependency on web). Two-layer rig (non-moving/moving object layers
+    1:1 with broad-phase layers, filters mirroring Jolt's Hello World
+    Layers.h). `World`: create/destroy, gravity, addBody over a Shape
+    union (box half-extents/sphere/cylinder/capsule), removeBody,
+    setLinearVelocity, step; `spawnLinked(store, origin, desc)` adds a
+    rigid body plus an ECS entity and keeps the link — `sync()` writes
+    body pos/quat back into store transforms (entity<->body sync).
+    ecs.zig types are re-exported from physics.zig so consumers never
+    root a second ecs module (same "one module per file" collision rule
+    as raylib_h). Tests: layer filter matrix; drop-a-box-onto-floor
+    through 120 fixed steps with store-sync assertions.
+  - `examples/physics-shapes`: port of Jolt's official HelloWorld.cpp
+    (CC0) — floor, velocity drop — extended with the pyramid layout
+    from the performance test's PyramidScene.h (6-high, 1 m boxes) and
+    a capsule + cylinder drop. Bodies render via raylib primitives:
+    per body a column-major matrix from the synced ECS transform is
+    pushed with rlPushMatrix/rlMultMatrixf and the shape primitive
+    draws at the local origin. Right-click spawns a ball from the
+    camera with velocity toward the pyramid (repeatable Hello World
+    velocity demo). Fixed-timestep accumulator (1/60, max 5 catch-up
+    steps, skipped while hidden) per architecture.md. render/stats
+    adapter, FABULA_SHOT/FABULA_MAXFPS/FABULA_STATS knobs. Native
+    ReleaseSafe gate screenshot verified; uncapped numbers available
+    via FABULA_MAXFPS=0 for a later bench.
+  - **em_alloc must guarantee 16-byte alignment on every allocation**.
+    dlmalloc's malloc/realloc guarantee only 8, but zphysicsRealloc
+    slices old memory as [*]align(16) (rvec_align) and safe-mode
+    @alignCast panics ("incorrectAlignment", stack: BodyManager::Init
+    realloc on wasm). Native glibc malloc is 16-aligned, which masked
+    it — native tests would never catch this. Fix: emAlloc always
+    posix_memalign(max(align, 16)), emRemap declines growth (realloc's
+    result alignment is unguaranteed; the Allocator copy path is
+    aligned via posix_memalign), shrink stays in place. posix_memalign
+    for >16 was already needed by Jolt's cache-line free lists (first
+    crash of the session: "zphysics: out of memory" = em_alloc
+    returning null for a 64-byte-aligned request).
+  - Wasm joltc build (scripts/wasm): source list mirrors
+    vendor/zjolt/build.zig — keep the two in sync with the vendored
+    dependency. Lessons earned on emsdk 7.0.1 + clang 24:
+    - `-include type_traits`: emsdk 7's libc++ no longer pulls
+      <type_traits> out of <utility> (<cmath> neither); Jolt's headers
+      assume the transitive include. Non-invasive force-include fixes
+      every TU.
+    - `-sDEFAULT_TO_CXX` on the link: joltc.a needs libc++; plain emcc
+      drivers only pull it for C++ inputs and an .o input is not one.
+    - `-sSTACK_SIZE=8388608`: the 64 KB default overflows inside
+      ProcessBodyPair during the first collision step ("Stack overflow
+      detected" then memory-access OOB). 8 MB matches a native thread
+      stack; heap grows to the 16 MB temp allocator on top, fine.
+    - zphysics.zig patch (vendored, same pattern as the two existing
+      ones): zphysicsFree sliced [0..info.size] with a u48 tracked size
+      — u48 as a usize slice bound does not compile on wasm32;
+      @intCast to usize. (u48 was chosen to fit x86-64 tracking; the
+      cast preserves the exact semantics.)
+  - **wasm32 tail-padding ABI drift (open for the character session)**:
+    Itanium dsize layout REUSES CharacterBaseSettings' tail padding on
+    wasm32 — mUp ends at dsize 60 against a 64-byte C mirror, so
+    CharacterSettings fields sit 4 bytes earlier than JPC's header
+    mirror (offsetof mGravityFactor 72 vs 76; sizeof mismatch x2).
+    Every other JPC mirror passes. Vendored JoltPhysicsC_Extensions.cpp
+    now skips those three static asserts under `__wasm32__` with a
+    comment; the JPC_Character* API itself still compiles but its
+    settings mirrors must be reworked per-ABI before the character
+    controller milestone can run on web (native unaffected).
+  - Phys-on-wasm probe technique (worth keeping): a physics-only build
+    (no raylib) linked by emcc and run in emsdk's node —
+    `emcc obj.o joltc.a -sDEFAULT_TO_CXX -sSTACK_SIZE=8388608`; export
+    the entry with `@export(&fn, .{ .name = "__main_argc_argv" })`
+    (bare `pub export fn` did NOT surface in Module for node); emsdk
+    7's run() never auto-calls main, so node must invoke
+    __main_argc_argv/_main itself. Probe proves init/world/bodies/
+    120 steps/box settled (y=0 on the floor top) — the chain em_alloc
+    -> zphysics -> Jolt all works on wasm.
+  - Web bundle gate: console-verified (WebGL2 ES 3.0 context, TIMER
+    entered, only the known cosmetic ES2 vertexAttribPointer noise);
+    new headless-chromium note: this version refuses software WebGL
+    fallback without `--enable-unsafe-swiftshader`, and --screenshot
+    still never captures an ASYNCIFY canvas frame (black 2.9 KB PNG,
+    same environmental flakiness recorded in Phase 1) — the console
+    pass plus the node probe carries the gate; real-browser visual
+    confirmation pending for the human as usual.
+  - Phys bundle ~5.14 MB wasm (of the 20 MB budget; emcc -Os objects +
+    ASYNCIFY). Jolt compile is one-time cached under
+    zig-out/web/tmp/jolt/joltc.a.
+  - Gates: zig build test green (includes the physics suite), ReleaseSafe
+    native (pre-existing LLD libGL/libX11 archive-member warnings on all
+    examples, exit 0), scripts/wasm green, native screenshot verified.

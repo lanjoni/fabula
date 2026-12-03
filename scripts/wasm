@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Wasm build: emsdk (C side) + zig cc (Zig side), linked by emcc.
 # Outputs: zig-out/web/fabula-triangle.html (Phase 0 gate),
-# zig-out/web/fabula-gltf-view.html (glTF fixture, Phase 1) and
-# zig-out/web/fabula-batch-view.html (batching demo, Phase 1).
+# zig-out/web/fabula-gltf-view.html (glTF fixture, Phase 1),
+# zig-out/web/fabula-batch-view.html (batching demo, Phase 1),
+# zig-out/web/fabula-physics-shapes.html (Jolt shapes demo, Phase 2).
 set -e
 cd "$(dirname "$0")/.."
 
@@ -40,6 +41,179 @@ emcc "$R/rmodels.c" -c -o "$TMP/rmodels.o" \
 
 BUNDLE="-sALLOW_MEMORY_GROWTH=1 -sUSE_GLFW=3 -sASYNCIFY -sMAX_WEBGL_VERSION=2 \
     -sEXPORTED_RUNTIME_METHODS=ccall -sEXPORT_ALL"
+
+# Jolt C++ (vendored zjolt). Source list mirrors vendor/zjolt/build.zig —
+# keep the two in sync when the vendored dependency changes. Compile-time
+# macros must match zjolt's defaults: cross-platform determinism on,
+# debug renderer off, asserts off (ReleaseSafe). No pthreads: Jolt's
+# JPH_CPU_WASM path ignores worker threads and runs jobs on the caller.
+JOLT=vendor/zjolt
+JOLT_SRC=(
+    JoltC/JoltPhysicsC.cpp
+    JoltC/JoltPhysicsC_Extensions.cpp
+    AABBTree/AABBTreeBuilder.cpp
+    Core/Color.cpp
+    Core/Factory.cpp
+    Core/IssueReporting.cpp
+    Core/JobSystemSingleThreaded.cpp
+    Core/JobSystemThreadPool.cpp
+    Core/JobSystemWithBarrier.cpp
+    Core/LinearCurve.cpp
+    Core/Memory.cpp
+    Core/Profiler.cpp
+    Core/RTTI.cpp
+    Core/Semaphore.cpp
+    Core/StringTools.cpp
+    Core/TickCounter.cpp
+    Geometry/ConvexHullBuilder.cpp
+    Geometry/ConvexHullBuilder2D.cpp
+    Geometry/Indexify.cpp
+    Geometry/OrientedBox.cpp
+    Math/Vec3.cpp
+    ObjectStream/ObjectStream.cpp
+    ObjectStream/ObjectStreamBinaryIn.cpp
+    ObjectStream/ObjectStreamBinaryOut.cpp
+    ObjectStream/ObjectStreamIn.cpp
+    ObjectStream/ObjectStreamOut.cpp
+    ObjectStream/ObjectStreamTextIn.cpp
+    ObjectStream/ObjectStreamTextOut.cpp
+    ObjectStream/SerializableObject.cpp
+    ObjectStream/TypeDeclarations.cpp
+    Physics/Body/Body.cpp
+    Physics/Body/BodyCreationSettings.cpp
+    Physics/Body/BodyInterface.cpp
+    Physics/Body/BodyManager.cpp
+    Physics/Body/MassProperties.cpp
+    Physics/Body/MotionProperties.cpp
+    Physics/Character/Character.cpp
+    Physics/Character/CharacterBase.cpp
+    Physics/Character/CharacterVirtual.cpp
+    Physics/Collision/BroadPhase/BroadPhase.cpp
+    Physics/Collision/BroadPhase/BroadPhaseBruteForce.cpp
+    Physics/Collision/BroadPhase/BroadPhaseQuadTree.cpp
+    Physics/Collision/BroadPhase/QuadTree.cpp
+    Physics/Collision/CastConvexVsTriangles.cpp
+    Physics/Collision/CastSphereVsTriangles.cpp
+    Physics/Collision/CollideConvexVsTriangles.cpp
+    Physics/Collision/CollideSphereVsTriangles.cpp
+    Physics/Collision/CollisionDispatch.cpp
+    Physics/Collision/CollisionGroup.cpp
+    Physics/Collision/EstimateCollisionResponse.cpp
+    Physics/Collision/GroupFilter.cpp
+    Physics/Collision/GroupFilterTable.cpp
+    Physics/Collision/ManifoldBetweenTwoFaces.cpp
+    Physics/Collision/NarrowPhaseQuery.cpp
+    Physics/Collision/NarrowPhaseStats.cpp
+    Physics/Collision/PhysicsMaterial.cpp
+    Physics/Collision/PhysicsMaterialSimple.cpp
+    Physics/Collision/Shape/BoxShape.cpp
+    Physics/Collision/Shape/CapsuleShape.cpp
+    Physics/Collision/Shape/CompoundShape.cpp
+    Physics/Collision/Shape/ConvexHullShape.cpp
+    Physics/Collision/Shape/ConvexShape.cpp
+    Physics/Collision/Shape/CylinderShape.cpp
+    Physics/Collision/Shape/DecoratedShape.cpp
+    Physics/Collision/Shape/EmptyShape.cpp
+    Physics/Collision/Shape/HeightFieldShape.cpp
+    Physics/Collision/Shape/MeshShape.cpp
+    Physics/Collision/Shape/MutableCompoundShape.cpp
+    Physics/Collision/Shape/OffsetCenterOfMassShape.cpp
+    Physics/Collision/Shape/PlaneShape.cpp
+    Physics/Collision/Shape/RotatedTranslatedShape.cpp
+    Physics/Collision/Shape/ScaledShape.cpp
+    Physics/Collision/Shape/Shape.cpp
+    Physics/Collision/Shape/SphereShape.cpp
+    Physics/Collision/Shape/StaticCompoundShape.cpp
+    Physics/Collision/Shape/TaperedCapsuleShape.cpp
+    Physics/Collision/Shape/TaperedCylinderShape.cpp
+    Physics/Collision/Shape/TriangleShape.cpp
+    Physics/Collision/TransformedShape.cpp
+    Physics/Constraints/ConeConstraint.cpp
+    Physics/Constraints/Constraint.cpp
+    Physics/Constraints/ConstraintManager.cpp
+    Physics/Constraints/ContactConstraintManager.cpp
+    Physics/Constraints/DistanceConstraint.cpp
+    Physics/Constraints/FixedConstraint.cpp
+    Physics/Constraints/GearConstraint.cpp
+    Physics/Constraints/HingeConstraint.cpp
+    Physics/Constraints/MotorSettings.cpp
+    Physics/Constraints/PathConstraint.cpp
+    Physics/Constraints/PathConstraintPath.cpp
+    Physics/Constraints/PathConstraintPathHermite.cpp
+    Physics/Constraints/PointConstraint.cpp
+    Physics/Constraints/PulleyConstraint.cpp
+    Physics/Constraints/RackAndPinionConstraint.cpp
+    Physics/Constraints/SixDOFConstraint.cpp
+    Physics/Constraints/SliderConstraint.cpp
+    Physics/Constraints/SpringSettings.cpp
+    Physics/Constraints/SwingTwistConstraint.cpp
+    Physics/Constraints/TwoBodyConstraint.cpp
+    Physics/DeterminismLog.cpp
+    Physics/IslandBuilder.cpp
+    Physics/LargeIslandSplitter.cpp
+    Physics/PhysicsScene.cpp
+    Physics/PhysicsSystem.cpp
+    Physics/PhysicsUpdateContext.cpp
+    Physics/Ragdoll/Ragdoll.cpp
+    Physics/SoftBody/SoftBodyCreationSettings.cpp
+    Physics/SoftBody/SoftBodyMotionProperties.cpp
+    Physics/SoftBody/SoftBodyShape.cpp
+    Physics/SoftBody/SoftBodySharedSettings.cpp
+    Physics/StateRecorderImpl.cpp
+    Physics/Vehicle/MotorcycleController.cpp
+    Physics/Vehicle/TrackedVehicleController.cpp
+    Physics/Vehicle/VehicleAntiRollBar.cpp
+    Physics/Vehicle/VehicleCollisionTester.cpp
+    Physics/Vehicle/VehicleConstraint.cpp
+    Physics/Vehicle/VehicleController.cpp
+    Physics/Vehicle/VehicleDifferential.cpp
+    Physics/Vehicle/VehicleEngine.cpp
+    Physics/Vehicle/VehicleTrack.cpp
+    Physics/Vehicle/VehicleTransmission.cpp
+    Physics/Vehicle/Wheel.cpp
+    Physics/Vehicle/WheeledVehicleController.cpp
+    RegisterTypes.cpp
+    Renderer/DebugRenderer.cpp
+    Renderer/DebugRendererPlayback.cpp
+    Renderer/DebugRendererRecorder.cpp
+    Renderer/DebugRendererSimple.cpp
+    Skeleton/SkeletalAnimation.cpp
+    Skeleton/Skeleton.cpp
+    Skeleton/SkeletonMapper.cpp
+    Skeleton/SkeletonPose.cpp
+    TriangleSplitter/TriangleSplitter.cpp
+    TriangleSplitter/TriangleSplitterBinning.cpp
+    TriangleSplitter/TriangleSplitterMean.cpp
+)
+# The Zig options module zjolt's zphysics.zig reads (same defaults as
+# vendor/zjolt/build.zig in ReleaseSafe).
+cat > "$TMP/zjolt_options.zig" <<'EOF'
+pub const use_double_precision = false;
+pub const enable_debug_renderer = false;
+pub const enable_cross_platform_determinism = true;
+pub const enable_asserts = false;
+EOF
+if [ ! -f "$TMP/joltc.a" ]; then
+    mkdir -p "$TMP/jolt"
+    JOLT_FLAGS="-std=c++17 -Os -fno-exceptions -fno-access-control \
+        -fno-sanitize=undefined -DJPH_CROSS_PLATFORM_DETERMINISTIC -w \
+        -include type_traits \
+        -I$JOLT/libs -I$JOLT/libs/JoltC"
+    # -include type_traits: emsdk 7 libc++ no longer pulls <type_traits>
+    # out of <utility>; Jolt's headers assume it transitively.
+    for rel in "${JOLT_SRC[@]}"; do
+        obj="$TMP/jolt/$(echo "$rel" | tr / _).o"
+        if [ ! -f "$obj" ]; then
+            if [[ "$rel" == JoltC/* ]]; then
+                src="$JOLT/libs/$rel"
+            else
+                src="$JOLT/libs/Jolt/$rel"
+            fi
+            emcc "$src" -c -o "$obj" $JOLT_FLAGS
+        fi
+    done
+    emar rcs "$TMP/joltc.a" "$TMP"/jolt/*.o
+fi
 
 # Zig side: engine code as an emscripten-linkable object. The web entry
 # point is exported as __main_argc_argv; _main maps to it in the glue.
@@ -125,4 +299,26 @@ emcc "$TMP/shadowmap.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" \
     --preload-file assets/examples/robot.glb@/robot.glb \
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
 
-echo "wasm ok: $OUT/fabula-triangle.html $OUT/fabula-gltf-view.html $OUT/fabula-batch-view.html $OUT/fabula-shadow-boxes.html $OUT/fabula-shadowmap.html"
+# Phase 2: Jolt Hello World port. The zig object carries the engine
+# physics seam (src/physics.zig -> zphysics); emcc links the joltc
+# archive.
+"$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
+    --dep raylib_h --dep camera --dep render_stats --dep physics --dep em_alloc \
+    -Mroot=examples/physics-shapes/main.zig \
+    -Mraylib_h=src/raylib_h.zig -Mcamera=src/camera.zig \
+    -Mrender_stats=src/render_stats.zig -Mem_alloc=src/em_alloc.zig \
+    --dep zjolt -Mphysics=src/physics.zig \
+    --dep zphysics_options -Mzjolt=vendor/zjolt/src/zphysics.zig \
+    -Mzphysics_options="$TMP/zjolt_options.zig" \
+    -Ivendor/zjolt/libs/JoltC -I"$EMSDK/upstream/emscripten/cache/sysroot/include" \
+    -femit-bin="$TMP/physics-shapes.o"
+
+emcc "$TMP/physics-shapes.o" "$TMP/joltc.a" "$TMP/rcore.o" "$TMP/rshapes.o" \
+    "$TMP/rtextures.o" "$TMP/rtext.o" "$TMP/rmodels.o" \
+    -o "$OUT/fabula-physics-shapes.html" \
+    --shell-file "$R/minshell.html" \
+    -sDEFAULT_TO_CXX \
+    -sSTACK_SIZE=8388608 \
+    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
+
+echo "wasm ok: $OUT/fabula-triangle.html $OUT/fabula-gltf-view.html $OUT/fabula-batch-view.html $OUT/fabula-shadow-boxes.html $OUT/fabula-shadowmap.html $OUT/fabula-physics-shapes.html"

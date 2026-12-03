@@ -1,0 +1,357 @@
+// Phase 2 milestone: port of Jolt's official Hello World example
+// (jrouwe/JoltPhysics HelloWorld.cpp, CC0) on the engine physics seam
+// (src/physics.zig), with the pyramid layout from the Jolt performance
+// test's PyramidScene.h. Basic shapes render via raylib primitives;
+// bodies sync through the ECS store every frame. Right-click launches
+// a ball at the pyramid (velocity demo). Headless gate:
+// FABULA_SHOT=<frames>,<path.png>.
+const std = @import("std");
+const rl = @import("raylib_h");
+const camera_mod = @import("camera");
+const render_stats = @import("render_stats");
+const physics = @import("physics");
+const em_alloc = @import("em_alloc");
+
+extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
+extern fn printf(fmt: [*:0]const u8, ...) c_int;
+
+const is_web = @import("builtin").cpu.arch.isWasm();
+
+fn targetFps() c_int {
+    const v = getenv("FABULA_MAXFPS") orelse return 60;
+    return std.fmt.parseInt(c_int, std.mem.span(v), 10) catch 60;
+}
+
+fn envFlag(name: [*:0]const u8) bool {
+    const v = getenv(name) orelse return false;
+    return std.mem.eql(u8, std.mem.span(v), "1");
+}
+
+const Shot = struct { frames: usize, path: [:0]const u8 };
+fn nativeShotArgs() ?Shot {
+    const v = getenv("FABULA_SHOT") orelse return null;
+    const text = std.mem.span(v);
+    const comma = std.mem.indexOfScalar(u8, text, ',') orelse return null;
+    const frames = std.fmt.parseInt(usize, text[0..comma], 10) catch return null;
+    return .{ .frames = frames, .path = text[comma + 1 ..] };
+}
+
+// rlgl state fns are compiled into raylib but not declared in raylib.h.
+extern fn rlDrawRenderBatchActive() void;
+extern fn rlPushMatrix() void;
+extern fn rlPopMatrix() void;
+extern fn rlMultMatrixf(matf: *const f32) void;
+
+fn v3(p: [3]f32) rl.Vector3 {
+    return .{ .x = p[0], .y = p[1], .z = p[2] };
+}
+
+fn f3(v: rl.Vector3) [3]f32 {
+    return .{ v.x, v.y, v.z };
+}
+
+// HelloWorld floor: a large static box, top face at y = 0.
+const floor_half: [3]f32 = .{ 30, 1, 30 };
+const floor_pos: [3]f32 = .{ 0, -1, 0 };
+
+// PyramidScene layout, scaled to a 1 m box.
+const pyramid_height = 6;
+const box_size: f32 = 1.0;
+const box_sep: f32 = 0.1;
+
+// HelloWorld drop: an initial sphere given downward velocity (also the
+// shape gallery: capsule and cylinder drop beside it).
+const drop_pos: [3]f32 = .{ -4, 2, 0 };
+const drop_vel: [3]f32 = .{ 0, -5, 0 };
+
+// Ball launcher (the samples app's click-launch, minus the ray test).
+const ball_radius: f32 = 0.4;
+const ball_speed: f32 = 30.0;
+
+const Kind = enum { floor, box, sphere, capsule, cylinder, ball };
+
+const Scene = struct {
+    body: physics.BodyId,
+    kind: Kind,
+    // Draw parameters per kind.
+    he: [3]f32 = .{ 0.5, 0.5, 0.5 }, // box half extents
+    radius: f32 = 0.5,
+    half_height: f32 = 0.5,
+};
+
+pub fn main() void {
+    run() catch @panic("physics-shapes: run failed");
+}
+
+fn emscriptenMain(argc: c_int, argv: [*][*:0]u8) callconv(.c) c_int {
+    _ = argc;
+    _ = argv;
+    run() catch @panic("physics-shapes: run failed");
+    return 0;
+}
+comptime {
+    @export(&emscriptenMain, .{ .name = "__main_argc_argv" });
+}
+
+fn run() !void {
+    const allocator = em_alloc.allocator;
+    const shot = nativeShotArgs();
+    const width: c_int = 960;
+    const height: c_int = 600;
+
+    // Single-threaded Jolt init (engine seam, num_threads = 0).
+    try physics.init(allocator);
+    defer physics.deinit();
+
+    var store = physics.Store.init(allocator);
+    defer store.deinit();
+
+    const world = try physics.World.create(allocator, 2048);
+    defer world.destroy();
+    world.setGravity(.{ 0, -9.81, 0 });
+
+    rl.SetConfigFlags(rl.FLAG_MSAA_4X_HINT);
+    rl.InitWindow(width, height, "fabula physics-shapes (Jolt Hello World port)");
+    defer rl.CloseWindow();
+    rl.SetTargetFPS(targetFps());
+
+    const origin = try store.intern("physics-shapes");
+    var scene: std.ArrayListUnmanaged(Scene) = .empty;
+    defer scene.deinit(allocator);
+
+    // HelloWorld: static floor.
+    {
+        // Floor is unlinked static geometry; the store sync targets
+        // moving bodies.
+        const body = try world.addBody(.{
+            .shape = .{ .box = floor_half },
+            .pos = floor_pos,
+            .motion = .static,
+            .friction = 0.5,
+            .restitution = 0,
+        });
+        try scene.append(allocator, .{ .body = body, .kind = .floor });
+    }
+
+    // PyramidScene: boxes, one shape reused by Jolt via a shared
+    // refcounted shape; the engine seam creates per body here, which is
+    // the protocol shape for now (shape sharing needs a protocol entry).
+    var i: usize = 0;
+    while (i < pyramid_height) : (i += 1) {
+        const lo = i / 2;
+        const hi = pyramid_height - (i + 1) / 2;
+        var j: usize = lo;
+        while (j < hi) : (j += 1) {
+            var k: usize = lo;
+            while (k < hi) : (k += 1) {
+                const half = 0.5 * box_size;
+                const pos = [3]f32{
+                    -@as(f32, @floatFromInt(pyramid_height)) + box_size * @as(f32, @floatFromInt(j)) + (if (i & 1 == 1) half else 0.0),
+                    half + (box_size + box_sep) * @as(f32, @floatFromInt(i)),
+                    -@as(f32, @floatFromInt(pyramid_height)) + box_size * @as(f32, @floatFromInt(k)) + (if (i & 1 == 1) half else 0.0),
+                };
+                const link = try world.spawnLinked(&store, origin, .{
+                    .shape = .{ .box = .{ half, half, half } },
+                    .pos = pos,
+                    .friction = 0.6,
+                    .restitution = 0.05,
+                });
+                try scene.append(allocator, .{ .body = link.body, .kind = .box });
+            }
+        }
+    }
+
+    // HelloWorld: a dynamic sphere with downward velocity.
+    {
+        const link = try world.spawnLinked(&store, origin, .{
+            .shape = .{ .sphere = 0.5 },
+            .pos = drop_pos,
+            .restitution = 0.5,
+        });
+        world.setLinearVelocity(link.body, drop_vel);
+        try scene.append(allocator, .{ .body = link.body, .kind = .sphere });
+    }
+    // Shape gallery: capsule and cylinder drops.
+    {
+        const link = try world.spawnLinked(&store, origin, .{
+            .shape = .{ .capsule = .{ .half_height = 0.4, .radius = 0.3 } },
+            .pos = .{ 3, 3, 2 },
+            .restitution = 0.3,
+        });
+        try scene.append(allocator, .{ .body = link.body, .kind = .capsule });
+    }
+    {
+        const link = try world.spawnLinked(&store, origin, .{
+            .shape = .{ .cylinder = .{ .half_height = 0.5, .radius = 0.35 } },
+            .pos = .{ -3, 4, 2 },
+            .restitution = 0.3,
+        });
+        try scene.append(allocator, .{ .body = link.body, .kind = .cylinder });
+    }
+
+    // Broad phase optimization once after batch insertion (HelloWorld
+    // note: never per frame).
+    world.physics.optimizeBroadPhase();
+
+    if (!is_web) {
+        const body_count: c_int = @intCast(world.physics.getNumBodies());
+        var pyr: c_int = pyramid_height;
+        _ = &pyr;
+        _ = printf("physics-shapes: %d bodies (pyramid %d high) + drops\n", body_count, pyr);
+    }
+
+    const center = rl.Vector3{ .x = 0, .y = 1.5, .z = 0 };
+    var orbit = camera_mod.Orbit{};
+    orbit.frame(f3(center), 38.0);
+
+    var cam = rl.Camera{
+        .position = v3(orbit.position()),
+        .target = center,
+        .up = .{ .x = 0, .y = 1, .z = 0 },
+        .fovy = 45.0,
+        .projection = rl.CAMERA_PERSPECTIVE,
+    };
+
+    var stats = render_stats.State{};
+
+    // Fixed timestep accumulator (architecture.md): step 1/60, catch up
+    // when deltas pile up.
+    const fixed_dt: f32 = 1.0 / 60.0;
+    const max_steps_per_frame = 5;
+    var accumulator: f32 = 0;
+
+    var frames: usize = 0;
+    while (!rl.WindowShouldClose()) {
+        stats.beginFrame();
+
+        const dt: f32 = @floatCast(rl.GetFrameTime());
+        if (!rl.IsWindowHidden()) accumulator += dt;
+
+        // Right-click: launch a ball from the camera toward the pyramid
+        // (the velocity demo of the Hello World drop, repeatable).
+        if (rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_RIGHT)) {
+            const target = center;
+            const from = cam.position;
+            var dir = [3]f32{ target.x - from.x, target.y - from.y, target.z - from.z };
+            const len = @sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+            if (len > 0.001) {
+                dir[0] /= len;
+                dir[1] /= len;
+                dir[2] /= len;
+                const link = try world.spawnLinked(&store, origin, .{
+                    .shape = .{ .sphere = ball_radius },
+                    .pos = f3(from),
+                    .restitution = 0.6,
+                });
+                world.setLinearVelocity(link.body, .{ dir[0] * ball_speed, dir[1] * ball_speed, dir[2] * ball_speed });
+                try scene.append(allocator, .{ .body = link.body, .kind = .ball });
+            }
+        }
+
+        var steps: usize = 0;
+        while (accumulator >= fixed_dt) {
+            try world.step(fixed_dt);
+            accumulator -= fixed_dt;
+            steps += 1;
+            if (steps >= max_steps_per_frame) {
+                accumulator = 0;
+                break;
+            }
+        }
+        world.sync(&store);
+
+        if (rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT)) {
+            const d = rl.GetMouseDelta();
+            orbit.rotate(d.x, d.y);
+        }
+        orbit.zoom(rl.GetMouseWheelMove());
+        cam.position = v3(orbit.position());
+
+        rl.BeginDrawing();
+        defer rl.EndDrawing();
+
+        rl.ClearBackground(rl.SKYBLUE);
+
+        rl.BeginMode3D(cam);
+        rl.DrawGrid(40, 1.0);
+
+        var tris: usize = 0;
+        // Each scene item draws from its synced ECS transform; a local
+        // matrix (column-major, raylib layout) orients the primitives.
+        for (scene.items) |item| {
+            var t: *const physics.Transform = undefined;
+            var found = false;
+            for (world.links.items) |link| {
+                if (link.body == item.body) {
+                    t = store.transform(link.entity).?;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) continue;
+            var m = physics.toMat(t.*);
+            rlDrawBody(&m, item, &tris, &stats);
+        }
+
+        rl.EndMode3D();
+
+        var label_buf: [128]u8 = undefined;
+        const label = try std.fmt.bufPrintZ(&label_buf, "fabula physics-shapes: {d} bodies | right-click launches a ball", .{world.physics.getNumBodies()});
+        rl.DrawText(label.ptr, 10, 10, 18, rl.DARKGREEN);
+        var fps_buf: [16]u8 = undefined;
+        const fps = try std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{rl.GetFPS()});
+        rl.DrawText(fps.ptr, 10, 34, 18, rl.DARKGREEN);
+
+        stats.endFrame(@intCast(rl.GetFPS()));
+        if (!is_web and envFlag("FABULA_STATS") and frames % 60 == 0) {
+            const s = stats.read();
+            _ = printf("render/stats: fps=%d draw-calls=%d triangles=%d ms-frame=%.2f\n", s.fps, s.draw_calls, s.triangles, rl.GetFrameTime() * 1000.0);
+        }
+        frames += 1;
+        if (shot) |s| {
+            if (frames >= s.frames) {
+                rlDrawRenderBatchActive();
+                rl.TakeScreenshot(s.path.ptr);
+                break;
+            }
+        }
+    }
+}
+
+// One body draw: transform frame + primitive per kind. Nominal triangle
+// counts, since primitive triangle counts are fixed and known.
+fn rlDrawBody(m: *[16]f32, item: Scene, tris: *usize, stats: *render_stats.State) void {
+    rlPushMatrix();
+    rlMultMatrixf(@ptrCast(m));
+    switch (item.kind) {
+        .floor => {
+            const top = floor_pos;
+            const w = floor_half[0] * 2;
+            const h = floor_half[1] * 2;
+            const l = floor_half[2] * 2;
+            rl.DrawCube(v3(top), w, h, l, rl.DARKGREEN);
+            tris.* += 12;
+        },
+        .box => {
+            const s = item.he;
+            rl.DrawCube(.{ .x = 0, .y = 0, .z = 0 }, s[0] * 2, s[1] * 2, s[2] * 2, rl.ORANGE);
+            rl.DrawCubeWires(.{ .x = 0, .y = 0, .z = 0 }, s[0] * 2, s[1] * 2, s[2] * 2, rl.MAROON);
+            tris.* += 24;
+        },
+        .sphere, .ball => {
+            const col: rl.Color = if (item.kind == .sphere) rl.BLUE else rl.MAGENTA;
+            rl.DrawSphereEx(.{ .x = 0, .y = 0, .z = 0 }, item.radius, 12, 12, col);
+            tris.* += 288;
+        },
+        .capsule => {
+            rl.DrawCapsule(.{ .x = 0, .y = -item.half_height, .z = 0 }, .{ .x = 0, .y = item.half_height, .z = 0 }, item.radius, 8, 6, rl.VIOLET);
+            tris.* += 96;
+        },
+        .cylinder => {
+            rl.DrawCylinder(.{ .x = 0, .y = 0, .z = 0 }, item.radius, item.radius, item.half_height * 2, 12, rl.GOLD);
+            tris.* += 72;
+        },
+    }
+    rlPopMatrix();
+    stats.recordMesh(@intCast(tris.*));
+}
