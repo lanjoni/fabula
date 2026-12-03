@@ -75,18 +75,18 @@ const drop_vel: [3]f32 = .{ 0, -5, 0 };
 const ball_radius: f32 = 0.4;
 const ball_speed: f32 = 45.0;
 
-// Static arena: one long wall fences the north. Pyramid is open west;
-// inverted ramps sit close to the spawn east of it, rising WESTWARD
-// toward the pyramid (walk east to the low end), so the player can
-// easily reach both. The walkable one is 20 deg (max_slope 50); the
-// steep one is 60 deg and gets refused.
+// Static arena: one long low wall fences the far north. Pyramid is
+// open west; ramps sit just east of the spawn, rising EASTWARD with
+// their low ends facing the plaza (camera starts facing the pyramid,
+// so walking 'backwards' straight east climbs). The walkable one is
+// 20 deg (max_slope 50); the steep one is 60 deg and gets refused.
 const char_half_height: f32 = 0.5;
 const char_radius: f32 = 0.3;
 const char_start: [3]f32 = .{ 5, 0.8, -1.2 }; // open plaza: pyramid west, ramps east
 const walk_speed: f32 = 4.0;
 const jump_speed: f32 = 6.5;
 
-// Static arena geometry: quats about Z for the ramps.
+// Static arena geometry: quats about Z for the ramps (rise east).
 fn zRot(deg: f32) [4]f32 {
     const h = std.math.degreesToRadians(deg) / 2.0;
     return .{ 0, 0, @sin(h), @cos(h) };
@@ -256,8 +256,8 @@ fn run() !void {
         col: rl.Color = rl.GRAY,
     }{
         .{ .he = .{ 3, 1, 0.3 }, .pos = .{ 5.6, 1.0, 10 } }, // north wall (low, far)
-        .{ .he = .{ 3, 0.25, 2.5 }, .pos = .{ 11.4, 0.80, -3.4 }, .rot = zRot(-20), .col = rl.BROWN },
-        .{ .he = .{ 2, 0.25, 2.5 }, .pos = .{ 15.4, 1.75, 0.3 }, .rot = zRot(-60), .col = rl.BROWN },
+        .{ .he = .{ 3, 0.25, 2.5 }, .pos = .{ 10.5, 0.80, -3.4 }, .rot = zRot(20), .col = rl.BROWN },
+        .{ .he = .{ 2, 0.25, 2.5 }, .pos = .{ 15.2, 1.75, 0.3 }, .rot = zRot(60), .col = rl.BROWN },
     };
     for (arena) |a| {
         const body = try world.addBody(.{
@@ -303,6 +303,9 @@ fn run() !void {
     const center = v3(char_start);
     var orbit = camera_mod.Orbit{};
     orbit.frame(f3(center), 14.0);
+    // Face the pyramid so compass keys (W west, S east, A/D north/south)
+    // line up with the axis-aligned ramp/wall geometry.
+    orbit.yaw = std.math.pi / 2.0;
 
     const cam = rl.Camera{
         .position = v3(orbit.position()),
@@ -520,7 +523,7 @@ fn frameStep() callconv(.c) void {
     rl.EndMode3D();
 
     var label_buf: [160]u8 = undefined;
-    const label = std.fmt.bufPrintZ(&label_buf, "fabula physics-shapes: {d} bodies | WASD walk, Space jump; pyramid west, inverted ramps east, wall north", .{f.world.physics.getNumBodies()}) catch unreachable;
+    const label = std.fmt.bufPrintZ(&label_buf, "fabula physics-shapes: {d} bodies | WASD walk, Space jump; pyramid west, ramps east (walk back), wall north", .{f.world.physics.getNumBodies()}) catch unreachable;
     rl.DrawText(label.ptr, 10, 10, 18, rl.DARKGREEN);
     var fps_buf: [16]u8 = undefined;
     const fps = std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{rl.GetFPS()}) catch unreachable;
@@ -530,6 +533,10 @@ fn frameStep() callconv(.c) void {
     if (!is_web and envFlag("FABULA_STATS") and f.frames % 60 == 0) {
         const s = f.stats.read();
         _ = printf("render/stats: fps=%d draw-calls=%d triangles=%d ms-frame=%.2f\n", s.fps, s.draw_calls, s.triangles, rl.GetFrameTime() * 1000.0);
+        if (f.character) |ch| {
+            const p = ch.pos();
+            _ = printf("char: x=%.2f y=%.2f z=%.2f ground=%d\n", p[0], p[1], p[2], @intFromEnum(ch.groundState()));
+        }
     }
     f.frames += 1;
     if (f.shot) |s| {

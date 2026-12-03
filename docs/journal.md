@@ -1202,6 +1202,18 @@ Agents read this first; the latest entry is the current truth.
     character spawns with mass 20 (pushing is max_strength-governed, so
     shovability is unchanged); heavier crates were rejected — they would
     out-friction the 300 N shove on the base rows.
+  - Follow-up (user: "the ramps don't work at all"): they didn't — the
+    INVERTED ramp layout put a 2.9 m cliff on the spawn side, and the
+    initial camera yaw (0.7 rad) skewed camera-relative walking ~40
+    degrees off the world axes, so straight-key paths missed the low
+    ends by meters (the probes walked along the ramp axis, hiding it).
+    Fix: initial camera yaw = pi/2 (facing the pyramid, so W=west to
+    the pyramid, S=east onto the ramp low ends, A/D north/south) and
+    ramps un-inverted (rise east, low ends 2.5 m from the spawn).
+    End-to-end XTEST verification: FABULA_STATS now prints the char
+    pos; driving S shows x 5.0 y 0.80 -> 8.12/1.02 -> 11.65/2.31 ->
+    over the top. Lesson: layout probes must drive the same
+    camera-relative input the demo uses, not axis-aligned velocities.
   - Gates: zig build test 210/210 (character suite included), fmt clean,
     ReleaseSafe native (FABULA_SHOT + XTEST walk/jump/push verified),
     scripts/wasm green — the per-ABI mirror asserts compile into the
