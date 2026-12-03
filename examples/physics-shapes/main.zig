@@ -2,9 +2,8 @@
 // (jrouwe/JoltPhysics HelloWorld.cpp, CC0) on the engine physics seam
 // (src/physics.zig), with the pyramid layout from the Jolt performance
 // test's PyramidScene.h. Basic shapes render via raylib primitives;
-// bodies sync through the ECS store every frame. Right-click launches
-// a ball at the pyramid (velocity demo). Headless gate:
-// FABULA_SHOT=<frames>,<path.png>.
+// bodies sync through the ECS store every frame. Left-click shoots a
+// ball where the cursor points. Right-drag orbits the camera.
 const std = @import("std");
 const rl = @import("raylib_h");
 const camera_mod = @import("camera");
@@ -66,7 +65,7 @@ const drop_vel: [3]f32 = .{ 0, -5, 0 };
 
 // Ball launcher (the samples app's click-launch, minus the ray test).
 const ball_radius: f32 = 0.4;
-const ball_speed: f32 = 30.0;
+const ball_speed: f32 = 45.0;
 
 const Kind = enum { floor, box, sphere, capsule, cylinder, ball };
 
@@ -227,10 +226,11 @@ fn run() !void {
         const dt: f32 = @floatCast(rl.GetFrameTime());
         if (!rl.IsWindowHidden()) accumulator += dt;
 
-        // Right-click: shoot from the camera toward where the cursor
+        // Left-click: shoot from the camera toward where the cursor
         // points — the mouse ray intersected with the floor plane
         // (y = 0); above the horizon aims 30 m along the ray.
-        if (rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_RIGHT)) {
+        // Orbiting is on right-drag instead.
+        if (rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT)) {
             const ray = rl.GetScreenToWorldRay(rl.GetMousePosition(), cam);
             const from = [3]f32{ ray.position.x, ray.position.y, ray.position.z };
             const rdir = [3]f32{ ray.direction.x, ray.direction.y, ray.direction.z };
@@ -269,7 +269,7 @@ fn run() !void {
         }
         world.sync(&store);
 
-        if (rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT)) {
+        if (rl.IsMouseButtonDown(rl.MOUSE_BUTTON_RIGHT)) {
             const d = rl.GetMouseDelta();
             orbit.rotate(d.x, d.y);
         }
@@ -305,7 +305,7 @@ fn run() !void {
         rl.EndMode3D();
 
         var label_buf: [128]u8 = undefined;
-        const label = try std.fmt.bufPrintZ(&label_buf, "fabula physics-shapes: {d} bodies | right-click shoots at the cursor", .{world.physics.getNumBodies()});
+        const label = try std.fmt.bufPrintZ(&label_buf, "fabula physics-shapes: {d} bodies | left-click shoots at the cursor, right-drag orbits", .{world.physics.getNumBodies()});
         rl.DrawText(label.ptr, 10, 10, 18, rl.DARKGREEN);
         var fps_buf: [16]u8 = undefined;
         const fps = try std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{rl.GetFPS()});

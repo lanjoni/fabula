@@ -1010,3 +1010,6 @@ Agents read this first; the latest entry is the current truth.
   (DrawSphereWires/DrawCapsuleWires/DrawCylinderWires; boxes already
   had wires) — same pushed matrix, darker shade of each fill color.
   Gates re-run green (tests, ReleaseSafe, wasm).
+- Follow-up (user request): shooting moved to left-click with the shot
+  raised from 30 to 45 m/s; right-drag now orbits the camera (the two
+  mouse buttons swapped). Gates re-run green.
