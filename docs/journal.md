@@ -695,3 +695,14 @@ Agents read this first; the latest entry is the current truth.
   Verified: native screenshot (robot+cube shadows), FABULA_SHADOWS=0
   differs, wasm bundle in headless Chromium (ANGLE hardware) with
   console state lines and no new GL errors beyond the known ES2 noise.
+- Fix (user-reported, shadowmap migration): arrow-key light movement was
+  broken in both builds — shadowPass uploaded the shadow uniforms only
+  once (a set-once latch valid for static lights like gltf-view), so
+  the lit shader kept the first frame's lightVP while the depth map
+  re-rasterized from the moved light; the compare matrix disagreed with
+  the raster and shadows broke the moment the light moved. Rule for the
+  engine render system: shadow uniform uploads are per-frame whenever
+  the light is not static; the set-once pattern is for static rigs.
+  Verified with a temporary auto-sweep build: two captures at different
+  phases show the robot/cube shadows tracking the light direction
+  (frame diff 16k px); sweep reverted after the experiment.

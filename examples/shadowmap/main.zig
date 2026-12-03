@@ -80,7 +80,10 @@ fn drawScene(platform: *rl.Model, cube: *rl.Model, robot: *rl.Model) void {
 // PASS 1 helper: swap every material to the engine depth shader, draw,
 // restore. The rig's casts_shadow flag decides whether the pass runs;
 // render/stats keeps counting the scene pass only.
-fn shadowPass(platform: *rl.Model, cube: *rl.Model, robot: *rl.Model, pass: *const render_shadow.Pass, caster: render_shadow.Caster, lit: rl.Shader, locs: lit_shader.ShadowLocs, set: *bool) void {
+// shadow uniforms upload EVERY frame: the arrow keys move the light, so
+// a set-once latch leaves the compare matrix stale while the depth map
+// re-rasterizes (the set-once trap only suits static lights).
+fn shadowPass(platform: *rl.Model, cube: *rl.Model, robot: *rl.Model, pass: *const render_shadow.Pass, caster: render_shadow.Caster, lit: rl.Shader, locs: lit_shader.ShadowLocs, first: *bool) void {
     const models = [_]*rl.Model{ platform, cube, robot };
     for (models) |model| {
         for (0..@intCast(model.materialCount)) |i|
@@ -93,9 +96,9 @@ fn shadowPass(platform: *rl.Model, cube: *rl.Model, robot: *rl.Model, pass: *con
         for (0..@intCast(model.materialCount)) |i|
             model.materials[i].shader = lit;
     }
-    if (!set.*) {
-        lit_shader.setShadow(lit, locs, light_vp, (render_shadow.Settings{}).bias, true);
-        set.* = true;
+    lit_shader.setShadow(lit, locs, light_vp, (render_shadow.Settings{}).bias, true);
+    if (!first.*) {
+        first.* = true;
         // Depth map self-check: an empty (1.0) center means the pass
         // drew nothing; -1 = readback unsupported (web).
         const dc = pass.readCenter();
