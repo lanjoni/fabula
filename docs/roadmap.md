@@ -168,21 +168,28 @@ that survived — docs/protocol.md now carries the reset decisions:
   do boot / runFrame / device feed / protocol draw / present. Nothing
   else per example.
 
-Restart plan (session boundaries flex):
+Restart plan (session boundaries flex). NEXT SESSION starts at 1.
 
-1. Host harness + Janet boot + fbl bridge — the shared example harness
-   (boot/main.janet eval/device-feed/camera/present/FABULA_* + wasm
-   shim, so an example's Zig is ~1 harness call), env with the fbl.<ns>
-   bindings, editor stubs under scripts/lib/, error propagation.
+1. Harness + Janet boot + fbl bridge. The shared example harness
+   (boot + scripts/main.janet eval + device feed + camera mapping +
+   present + FABULA_* + wasm shim — an example's Zig is ~1 harness
+   call), env with the fbl.<ns> bindings filled with real cfuns, editor
+   stubs in scripts/lib/ and docs (fbl.scene.janet...), error
+   propagation. Gate: a hello-main boots and a script error never
+   crashes the engine.
+   - Keep the engine module raylib-free so the test suite stays light
+     (CI-regression guard from the reset).
 2. Engine loop + fbl.scene (map register!, deferred switch/push/pop,
-   delta factor) + fbl.input + fbl.draw script-owned visuals;
-   input-demo becomes a pure Janet script over the harness.
+   delta factor) + fbl.input + fbl.draw; input-demo becomes a pure
+   Janet script over the harness.
 3. fbl.ent + fbl.render spawn (+ gltf-view port).
 4. fbl.phys + fbl.nav (physics-shapes + nav-agents ports, script-drawn
    via fbl.draw).
 5. fbl.camera + lights (nav-physics port).
-6. NetREPL (native).
-7. Hot-reload.
+6. NetREPL (native, line protocol; round-trip test learned the hard
+   way in the prior attempt is in journal history).
+7. Hot-reload (game/reload! + mtime watch + module-cache drop for
+   imported scripts — scripting.md hot-reload note).
 8. Web netrepl (WebSocket bridge + browser verification).
 
 The earlier attempt's engine-side learnings stay in journal.md history

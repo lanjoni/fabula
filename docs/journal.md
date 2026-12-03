@@ -1494,3 +1494,10 @@ Agents read this first; the latest entry is the current truth.
   scene visuals are script-owned too (physics-shapes/nav-agents drew
   identical primitive loops in Zig before the reset). Roadmap restart
   plan updated: session 1 builds the harness + fbl bridge.
+- Session hand-off (2026-12-04): restart plan sharpened for a fresh
+  session start (docs/roadmap.md NEXT SESSION marker). Session 1 =
+  harness + boot + fbl bridge + editor stubs; CI-regression guard
+  attached (engine module stays raylib-free so the test suite does not
+  link the full raylib lib again). scripting.md now records module
+  organization for game scripts (main.janet imports everything, module
+  singletons, hot-reload module-cache caveat).

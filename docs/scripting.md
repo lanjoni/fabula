@@ -60,3 +60,22 @@ find raw key codes in gameplay code, move them to the input config.
 - Injected dependencies make fake components trivial — the feles-tales
   mock strategy (module aliases) has no Janet equivalent, so design
   functions to take data in rather than import engine modules.
+
+
+## Modules — organizing game scripts
+
+`scripts/main.janet` is the only file the engine evaluates by default;
+it imports everything else. Imported scripts are plain Janet modules:
+
+- `(import ai/goblin)` loads `scripts/ai/goblin.janet` (repo-relative
+  default module paths; cwd = repo root).
+- A module evaluates once per run — later imports hit the cache. A
+  module-level `(var state @())` is a singleton shared game-wide; its
+  top-level defs are its surface, reached as `goblin/update!`.
+- One module evaluates once; keep side effects (engine calls) out of
+  module load except for the main's scene registration, or the reload
+  story gets murky.
+- Hot-reload note: the engine re-evaluates evalFile-tracked scripts,
+  but imported modules stay in the module cache. When games need live
+  reload of imported modules, the reload path must drop the module
+  cache too — that lands with the hot-reload session, not before.
