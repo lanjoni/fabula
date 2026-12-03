@@ -125,6 +125,7 @@ const Frame = struct {
     crate_spawn: [crate_positions.len][3]f32,
     cam: rl.Camera,
     orbit: camera_mod.Orbit,
+    follow: [3]f32 = .{ 0, 0, 0 },
     stats: render_stats.State = .{},
     click_marker: ?rl.Vector3 = null,
     navmesh_model: ?rl.Model = null,
@@ -428,8 +429,6 @@ fn frameStep() callconv(.c) void {
 
     // Fixed timestep: per character — push probe, walk along corners —
     // then one world step. Catch-up capped like examples/physics-shapes.
-    // Fixed timestep: per character — push probe, walk along corners —
-    // then one world step. Catch-up capped like examples/physics-shapes.
     const dt: f32 = @floatCast(rl.GetFrameTime());
     if (!rl.IsWindowHidden()) f.accumulator += dt;
     var steps: usize = 0;
@@ -489,15 +488,19 @@ fn frameStep() callconv(.c) void {
         f.orbit.rotate(d.x, d.y);
     }
     f.orbit.zoom(rl.GetMouseWheelMove());
-    // Camera follows the agents' centroid.
+    // Camera damped-follows the agents' centroid, height locked to the
+    // floor so landing/jumping agents don't bob it. The damp keeps the
+    // view stable while the agents scatter to their own goals.
     var centroid = [3]f32{ 0, 0, 0 };
     for (&f.agents) |*agent| {
         const p = agent.character.pos();
         centroid[0] += p[0] / agent_count;
-        centroid[1] += p[1] / agent_count;
         centroid[2] += p[2] / agent_count;
     }
-    f.orbit.target = centroid;
+    const fade: f32 = 1.0 - @exp(-dt * 3.0);
+    f.follow[0] += (centroid[0] - f.follow[0]) * fade;
+    f.follow[2] += (centroid[2] - f.follow[2]) * fade;
+    f.orbit.target = .{ f.follow[0], 0, f.follow[2] };
     f.cam.position = v3(f.orbit.position());
     f.cam.target = v3(f.orbit.target);
 
