@@ -152,12 +152,21 @@ ENSURE_SIZE_ALIGN(JPH::RayCastResult, JPC_RayCastResult)
 ENSURE_SIZE_ALIGN(JPH::RayCastSettings, JPC_RayCastSettings)
 
 ENSURE_SIZE_ALIGN(JPH::CharacterBaseSettings, JPC_CharacterBaseSettings)
-// wasm32 drift: Itanium dsize layout reuses CharacterBaseSettings' tail
-// padding (60 vs a 64-byte C mirror), so CharacterSettings and
-// CharacterVirtualSettings mirrors are offset there. Mirror the structs
-// per-ABI before reintroducing the asserts — tracked for the character
-// controller session (see docs/journal.md).
-#if !defined(__wasm32__)
+// wasm32 drift: the Itanium ABI reuses CharacterBaseSettings' tail
+// padding (derived fields start at dsize 60), so the two settings
+// structs cannot compare against the C header mirror there. The probed
+// runtime offsets below stand in for the mirror asserts on wasm32
+// (probed 2026-12-03, see docs/journal.md).
+#if defined(__wasm32__)
+static_assert(offsetof(JPH::CharacterSettings, mLayer) == 60);
+static_assert(offsetof(JPH::CharacterSettings, mMass) == 64);
+static_assert(offsetof(JPH::CharacterSettings, mGravityFactor) == 72);
+static_assert(sizeof(JPH::CharacterSettings) == 80);
+static_assert(offsetof(JPH::CharacterVirtualSettings, mID) == 60);
+static_assert(offsetof(JPH::CharacterVirtualSettings, mMass) == 64);
+static_assert(offsetof(JPH::CharacterVirtualSettings, mMaxNumHits) == 124);
+static_assert(offsetof(JPH::CharacterVirtualSettings, mInnerBodyLayer) == 144);
+#else
 ENSURE_SIZE_ALIGN(JPH::CharacterSettings, JPC_CharacterSettings)
 ENSURE_SIZE_ALIGN(JPH::CharacterVirtualSettings, JPC_CharacterVirtualSettings)
 #endif

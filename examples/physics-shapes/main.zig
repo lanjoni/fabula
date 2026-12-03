@@ -75,7 +75,28 @@ const drop_vel: [3]f32 = .{ 0, -5, 0 };
 const ball_radius: f32 = 0.4;
 const ball_speed: f32 = 45.0;
 
-const Kind = enum { floor, box, sphere, capsule, cylinder, ball };
+// Static arena: one long low wall fences the far north. Pyramid is
+// open west; ramps sit just east of the spawn, rising EASTWARD with
+// their low ends facing the plaza (camera starts facing the pyramid,
+// so walking 'backwards' straight east climbs). The walkable one is
+// 20 deg (max_slope 50); the steep one is 60 deg and gets refused.
+const char_half_height: f32 = 0.5;
+const char_radius: f32 = 0.3;
+const char_start: [3]f32 = .{ 5, 0.8, -1.2 }; // open plaza: pyramid west, ramps east
+const walk_speed: f32 = 4.0;
+const jump_speed: f32 = 6.5;
+
+// Static arena geometry: quats about Z for the ramps (rise east).
+fn zRot(deg: f32) [4]f32 {
+    const h = std.math.degreesToRadians(deg) / 2.0;
+    return .{ 0, 0, @sin(h), @cos(h) };
+}
+
+// PyramidScene: boxes. 4 kg each: the engine's Jolt default density is
+// 1000 kg/m^3 (a 1 ton cube), which no gameplay push can move.
+const crate_mass: f32 = 4.0;
+
+const Kind = enum { floor, box, sphere, capsule, cylinder, ball, wall };
 
 const Scene = struct {
     body: physics.BodyId,
@@ -84,6 +105,9 @@ const Scene = struct {
     he: [3]f32 = .{ 0.5, 0.5, 0.5 }, // box half extents
     radius: f32 = 0.5,
     half_height: f32 = 0.5,
+    col: rl.Color = rl.ORANGE,
+    // Static props draw from this transform (no ECS link).
+    tf: ?physics.Transform = null,
 };
 
 // Per-frame state: locals of the one-frame body, shared by the native
@@ -95,6 +119,7 @@ const Frame = struct {
     world: *physics.World,
     origin: physics.Origin,
     scene: std.ArrayListUnmanaged(Scene) = .empty,
+    character: ?*physics.Character = null,
     cam: rl.Camera,
     orbit: camera_mod.Orbit,
     center: rl.Vector3,
@@ -184,6 +209,7 @@ fn run() !void {
                     .pos = pos,
                     .friction = 0.6,
                     .restitution = 0.05,
+                    .mass = crate_mass,
                 });
                 try frame.scene.append(allocator, .{ .body = link.body, .kind = .box });
             }
@@ -195,6 +221,7 @@ fn run() !void {
             .shape = .{ .sphere = 0.5 },
             .pos = drop_pos,
             .restitution = 0.5,
+            .mass = 8,
         });
         world.setLinearVelocity(link.body, drop_vel);
         try frame.scene.append(allocator, .{ .body = link.body, .kind = .sphere });
@@ -205,6 +232,8 @@ fn run() !void {
             .shape = .{ .capsule = .{ .half_height = 0.4, .radius = 0.3 } },
             .pos = .{ 3, 3, 2 },
             .restitution = 0.3,
+            .mass = 8,
+            .angular_damping = 1.0,
         });
         try frame.scene.append(allocator, .{ .body = link.body, .kind = .capsule });
     }
@@ -213,9 +242,52 @@ fn run() !void {
             .shape = .{ .cylinder = .{ .half_height = 0.5, .radius = 0.35 } },
             .pos = .{ -3, 4, 2 },
             .restitution = 0.3,
+            .mass = 8,
+            .angular_damping = 1.0,
         });
         try frame.scene.append(allocator, .{ .body = link.body, .kind = .cylinder });
     }
+
+    // Static arena geometry (see comment above char_start).
+    const arena = [_]struct {
+        he: [3]f32,
+        pos: [3]f32,
+        rot: [4]f32 = .{ 0, 0, 0, 1 },
+        col: rl.Color = rl.GRAY,
+    }{
+        .{ .he = .{ 3, 1, 0.3 }, .pos = .{ 5.6, 1.0, 10 } }, // north wall (low, far)
+        .{ .he = .{ 3, 0.25, 2.5 }, .pos = .{ 10.5, 0.80, -3.4 }, .rot = zRot(20), .col = rl.BROWN },
+        .{ .he = .{ 2, 0.25, 2.5 }, .pos = .{ 15.2, 1.75, 0.3 }, .rot = zRot(60), .col = rl.BROWN },
+    };
+    for (arena) |a| {
+        const body = try world.addBody(.{
+            .shape = .{ .box = a.he },
+            .pos = a.pos,
+            .rot = a.rot,
+            .motion = .static,
+        });
+        try frame.scene.append(allocator, .{
+            .body = body,
+            .kind = .wall,
+            .he = a.he,
+            .col = a.col,
+            .tf = .{ .pos = a.pos, .rot = a.rot },
+        });
+    }
+
+    // Player character on the engine CharacterVirtual seam.
+    frame.character = try world.spawnCharacter(&frame.store, frame.origin, .{
+        .half_height = char_half_height,
+        .radius = char_radius,
+        .pos = char_start,
+        .max_slope_deg = 50,
+        // Strong enough to shove the pyramid's loaded base boxes; mass
+        // is light (demo CharacterDesc default would be 70 kg) so that
+        // standing on the 4 kg crates does not make the stack breathe —
+        // measured jitter: 4 cm at 70 kg, 2 mm at 20 kg.
+        .max_strength = 300,
+        .mass = 20,
+    });
 
     // Broad phase optimization once after batch insertion (HelloWorld
     // note: never per frame).
@@ -228,9 +300,12 @@ fn run() !void {
         _ = printf("physics-shapes: %d bodies (pyramid %d high) + drops\n", body_count, pyr);
     }
 
-    const center = rl.Vector3{ .x = 0, .y = 1.5, .z = 0 };
+    const center = v3(char_start);
     var orbit = camera_mod.Orbit{};
-    orbit.frame(f3(center), 38.0);
+    orbit.frame(f3(center), 14.0);
+    // Face the pyramid so compass keys (W west, S east, A/D north/south)
+    // line up with the axis-aligned ramp/wall geometry.
+    orbit.yaw = std.math.pi / 2.0;
 
     const cam = rl.Camera{
         .position = v3(orbit.position()),
@@ -319,16 +394,58 @@ fn frameStep() callconv(.c) void {
                 .shape = .{ .sphere = ball_radius },
                 .pos = from,
                 .restitution = 0.6,
+                .mass = 4,
             }) catch @panic("ball spawn failed");
             f.world.setLinearVelocity(link.body, .{ dir[0] * ball_speed, dir[1] * ball_speed, dir[2] * ball_speed });
             f.scene.append(f.allocator, .{ .body = link.body, .kind = .ball }) catch @panic("scene append failed");
         }
     }
 
+    // Player input: WASD/arrows walk relative to the camera yaw, Space
+    // jumps. Velocity is set per frame; Character.update integrates
+    // gravity and cancels it into the ground contact.
+    if (f.character) |ch| {
+        const yaw = f.orbit.yaw;
+        const fwd = [3]f32{ -@sin(yaw), 0, -@cos(yaw) };
+        const right = [3]f32{ @cos(yaw), 0, -@sin(yaw) };
+        var mv = [3]f32{ 0, 0, 0 };
+        if (rl.IsKeyDown(rl.KEY_W) or rl.IsKeyDown(rl.KEY_UP)) {
+            mv[0] += fwd[0];
+            mv[2] += fwd[2];
+        }
+        if (rl.IsKeyDown(rl.KEY_S) or rl.IsKeyDown(rl.KEY_DOWN)) {
+            mv[0] -= fwd[0];
+            mv[2] -= fwd[2];
+        }
+        if (rl.IsKeyDown(rl.KEY_A) or rl.IsKeyDown(rl.KEY_LEFT)) {
+            mv[0] -= right[0];
+            mv[2] -= right[2];
+        }
+        if (rl.IsKeyDown(rl.KEY_D) or rl.IsKeyDown(rl.KEY_RIGHT)) {
+            mv[0] += right[0];
+            mv[2] += right[2];
+        }
+        const ml = @sqrt(mv[0] * mv[0] + mv[2] * mv[2]);
+        if (ml > 0.001) {
+            mv[0] = mv[0] / ml * walk_speed;
+            mv[2] = mv[2] / ml * walk_speed;
+        }
+        var vy = ch.velocity()[1];
+        const jump_now = rl.IsKeyPressed(rl.KEY_SPACE) and ch.isOnGround();
+        if (jump_now) {
+            vy = jump_speed;
+        } else if (ch.isOnGround()) {
+            vy = 0;
+        }
+        ch.setVelocity(.{ mv[0], vy, mv[2] });
+    }
+
     // Fixed timestep accumulator (architecture.md): step 1/60, catch up
-    // when deltas pile up.
+    // when deltas pile up. The character movement pass runs per fixed
+    // step before the world step.
     var steps: usize = 0;
     while (f.accumulator >= 1.0 / 60.0) {
+        if (f.character) |ch| ch.update(1.0 / 60.0);
         f.world.step(1.0 / 60.0) catch @panic("physics step failed");
         f.accumulator -= 1.0 / 60.0;
         steps += 1;
@@ -338,13 +455,17 @@ fn frameStep() callconv(.c) void {
         }
     }
     f.world.sync(&f.store);
+    f.world.syncCharacters(&f.store);
 
     if (rl.IsMouseButtonDown(rl.MOUSE_BUTTON_RIGHT)) {
         const d = rl.GetMouseDelta();
         f.orbit.rotate(d.x, d.y);
     }
     f.orbit.zoom(rl.GetMouseWheelMove());
+    // Camera follows the player.
+    if (f.character) |ch| f.orbit.target = ch.pos();
     f.cam.position = v3(f.orbit.position());
+    f.cam.target = v3(f.orbit.target);
 
     rl.BeginDrawing();
     defer rl.EndDrawing();
@@ -360,12 +481,23 @@ fn frameStep() callconv(.c) void {
     }
 
     // Each scene item draws from its synced ECS transform; a local
-    // matrix (column-major, raylib layout) orients the primitives.
+    // matrix (column-major, raylib layout) orients the primitives. The
+    // floor is a static body without a linked entity, drawn at its
+    // constant transform.
     var tris: usize = 0;
+    var static_t = physics.Transform{};
     for (f.scene.items) |item| {
         var t: *const physics.Transform = undefined;
         var found = false;
-        for (f.world.links.items) |link| {
+        if (item.kind == .floor) {
+            static_t.pos = floor_pos;
+            t = &static_t;
+            found = true;
+        } else if (item.kind == .wall) {
+            static_t = item.tf.?;
+            t = &static_t;
+            found = true;
+        } else for (f.world.links.items) |link| {
             if (link.body == item.body) {
                 t = f.store.transform(link.entity).?;
                 found = true;
@@ -377,10 +509,21 @@ fn frameStep() callconv(.c) void {
         rlDrawBody(&m, item, &tris, &f.stats);
     }
 
+    // Player capsule draws from its synced entity transform (the
+    // character has no body link, so the scene loop above skips it).
+    if (f.character) |ch| {
+        if (f.store.transform(ch.entity)) |t| {
+            const p = t.pos;
+            rl.DrawCapsule(.{ .x = p[0], .y = p[1] - char_half_height, .z = p[2] }, .{ .x = p[0], .y = p[1] + char_half_height, .z = p[2] }, char_radius, 8, 6, rl.GREEN);
+            rl.DrawCapsuleWires(.{ .x = p[0], .y = p[1] - char_half_height, .z = p[2] }, .{ .x = p[0], .y = p[1] + char_half_height, .z = p[2] }, char_radius, 8, 6, rl.DARKGREEN);
+            f.stats.recordMesh(96);
+        }
+    }
+
     rl.EndMode3D();
 
-    var label_buf: [128]u8 = undefined;
-    const label = std.fmt.bufPrintZ(&label_buf, "fabula physics-shapes: {d} bodies | left-click shoots at the cursor, right-drag orbits", .{f.world.physics.getNumBodies()}) catch unreachable;
+    var label_buf: [160]u8 = undefined;
+    const label = std.fmt.bufPrintZ(&label_buf, "fabula physics-shapes: {d} bodies | WASD walk, Space jump; pyramid west, ramps east (walk back), wall north", .{f.world.physics.getNumBodies()}) catch unreachable;
     rl.DrawText(label.ptr, 10, 10, 18, rl.DARKGREEN);
     var fps_buf: [16]u8 = undefined;
     const fps = std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{rl.GetFPS()}) catch unreachable;
@@ -390,6 +533,10 @@ fn frameStep() callconv(.c) void {
     if (!is_web and envFlag("FABULA_STATS") and f.frames % 60 == 0) {
         const s = f.stats.read();
         _ = printf("render/stats: fps=%d draw-calls=%d triangles=%d ms-frame=%.2f\n", s.fps, s.draw_calls, s.triangles, rl.GetFrameTime() * 1000.0);
+        if (f.character) |ch| {
+            const p = ch.pos();
+            _ = printf("char: x=%.2f y=%.2f z=%.2f ground=%d\n", p[0], p[1], p[2], @intFromEnum(ch.groundState()));
+        }
     }
     f.frames += 1;
     if (f.shot) |s| {
@@ -434,6 +581,12 @@ fn rlDrawBody(m: *[16]f32, item: Scene, tris: *usize, stats: *render_stats.State
             rl.DrawCapsule(.{ .x = 0, .y = -item.half_height, .z = 0 }, .{ .x = 0, .y = item.half_height, .z = 0 }, item.radius, 8, 6, rl.VIOLET);
             rl.DrawCapsuleWires(.{ .x = 0, .y = -item.half_height, .z = 0 }, .{ .x = 0, .y = item.half_height, .z = 0 }, item.radius, 8, 6, rl.DARKPURPLE);
             tris.* += 96;
+        },
+        .wall => {
+            // Static props (wall, ramps) draw from item.tf's rotation.
+            rl.DrawCube(.{ .x = 0, .y = 0, .z = 0 }, item.he[0] * 2, item.he[1] * 2, item.he[2] * 2, item.col);
+            rl.DrawCubeWires(.{ .x = 0, .y = 0, .z = 0 }, item.he[0] * 2, item.he[1] * 2, item.he[2] * 2, rl.DARKGRAY);
+            tris.* += 12;
         },
         .cylinder => {
             // DrawCylinder anchors at the BASE and grows upward; the

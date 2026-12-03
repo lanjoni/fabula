@@ -200,11 +200,14 @@ pub fn toMat(t: Transform) [16]f32 {
     const sy = t.scale[1];
     const sz = t.scale[2];
 
-    // Rotation columns scaled, translation in the last column, row-major.
+    // Rotation columns scaled, translation in the last column.
+    // Column-major: what rlMultMatrixf consumes. A row-major slip here
+    // feeds the TRANSPOSED rotation (tilt inverted) — invisible for
+    // symmetric tumbling shapes, fatal for ramps/walls.
     var m: [16]f32 = .{
-        (1 - (yy + zz)) * sx, (xy - wz) * sx,       (xz + wy) * sx,       0,
-        (xy + wz) * sy,       (1 - (xx + zz)) * sy, (yz - wx) * sy,       0,
-        (xz - wy) * sz,       (yz + wx) * sz,       (1 - (xx + yy)) * sz, 0,
+        (1 - (yy + zz)) * sx, (xy + wz) * sx,       (xz - wy) * sx,       0,
+        (xy - wz) * sy,       (1 - (xx + zz)) * sy, (yz + wx) * sy,       0,
+        (xz + wy) * sz,       (yz - wx) * sz,       (1 - (xx + yy)) * sz, 0,
         t.pos[0],             t.pos[1],             t.pos[2],             1,
     };
     _ = &m;
@@ -291,10 +294,14 @@ test "toMat rotation 90 degrees around Z" {
     const h: f32 = std.math.sqrt(0.5);
     t.rot = .{ 0, 0, h, h }; // 90deg around Z
     const m = toMat(t.*);
-    // Unit X rotated 90deg around Z becomes +Y: first column ~ (0,1,0).
+    // Column-major: the x basis column is m[0..2]; +90deg around Z maps
+    // X to +Y. A transposed row-major slip maps it to -Y instead — the
+    // ramp-vs-collision mismatch class this guards against.
     try std.testing.expectApproxEqAbs(@as(f32, 0), m[0], 0.0001);
-    try std.testing.expectApproxEqAbs(@as(f32, 1), m[4], 0.0001);
-    try std.testing.expectApproxEqAbs(@as(f32, 0), m[8], 0.0001);
+    try std.testing.expectApproxEqAbs(@as(f32, 1), m[1], 0.0001);
+    const y_basis = [2]f32{ m[4], m[5] }; // Y axis after the rotation
+    try std.testing.expectApproxEqAbs(@as(f32, -1), y_basis[0], 0.0001);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), y_basis[1], 0.0001);
 }
 
 test "store survives many spawn/destroy cycles without growth leaks" {

@@ -85,6 +85,7 @@ pub const ObjectLayerPairFilter = extern struct {
 
 pub const Motion = zphy.MotionType;
 pub const BodyId = zphy.BodyId;
+pub const GroundState = zphy.CharacterGroundState;
 
 // Re-exports so consumers (examples, later cfuns) never import ecs.zig
 // through a second module root.
@@ -106,6 +107,15 @@ pub const BodyDesc = struct {
     motion: Motion = .dynamic,
     friction: f32 = 0.5,
     restitution: f32 = 0.2,
+    // Override the body's mass (inertia from the shape). 0 keeps Jolt's
+    // default density (1000 kg/m^3), which makes real-scale geometry
+    // far too heavy for gameplay push interactions.
+    mass: f32 = 0,
+    // Angular damping: Jolt's default 0.05 lets nudged props spin for
+    // ~20 s, which reads as glitchy; gameplay props want ~1.
+    angular_damping: f32 = 0.05,
+    // Rotation quaternion (x, y, z, w); upright when default.
+    rot: [4]f32 = .{ 0, 0, 0, 1 },
 };
 
 fn objectLayerFor(motion: Motion) zphy.ObjectLayer {
@@ -169,6 +179,7 @@ pub const World = struct {
     vs_broadphase: ObjectVsBroadphaseFilter,
     layer_pair: ObjectLayerPairFilter,
     links: std.ArrayListUnmanaged(Link) = .empty,
+    characters: std.ArrayListUnmanaged(*Character) = .empty,
 
     pub fn create(allocator: std.mem.Allocator, max_bodies: u32) !*World {
         const self = try allocator.create(World);
@@ -193,6 +204,11 @@ pub const World = struct {
 
     pub fn destroy(self: *World) void {
         const allocator = self.allocator;
+        for (self.characters.items) |character| {
+            character.impl.destroy();
+            allocator.destroy(character);
+        }
+        self.characters.deinit(allocator);
         self.physics.destroy();
         self.links.deinit(allocator);
         allocator.destroy(self);
@@ -212,6 +228,12 @@ pub const World = struct {
         settings.object_layer = objectLayerFor(desc.motion);
         settings.friction = desc.friction;
         settings.restitution = desc.restitution;
+        settings.angular_damping = desc.angular_damping;
+        settings.rotation = .{ desc.rot[0], desc.rot[1], desc.rot[2], desc.rot[3] };
+        if (desc.mass > 0) {
+            settings.override_mass_properties = .calc_inertia;
+            settings.mass_properties_override.mass = desc.mass;
+        }
         return self.body_iface.createAndAddBody(
             settings,
             if (desc.motion == .static) .dont_activate else .activate,
@@ -245,6 +267,62 @@ pub const World = struct {
         const link = Link{ .body = body, .entity = entity };
         try self.links.append(self.allocator, link);
         return link;
+    }
+
+    // Spawns an entity plus a CharacterVirtual (no rigid body). The
+    // entity transform is set once; syncCharacters keeps it true.
+    pub fn spawnCharacter(
+        self: *World,
+        store: *ecs.Store,
+        origin: ecs.Origin,
+        desc: CharacterDesc,
+    ) !*Character {
+        const shape = try makeShape(.{ .capsule = .{ .half_height = desc.half_height, .radius = desc.radius } });
+        defer shape.release();
+        const settings = try zphy.CharacterVirtualSettings.create();
+        defer settings.release();
+        // The mirror assignment bypasses RefConst refcounting; give the
+        // settings object its own shape reference so deleting it after
+        // create does not free the shape under the character.
+        shape.addRef();
+        settings.shape = shape;
+        settings.max_slope_angle = std.math.degreesToRadians(desc.max_slope_deg);
+        settings.mass = desc.mass;
+        settings.max_strength = desc.max_strength;
+        const impl = try zphy.CharacterVirtual.create(
+            settings,
+            desc.pos,
+            .{ 0, 0, 0, 1 },
+            self.physics,
+        );
+        errdefer impl.destroy();
+        const entity = try store.spawn(origin);
+        store.transform(entity).?.pos = desc.pos;
+        const character = try self.allocator.create(Character);
+        errdefer self.allocator.destroy(character);
+        character.* = .{ .world = self, .entity = entity, .impl = impl };
+        try self.characters.append(self.allocator, character);
+        return character;
+    }
+
+    pub fn removeCharacter(self: *World, character: *Character) void {
+        for (self.characters.items, 0..) |c, i| {
+            if (c == character) {
+                _ = self.characters.swapRemove(i);
+                break;
+            }
+        }
+        character.impl.destroy();
+        self.allocator.destroy(character);
+    }
+
+    // Writes each character's position into its linked entity transform.
+    pub fn syncCharacters(self: *World, store: *ecs.Store) void {
+        for (self.characters.items) |character| character.syncEntity(store);
+    }
+
+    pub fn characterCount(self: *const World) usize {
+        return self.characters.items.len;
     }
 
     pub fn step(self: *World, dt: f32) !void {
@@ -326,6 +404,86 @@ pub const World = struct {
     }
 };
 
+pub const CharacterDesc = struct {
+    half_height: f32, // cylinder part of the capsule
+    radius: f32,
+    pos: [3]f32 = .{ 0, 0, 0 }, // capsule center; feet at pos.y - (half_height + radius)
+    max_slope_deg: f32 = 50,
+    mass: f32 = 70,
+    max_strength: f32 = 100,
+};
+
+/// CharacterVirtual wrapper: kinematic movement with capsule shape,
+/// ground state and velocity; no rigid body in the world. `update`
+/// does the per-step movement pass against the current broadphase.
+pub const Character = struct {
+    world: *World,
+    entity: ecs.Entity,
+    impl: *zphy.CharacterVirtual,
+
+    pub fn destroy(self: *Character) void {
+        self.world.removeCharacter(self);
+    }
+
+    pub fn update(self: *Character, dt: f32) void {
+        const g = self.world.physics.getGravity();
+        const g2 = g[0] * g[0] + g[1] * g[1] + g[2] * g[2];
+        if (g2 > 0) {
+            var v = self.velocity();
+            const gn = .{ g[0], g[1], g[2] };
+            const inv_len = 1.0 / @sqrt(g2);
+            const n = .{ gn[0] * inv_len, gn[1] * inv_len, gn[2] * inv_len };
+            const along = v[0] * n[0] + v[1] * n[1] + v[2] * n[2];
+            if (self.isOnGround() and along >= 0) {
+                // Moving into (or resting on) the ground: cancel our
+                // gravity-axis velocity and take the ground's motion, so
+                // gravity does not accumulate while standing.
+                const gv = self.impl.getGroundVelocity();
+                const g_along = gv[0] * n[0] + gv[1] * n[1] + gv[2] * n[2];
+                v[0] += n[0] * (g_along - along);
+                v[1] += n[1] * (g_along - along);
+                v[2] += n[2] * (g_along - along);
+                self.setVelocity(v);
+            } else {
+                v[0] += g[0] * dt;
+                v[1] += g[1] * dt;
+                v[2] += g[2] * dt;
+                self.setVelocity(v);
+            }
+        }
+        self.impl.update(dt, g, .{});
+    }
+
+    pub fn pos(self: *const Character) [3]f32 {
+        return self.impl.getPosition();
+    }
+
+    pub fn setPos(self: *Character, p: [3]f32) void {
+        self.impl.setPosition(p);
+    }
+
+    pub fn velocity(self: *const Character) [3]f32 {
+        return self.impl.getLinearVelocity();
+    }
+
+    pub fn setVelocity(self: *Character, v: [3]f32) void {
+        self.impl.setLinearVelocity(v);
+    }
+
+    pub fn groundState(self: *const Character) GroundState {
+        return self.impl.getGroundState();
+    }
+
+    pub fn isOnGround(self: *const Character) bool {
+        return self.impl.getGroundState() == .on_ground;
+    }
+
+    pub fn syncEntity(self: *const Character, store: *ecs.Store) void {
+        const t = store.transform(self.entity) orelse return;
+        t.pos = self.pos();
+    }
+};
+
 // --- tests ---
 
 const testing = std.testing;
@@ -395,6 +553,78 @@ test "drop a box onto a floor" {
     world.removeBody(box.body);
     try testing.expectEqual(@as(usize, 1), world.linkCount());
     try testing.expectEqual(@as(u32, 1), world.physics.getNumBodies());
+}
+
+test "character lands, walks and jumps on a floor" {
+    try init(testing.allocator);
+    defer deinit();
+
+    var store = ecs.Store.init(testing.allocator);
+    defer store.deinit();
+
+    const world = try World.create(testing.allocator, 1024);
+    defer world.destroy();
+    world.setGravity(.{ 0, -9.81, 0 });
+
+    const origin = try store.intern("test");
+    _ = try world.spawnLinked(&store, origin, .{
+        .shape = .{ .box = .{ 15, 0.5, 15 } },
+        .pos = .{ 0, -0.5, 0 },
+        .motion = .static,
+        .restitution = 0,
+    });
+
+    const character = try world.spawnCharacter(&store, origin, .{
+        .half_height = 0.5,
+        .radius = 0.3,
+        .pos = .{ 0, 0.8, 0 }, // capsule center; feet touch at 0.0
+    });
+    defer character.destroy();
+    try testing.expectEqual(@as(usize, 1), world.characterCount());
+
+    const dt = 1.0 / 60.0;
+    var i: usize = 0;
+    while (!character.isOnGround() and i < 240) : (i += 1) {
+        character.update(dt);
+        try world.step(dt);
+    }
+    try testing.expect(character.isOnGround());
+    const rest = character.pos();
+    try testing.expectApproxEqAbs(@as(f32, 0.0), rest[0], 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 0.8), rest[1], 0.15);
+    try testing.expectApproxEqAbs(@as(f32, 0.0), rest[2], 0.01);
+
+    // Walk along +x while staying grounded.
+    character.setVelocity(.{ 3, 0, 0 });
+    i = 0;
+    while (i < 30) : (i += 1) {
+        character.update(dt);
+        try world.step(dt);
+    }
+    try testing.expect(character.isOnGround());
+    const walked = character.pos();
+    try testing.expect(walked[0] > 1.0);
+    try testing.expectApproxEqAbs(@as(f32, 0.8), walked[1], 0.15);
+
+    // Jump: leaves the ground, then lands back on the floor.
+    character.setVelocity(.{ 0, 5, 0 });
+    var airborne = false;
+    i = 0;
+    while (i < 240) : (i += 1) {
+        character.update(dt);
+        try world.step(dt);
+        if (character.groundState() == .in_air) airborne = true;
+        if (airborne and character.isOnGround()) break;
+    }
+    try testing.expect(airborne);
+    const landed = character.pos();
+    try testing.expectApproxEqAbs(@as(f32, 0.8), landed[1], 0.15);
+    try testing.expectApproxEqAbs(@as(f32, 0.0), landed[2], 0.01);
+
+    // Teardown keeps the sync true; the character has no rigid body.
+    try testing.expectEqual(@as(u32, 1), world.physics.getNumBodies());
+    world.syncCharacters(&store);
+    try testing.expectApproxEqAbs(landed[1], store.transform(character.entity).?.pos[1], 0.001);
 }
 
 test "raycast hits floor, sphere normal, misses upward" {
