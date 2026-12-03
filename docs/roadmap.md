@@ -106,8 +106,12 @@ scenes see zero behavior or frame-cost change until a scene opts in:
       (narrow-phase query, COM-relative world-space surface normal);
       demo-verified with injected clicks (2026-12-03; `src/physics.zig`,
       host `examples/physics-shapes`)
-- Character controller (blocked on the wasm32 CharacterSettings
-      mirror rework, see journal 2026-12-03)
+- [x] Character controller (2026-12-03, session 3; `src/physics.zig`
+      `Character`/`spawnCharacter` on Jolt's CharacterVirtual, wasm32
+      mirror rework unblocked it; host `examples/physics-shapes` grew a
+      playable capsule: WASD walk, Space jump, camera follow),
+      walls/ramps probed: wall holds, 20 deg ramp climbs, 60 deg ramp
+      refused (max_slope 50)
 - [x] Determinism notes documented (fixed timestep; architecture.md
       Game loop section, 2026-12-03)
 

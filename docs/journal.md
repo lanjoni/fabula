@@ -1114,3 +1114,82 @@ Agents read this first; the latest entry is the current truth.
     size/offset asserts for the RayCast/RRayCast/RayCastResult mirrors
     run during the wasm bundle compile, so the wasm32 layout is proven
     by building, and the same bundle ships the raycast.
+- Phase 2 session 3 (2026-12-03) — character controller; Phase 2
+  checklist complete.
+  - wasm32 CharacterSettings mirror rework (unblocks the character on
+    web): ground truth probed by compiling the vendored Jolt headers
+    with the emcc flags (C++) and printing offsetof/sizeof — on wasm32
+    the Itanium ABI starts the derived fields INSIDE
+    CharacterBaseSettings' tail padding (dsize 60, layer@60/mass@64/...
+    vs the native 64/68/...): the C header mirror (align-16 base) cannot
+    express that, so the zphysics.zig mirrors were reworked to INLINE the
+    base fields — one field list lands at the correct offsets on BOTH
+    ABIs automatically (pointer size picks them). Runtime offsets are
+    now asserted per ABI against the probed constants (native
+    CharacterSettings 64/68/72/76, sizeof 96; wasm32 60/64/68/72/76,
+    sizeof 80; VirtualSettings sizeof 160 both). JoltPhysicsC_Extensions
+    re-enabled the per-ABI runtime asserts the same way (probed
+    constants under __wasm32__, mirror asserts otherwise).
+  - LATENT NATIVE BUG found via the probe: the old VirtualSettings
+    mirror was missing Jolt 5.x's CharacterID field, so mass/max_strength
+    offsets were wrong even on native (mirror 64 vs runtime 68) — nobody
+    had written mass before, so it stayed silent. The rework fixes all
+    ABIs.
+  - RefConst refcount pitfall (cost the session's first segfault):
+    `settings.shape = shape` through the mirror BYPASSES Jolt's RefConst
+    AddRef, so releasing the settings object after CharacterVirtual
+    creation freed the shape under the character (crash signature: segv
+    at inShape->GetCenterOfMass in CharacterVirtual.h:659, at exactly the
+    shape address). Engine fix: shape.addRef() before the mirror
+    assignment so the settings object owns its own reference; deleting
+    it then balances. Diagnostic value: the segfault address EQUALING a
+    just-freed object's address = page unmapped = refcount bug, not a
+    layout bug.
+  - `src/physics.zig`: CharacterDesc/Character (Jolt CharacterVirtual
+    wrapped): spawnCharacter links an ECS entity; update(dt) integrates
+    gravity (CharacterVirtual::Update does NOT — caller-owned in Jolt's
+    sample convention) with the ground-cancel rule: when grounded and
+    moving into the ground, the gravity-axis velocity is replaced by the
+    ground velocity (elevators/moving floors ride), otherwise v += g·dt.
+    pos/setPos/velocity/setVelocity/groundState/isOnGround/syncEntity;
+    World owns the characters list (destroy/remove), syncCharacters
+    mirrors positions into the store. No body in the world (inner body
+    shape left unset).
+  - Demo (examples/physics-shapes): playable capsule (WASD/arrows
+    camera-relative, Space jump, camera orbits the player) + static
+    arena, reshaped by the user: pyramid open west (shove freely, 4 kg
+    crates), a LOW wall (6x2x0.6 m) fences the north, and INVERTED
+    ramps close to the spawn east of it rising WESTWARD toward the
+    pyramid — the walkable one is 20 deg (climbs from its east low
+    end), the steep one 60 deg and gets refused. BodyDesc gained
+    optional rot (quaternion, static-only usage in the demo) for the
+    tilted ramps and optional mass.
+  - PUSH INVESTIGATION (user report "char doesn't move anything"):
+    CharacterVirtual's impulse path (HandleContact → AddImpulse clamped
+    by max_strength·dt) works — the pyramid boxes were just 1000 kg
+    each (Jolt default density 1000 kg/m³; friction of one box ≈ 5.9 kN
+    vs the character's 100 N push). BodyDesc gained optional mass
+    (override via calc_inertia); demo crates 4 kg, character
+    max_strength 300 N: the character now pushes the pyramid around
+    (verified: XTEST-drive into the pyramid deforms it; probe shows a
+    crate pushed at ~0.9 wall-speed). Mass default 0 keeps Jolt density
+    for future real-scale assets.
+  - Arena probes (physics-only, native): a finite wall holds face-on,
+    velocity projection slides along it and releases at a corner end
+    (the reason walls that must HOLD need returns or a pen); inverted
+    ramps re-probed after the reshuffle: -20 deg climbs (walks off the
+    west top airborne at y≈2.4), -60 deg refused (max-y stays 0.8 at
+    the base, max_slope 50); the low north wall holds walking north
+    (stops at face minus capsule radius). CharacterVirtual semantics
+    worth keeping: on_steep_ground is the standing-on-too-steep state;
+    walking up steep slopes is refused while standing/sliding on them
+    is allowed.
+    CharacterVirtual semantics worth keeping: on_steep_ground is the
+    standing-on-too-steep state; walking up steep slopes is refused
+    while standing/sliding on them is allowed.
+  - Gates: zig build test 210/210 (character suite included), fmt clean,
+    ReleaseSafe native (FABULA_SHOT + XTEST walk/jump/push verified),
+    scripts/wasm green — the per-ABI mirror asserts compile into the
+    wasm bundle (physics bundle ~1.59 MB), headless Chromium console
+    pass (WebGL2 init, rAF loop, no GL errors). Real-browser visual
+    confirmation pending for the human as usual.

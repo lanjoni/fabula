@@ -874,6 +874,12 @@ pub const CharacterBaseSettings = extern struct {
     }
 };
 
+/// Byte-exact image of the C++ runtime class, not the C header mirror:
+/// on wasm32 the Itanium ABI starts the derived fields inside
+/// CharacterBaseSettings' tail padding (dsize 60), which the align-16 C
+/// mirror cannot express. The base fields are inlined so the trailing
+/// pointer size picks the correct offsets on both ABIs. Offsets probed
+/// against the runtime on 2026-12-03 (see docs/journal.md).
 pub const CharacterSettings = extern struct {
     pub fn create() !*CharacterSettings {
         const settings = c.JPC_CharacterSettings_Create();
@@ -887,7 +893,15 @@ pub const CharacterSettings = extern struct {
         c.JPC_CharacterSettings_AddRef(@as(*c.JPC_CharacterSettings, @ptrCast(settings)));
     }
 
-    base: CharacterBaseSettings,
+    // CharacterBaseSettings fields (inlined)
+    __header: RefTargetHeader(16),
+    up: [4]f32 align(16), // 4th element is ignored
+    supporting_volume: [4]f32 align(16), // JPH::Plane - 4th element is used
+    max_slope_angle: f32,
+    enhanced_internal_edge_removal: bool,
+    __base_pad: [3]u8 = .{ 0, 0, 0 },
+    shape: *Shape, // must provide valid shape (such as the typical capsule)
+
     layer: ObjectLayer,
     mass: f32,
     friction: f32,
@@ -895,10 +909,21 @@ pub const CharacterSettings = extern struct {
     allowed_DOFs: AllowedDOFs,
 
     comptime {
-        assert(@sizeOf(CharacterSettings) == @sizeOf(c.JPC_CharacterSettings));
-        assert(@offsetOf(CharacterSettings, "base") == @offsetOf(c.JPC_CharacterSettings, "base"));
-        assert(@offsetOf(CharacterSettings, "layer") == @offsetOf(c.JPC_CharacterSettings, "layer"));
-        assert(@offsetOf(CharacterSettings, "friction") == @offsetOf(c.JPC_CharacterSettings, "friction"));
+        assert(@offsetOf(CharacterSettings, "shape") == 56);
+        assert(@offsetOf(CharacterSettings, "enhanced_internal_edge_removal") == 52);
+        if (builtin.cpu.arch.isWasm()) {
+            assert(@sizeOf(CharacterSettings) == 80);
+            assert(@offsetOf(CharacterSettings, "layer") == 60);
+            assert(@offsetOf(CharacterSettings, "mass") == 64);
+            assert(@offsetOf(CharacterSettings, "friction") == 68);
+            assert(@offsetOf(CharacterSettings, "gravity_factor") == 72);
+        } else {
+            assert(@sizeOf(CharacterSettings) == 96);
+            assert(@offsetOf(CharacterSettings, "layer") == 64);
+            assert(@offsetOf(CharacterSettings, "mass") == 68);
+            assert(@offsetOf(CharacterSettings, "friction") == 72);
+            assert(@offsetOf(CharacterSettings, "gravity_factor") == 76);
+        }
     }
 };
 
@@ -912,7 +937,16 @@ pub const CharacterVirtualSettings = extern struct {
         c.JPC_CharacterVirtualSettings_Release(@as(*c.JPC_CharacterVirtualSettings, @ptrCast(settings)));
     }
 
-    base: CharacterBaseSettings,
+    // CharacterBaseSettings fields (inlined) — see CharacterSettings.
+    __header: RefTargetHeader(16),
+    up: [4]f32 align(16), // 4th element is ignored
+    supporting_volume: [4]f32 align(16), // JPH::Plane - 4th element is used
+    max_slope_angle: f32,
+    enhanced_internal_edge_removal: bool,
+    __base_pad: [3]u8 = .{ 0, 0, 0 },
+    shape: *Shape, // must provide valid shape (such as the typical capsule)
+
+    character_id: u32, // JPH::CharacterID
     mass: f32,
     max_strength: f32,
     shape_offset: [4]f32 align(16), // 4th element is ignored
@@ -927,16 +961,25 @@ pub const CharacterVirtualSettings = extern struct {
     hit_reduction_cos_max_angle: f32,
     penetration_recovery_speed: f32,
     inner_body_shape: ?*Shape,
+    inner_body_id_override: u32, // BodyID, 0xffffffff = invalid
     inner_body_layer: ObjectLayer,
 
     comptime {
-        assert(@sizeOf(CharacterVirtualSettings) == @sizeOf(c.JPC_CharacterVirtualSettings));
-        assert(@offsetOf(CharacterVirtualSettings, "base") == @offsetOf(c.JPC_CharacterVirtualSettings, "base"));
-        assert(@offsetOf(CharacterVirtualSettings, "mass") == @offsetOf(c.JPC_CharacterVirtualSettings, "mass"));
-        assert(@offsetOf(CharacterVirtualSettings, "max_num_hits") ==
-            @offsetOf(c.JPC_CharacterVirtualSettings, "max_num_hits"));
-        assert(@offsetOf(CharacterVirtualSettings, "inner_body_layer") ==
-            @offsetOf(c.JPC_CharacterVirtualSettings, "inner_body_layer"));
+        assert(@sizeOf(CharacterVirtualSettings) == 160);
+        assert(@offsetOf(CharacterVirtualSettings, "shape") == 56);
+        if (builtin.cpu.arch.isWasm()) {
+            assert(@offsetOf(CharacterVirtualSettings, "character_id") == 60);
+            assert(@offsetOf(CharacterVirtualSettings, "mass") == 64);
+            assert(@offsetOf(CharacterVirtualSettings, "shape_offset") == 80);
+            assert(@offsetOf(CharacterVirtualSettings, "inner_body_shape") == 136);
+            assert(@offsetOf(CharacterVirtualSettings, "inner_body_layer") == 144);
+        } else {
+            assert(@offsetOf(CharacterVirtualSettings, "character_id") == 64);
+            assert(@offsetOf(CharacterVirtualSettings, "mass") == 68);
+            assert(@offsetOf(CharacterVirtualSettings, "shape_offset") == 80);
+            assert(@offsetOf(CharacterVirtualSettings, "inner_body_shape") == 136);
+            assert(@offsetOf(CharacterVirtualSettings, "inner_body_layer") == 148);
+        }
     }
 };
 
@@ -1558,7 +1601,7 @@ pub const PhysicsSystem = opaque {
     }
 
     /// NOTE: Advanced. This function is *not* protected by a lock, use with care!
-    /// Returns a slice of size `getMaxBodies()`. 
+    /// Returns a slice of size `getMaxBodies()`.
     /// Some pointers likely point to freed bodies so it is caller's responsibility to validate before use
     pub fn getBodiesUnsafe(physics_system: *const PhysicsSystem) []const *const Body {
         const ptr = c.JPC_PhysicsSystem_GetBodiesUnsafe(
@@ -1567,7 +1610,7 @@ pub const PhysicsSystem = opaque {
         return @as([*]const *const Body, @ptrCast(ptr))[0..physics_system.getMaxBodies()];
     }
     /// NOTE: Advanced. This function is *not* protected by a lock, use with care!
-    /// Returns a slice of size `getMaxBodies()`. 
+    /// Returns a slice of size `getMaxBodies()`.
     /// Some pointers likely point to freed bodies so it is caller's responsibility to validate before use
     pub fn getBodiesMutUnsafe(physics_system: *PhysicsSystem) []const *Body {
         const ptr = c.JPC_PhysicsSystem_GetBodiesUnsafe(@as(*c.JPC_PhysicsSystem, @ptrCast(physics_system)));
@@ -4548,12 +4591,7 @@ test "zphysics.body.getBodiesUnsafe_after_destroy" {
         @as(*const BroadPhaseLayerInterface, @ptrCast(&my_broad_phase_layer_interface)),
         @as(*const ObjectVsBroadPhaseLayerFilter, @ptrCast(&my_broad_phase_should_collide)),
         @as(*const ObjectLayerPairFilter, @ptrCast(&my_object_should_collide)),
-        .{ 
-            .max_bodies = 1024,
-            .num_body_mutexes = 0, 
-            .max_body_pairs = 1024, 
-            .max_contact_constraints = 1024 
-        },
+        .{ .max_bodies = 1024, .num_body_mutexes = 0, .max_body_pairs = 1024, .max_contact_constraints = 1024 },
     );
     defer physics_system.destroy();
 
@@ -4580,7 +4618,7 @@ test "zphysics.body.getBodiesUnsafe_after_destroy" {
 
     body_interface.removeBody(b1);
     body_interface.destroyBody(b1);
-    
+
     try expect(physics_system.getNumBodies() == 2);
 
     const all_bodies = physics_system.getBodiesMutUnsafe();
@@ -4591,7 +4629,7 @@ test "zphysics.body.getBodiesUnsafe_after_destroy" {
 }
 
 test "zphysics.body.motion" {
-    try init(std.testing.allocator, .{});   
+    try init(std.testing.allocator, .{});
     defer deinit();
 
     const my_broad_phase_layer_interface = test_cb1.MyBroadphaseLayerInterface.init();
