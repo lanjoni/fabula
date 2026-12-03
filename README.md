@@ -9,7 +9,7 @@ Crocotile 3D and imported — Fabula never authors levels.
 
 ## Stack
 
-- Zig 0.16.0-dev.3142 (pinned nightly, see tools/UPSTREAM)
+- Zig 0.16.0 (pinned, official tarball; see tools/install.sh)
 - raylib 6.2 renderer (OpenGL 3.3 native, WebGL2 on web via Emscripten)
 - Jolt physics (single-threaded), Recast/Detour navigation, via vendored shims
 - Janet 1.43.1 embedded (amalgamated, vendored)
@@ -30,15 +30,15 @@ engine code implements it and never extends it without sign-off.
 
 ## Setup (first run after clone)
 
-Toolchain binaries are not committed; install per `tools/UPSTREAM`:
+Toolchain binaries are not committed:
 
 ```sh
-tools/install.sh   # pinned zig + emsdk, checksum-verified
+tools/install.sh   # pinned zig + emsdk (url + sha at the top of the script)
 scripts/check      # verify: tests + native + wasm, all green
 ```
 
 Always build with the pinned compiler (`tools/zig/zig`), not the system
-zig — only the nightly compiles the vendored build scripts.
+zig.
 
 ## Building and running
 

@@ -1,5 +1,6 @@
 #!/bin/sh
-# Installs the pinned toolchain under tools/ (see tools/UPSTREAM).
+# Toolchain installer: pins live at the top. Toolchain upgrades edit
+# the pins here (and the CI emsdk cache key, if bumped).
 # Usage: tools/install.sh [zig|emsdk]   (no arg = both)
 # Skips what already exists; safe to re-run.
 set -e

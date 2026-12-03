@@ -1,9 +1,0 @@
-# Toolchain record (binaries not committed; tools/install.sh installs them).
-# Upgrade sessions edit this file AND the pins in tools/install.sh together.
-
-tools/zig — build compiler
-    version    0.16.0 (stable; official ziglang.org tarball)
-    sha256     70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00
-
-tools/emsdk — wasm build (scripts/wasm)
-    version    7.0.1 (git clone + ./emsdk install/activate 7.0.1)
