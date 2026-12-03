@@ -170,12 +170,16 @@ that survived — docs/protocol.md now carries the reset decisions:
 
 Restart plan (session boundaries flex):
 
-1. Janet boot + fbl bridge — env with the fbl.<ns> bindings, editor
-   stubs under scripts/lib/, error propagation.
+1. Host harness + Janet boot + fbl bridge — the shared example harness
+   (boot/main.janet eval/device-feed/camera/present/FABULA_* + wasm
+   shim, so an example's Zig is ~1 harness call), env with the fbl.<ns>
+   bindings, editor stubs under scripts/lib/, error propagation.
 2. Engine loop + fbl.scene (map register!, deferred switch/push/pop,
-   delta factor) + fbl.input; input-demo driven from scripts/main.
+   delta factor) + fbl.input + fbl.draw script-owned visuals;
+   input-demo becomes a pure Janet script over the harness.
 3. fbl.ent + fbl.render spawn (+ gltf-view port).
-4. fbl.phys + fbl.nav (physics-shapes or nav-agents port).
+4. fbl.phys + fbl.nav (physics-shapes + nav-agents ports, script-drawn
+   via fbl.draw).
 5. fbl.camera + lights (nav-physics port).
 6. NetREPL (native).
 7. Hot-reload.

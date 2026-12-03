@@ -1484,3 +1484,13 @@ Agents read this first; the latest entry is the current truth.
     boot/runFrame/device/draw/present.
   Restart plan is in docs/roadmap.md. Nothing implemented until the
   human reviews the protocol.
+- Protocol follow-up (2026-12-04, human direction for the restart):
+  examples get MOST of their code in Janet and the bare-minimum Zig, and
+  everything repeated between examples is abstracted. Bound into
+  protocol.md: ONE shared host harness (window/present/device feeds/
+  dt/runFrame/entity-mesh draw/FABULA_* harness/wasm shim) whose call is
+  the whole Zig side of a game — and a new fbl.draw/ namespace
+  (immediate-mode primitives queued from Janet, flushed at present) so
+  scene visuals are script-owned too (physics-shapes/nav-agents drew
+  identical primitive loops in Zig before the reset). Roadmap restart
+  plan updated: session 1 builds the harness + fbl bridge.

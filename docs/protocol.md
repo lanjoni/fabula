@@ -38,14 +38,28 @@ Janet resolves `fbl.scene/register!` as module `fbl.scene`, member
 `register!` — one level (verified: Janet module refs are one member
 deep; nested paths like `fbl.scene.game/...` do not resolve).
 
-## Thin main
+## Host harness — the only Zig a game writes
 
-The engine evaluates `scripts/main.janet` automatically at boot. The
-main does nothing but register scenes, set the per-frame hook and
-configure the camera/input — every other behavior lives in functions
-the scenes call. A host binary is: boot, runFrame loop, device feed,
-protocol camera/entities draw, present. No script-loading plumbing per
-example: `scripts/main.janet` is the entry to every game.
+There is ONE shared host harness (Zig, reused by every example and by
+the real games). It owns everything that was repeated across the
+attempt's examples so far: window + present, device feeds (keys/
+buttons/axes -> fbl.input, pointer deltas -> fbl.camera), wall-clock dt,
+the engine runFrame call, drawing entities that carry a `:mesh`, and
+the `FABULA_*` harness (shot/stats/fps cap/repl gate) plus the
+native/wasm entry shim. A game's entire Zig side is the harness call:
+
+```zig
+pub fn main() void {
+    host.run(.{ .title = "my game", .main = "scripts/main.janet" });
+}
+```
+
+Most of a game's code is Janet: `scripts/main.janet` (and the scenes it
+loads) register scenes, drive behavior in `:update`, and draw their
+visuals through `fbl.draw/*`. The engine auto-draws entities that
+carry a `:mesh`; everything else is script-drawn. Nothing example-
+specific lives in Zig unless it genuinely cannot (new device kinds,
+new engine systems).
 
 Decisions recorded 2026-12-03 (protocol tuning day + the reset
 follow-up):
@@ -183,6 +197,24 @@ Several engine-implemented modes; scripts pick one and drive it.
 - `(fbl.camera/orbit-rotate! dx dy)`, `(fbl.camera/orbit-zoom! d)` —
   pointer wiring for scripted orbit driving
 - `(fbl.camera/pos)` -> `[x y z]`, `(fbl.camera/target)` -> `[x y z]`
+
+## fbl.draw/ — script-owned visuals
+
+Immediate-mode primitives queued from Janet and flushed by the host
+harness at present (batch is per-frame; cleared automatically — call
+from `:update`/`:create` freely). Colors are `[r g b]` 0–255 tuples or
+`[r g b a]`.
+
+- `(fbl.draw/cube! pos he color)`, `(fbl.draw/cube-wires! pos he color)`
+- `(fbl.draw/sphere! pos radius color)`,
+  `(fbl.draw/sphere-wires! pos radius color)`
+- `(fbl.draw/capsule! pos half-height radius color)`
+- `(fbl.draw/cylinder! pos half-height radius color)`
+- `(fbl.draw/plane! pos [hx hz] color)`, `(fbl.draw/grid! rows spacing)`
+- `(fbl.draw/text! string x y size color)`
+- Draws from scripts are the ONLY non-Zig path to primitives; engine
+  auto-draws entities with a `:mesh`; the two do not conflict (draws
+  are an overlay batch ordered by call sequence).
 
 ## fbl.game/ — loop and lifecycle
 
