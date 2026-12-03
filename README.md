@@ -48,7 +48,7 @@ tools/zig/zig build run      # boot the engine
 tools/zig/zig build run-gltf-view   # native fixture viewer
 scripts/wasm                 # wasm build into zig-out/web
 
-cd zig-out/web && python3 -m http.server 8000
+npx http-server zig-out/web -g
 # then open http://127.0.0.1:8000/fabula-gltf-view.html
 ```
 
