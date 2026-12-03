@@ -713,3 +713,11 @@ Agents read this first; the latest entry is the current truth.
   tilts (0.8 rad/s, clamped 0.25..1.35) — so holding rotates the light
   a full circle. Verified with a temporary continuous-spin capture:
   shadows sweep around the platform across frames.
+- Shadowmap movement parity (user-reported): the spherical spin model
+  rotated ~100x faster than the original (129° vs ~12° per 1.5 s hold)
+  and UP/DOWN tilted elevation instead of sliding on z. Restored the
+  original control exactly: accumulate travel x/z at 3/s with the +-0.6
+  clamps, normalize, invert to the engine's to-light vector. Verified
+  against the pre-migration build with injected XTEST key presses
+  (python-xlib): same swing per second, same direction; baseline built
+  from a git worktree at the pre-migration commit.
