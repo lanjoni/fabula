@@ -706,3 +706,10 @@ Agents read this first; the latest entry is the current truth.
   Verified with a temporary auto-sweep build: two captures at different
   phases show the robot/cube shadows tracking the light direction
   (frame diff 16k px); sweep reverted after the experiment.
+- Same example (user-reported): holding an arrow key barely moved the
+  light. The old accumulate-then-clamp control saturated travel.x/z at
+  +-0.6 inside ~0.2 s = a ~12° arc total. Arrow keys now drive a
+  spherical control — azimuth spins unbounded (1.5 rad/s), elevation
+  tilts (0.8 rad/s, clamped 0.25..1.35) — so holding rotates the light
+  a full circle. Verified with a temporary continuous-spin capture:
+  shadows sweep around the platform across frames.

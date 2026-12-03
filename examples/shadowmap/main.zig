@@ -189,10 +189,20 @@ fn run() void {
     }
     var shadow_set = !shadows_enabled;
 
+    // Arrow keys = spherical light control: LEFT/RIGHT spin the azimuth
+    // (unbounded full rotation), UP/DOWN tilt the elevation. The
+    // accumulate-then-clamp of the original example saturates in ~0.2 s.
+    var light_az: f32 = -2.356; // starts at the example's original light
+    var light_el: f32 = 1.111;
+
     var frames: usize = 0;
     while (!rl.WindowShouldClose()) {
         stats.beginFrame();
         const dt = rl.GetFrameTime();
+        if (rl.IsKeyDown(rl.KEY_LEFT)) light_az += 1.5 * dt;
+        if (rl.IsKeyDown(rl.KEY_RIGHT)) light_az -= 1.5 * dt;
+        if (rl.IsKeyDown(rl.KEY_UP)) light_el = @min(1.35, light_el + 0.8 * dt);
+        if (rl.IsKeyDown(rl.KEY_DOWN)) light_el = @max(0.25, light_el - 0.8 * dt);
         orbit.yaw += 0.5 * dt; // raylib CAMERA_ORBITAL auto-orbit speed
         orbit.zoom(rl.GetMouseWheelMove());
         cam.position = v3of(orbit.position());
@@ -200,17 +210,10 @@ fn run() void {
         anim_frame = @mod(anim_frame + 1, @as(f32, @floatFromInt(dance.keyframeCount)));
         rl.UpdateModelAnimation(robot, dance, anim_frame);
 
-        // Arrow keys rotate the light (clamped, as in the original). The
-        // travel direction (0.35,-1,-0.35 defaults) inverts into the
-        // engine's to-light vector.
-        var travel: [3]f32 = .{ 0.35, -1.0, -0.35 };
-        const key_speed: f32 = 3.0;
-        if (rl.IsKeyDown(rl.KEY_LEFT) and travel[0] < 0.6) travel[0] += key_speed * dt;
-        if (rl.IsKeyDown(rl.KEY_RIGHT) and travel[0] > -0.6) travel[0] -= key_speed * dt;
-        if (rl.IsKeyDown(rl.KEY_UP) and travel[2] < 0.6) travel[2] += key_speed * dt;
-        if (rl.IsKeyDown(rl.KEY_DOWN) and travel[2] > -0.6) travel[2] -= key_speed * dt;
-        const to_light: [3]f32 = .{ -travel[0], -travel[1], -travel[2] };
-        // Per-frame light updates reuse the cached lightDir location.
+        // Arrow keys rotate the light; the engine shader wants the
+        // to-light vector.
+        const h: f32 = @cos(light_el);
+        const to_light: [3]f32 = .{ h * @cos(light_az), @sin(light_el), h * @sin(light_az) };
         rl.SetShaderValue(lit, light_dir_loc, &to_light, rl.SHADER_UNIFORM_VEC3);
 
         // PASS 1: depth map, when the rig's caster is enabled.
