@@ -1193,6 +1193,15 @@ Agents read this first; the latest entry is the current truth.
     them). BodyDesc gained optional angular_damping (engine default
     keeps Jolt's 0.05); the gallery capsule/cylinder get 1.0 and calm
     in ~2 s in the same probe. Balls keep the default so they roll.
+  - Follow-up (user: pyramid vibrates under the player): intended
+    physics — the standing weight is applied per step as a gravity
+    impulse to the body underfoot, and 70 kg on a stack of 4 kg crates
+    makes the pile breathe. Jitter probe (char standing on the settled
+    pyramid, 3 s of y range): char 70 / crates 4 = 4.6 cm; char 20 /
+    crates 4 = 2.1 mm; char 70 / crates 20 = 1.8 mm. Demo fix: the
+    character spawns with mass 20 (pushing is max_strength-governed, so
+    shovability is unchanged); heavier crates were rejected — they would
+    out-friction the 300 N shove on the base rows.
   - Gates: zig build test 210/210 (character suite included), fmt clean,
     ReleaseSafe native (FABULA_SHOT + XTEST walk/jump/push verified),
     scripts/wasm green — the per-ABI mirror asserts compile into the
