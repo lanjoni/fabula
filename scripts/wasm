@@ -41,6 +41,13 @@ emcc "$R/rmodels.c" -c -o "$TMP/rmodels.o" \
 
 BUNDLE="-sALLOW_MEMORY_GROWTH=1 -sUSE_GLFW=3 -sASYNCIFY -sMAX_WEBGL_VERSION=2 \
     -sEXPORTED_RUNTIME_METHODS=ccall -sEXPORT_ALL"
+# Physics bundle runs one frame per emscripten_set_main_loop callback
+# instead of the synchronous raylib loop, so no ASYNCIFY: the global
+# instrument measured 6x on Jolt hot loops and the sync loop unwinds/
+# rewinds the whole stack every frame (emscripten_sleep inside
+# WindowShouldClose).
+BUNDLE_NO_ASYNC="-sALLOW_MEMORY_GROWTH=1 -sUSE_GLFW=3 -sMAX_WEBGL_VERSION=2 \
+    -sEXPORTED_RUNTIME_METHODS=ccall -sEXPORT_ALL"
 
 # Jolt C++ (vendored zjolt). Source list mirrors vendor/zjolt/build.zig —
 # keep the two in sync when the vendored dependency changes. Compile-time
@@ -319,6 +326,6 @@ emcc "$TMP/physics-shapes.o" "$TMP/joltc.a" "$TMP/rcore.o" "$TMP/rshapes.o" \
     --shell-file "$R/minshell.html" \
     -sDEFAULT_TO_CXX \
     -sSTACK_SIZE=8388608 \
-    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
+    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE_NO_ASYNC
 
 echo "wasm ok: $OUT/fabula-triangle.html $OUT/fabula-gltf-view.html $OUT/fabula-batch-view.html $OUT/fabula-shadow-boxes.html $OUT/fabula-shadowmap.html $OUT/fabula-physics-shapes.html"

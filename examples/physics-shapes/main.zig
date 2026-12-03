@@ -4,6 +4,13 @@
 // test's PyramidScene.h. Basic shapes render via raylib primitives;
 // bodies sync through the ECS store every frame. Left-click shoots a
 // ball where the cursor points. Right-drag orbits the camera.
+//
+// Loop: native runs the synchronous raylib loop; web runs one frame per
+// emscripten_set_main_loop callback (rAF), so the wasm bundle needs no
+// ASYNCIFY — the instrument measured 6x on Jolt's hot loops, and the
+// sync loop also pays a full stack unwind/rewind every frame through
+// emscripten_sleep inside WindowShouldClose. The web path never returns
+// from run(), so teardown defers never fire there.
 const std = @import("std");
 const rl = @import("raylib_h");
 const camera_mod = @import("camera");
@@ -13,6 +20,7 @@ const em_alloc = @import("em_alloc");
 
 extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
 extern fn printf(fmt: [*:0]const u8, ...) c_int;
+extern fn emscripten_set_main_loop(cb: *const fn () callconv(.c) void, fps: c_int, simulate_infinite_loop: c_int) void;
 
 const is_web = @import("builtin").cpu.arch.isWasm();
 
@@ -78,6 +86,26 @@ const Scene = struct {
     half_height: f32 = 0.5,
 };
 
+// Per-frame state: locals of the one-frame body, shared by the native
+// loop and the web rAF callback. The web main loop never returns, so
+// this stays alive for the page's lifetime (no teardown on web).
+const Frame = struct {
+    store: physics.Store,
+    world: *physics.World,
+    origin: physics.Origin,
+    scene: std.ArrayListUnmanaged(Scene) = .empty,
+    cam: rl.Camera,
+    orbit: camera_mod.Orbit,
+    center: rl.Vector3,
+    stats: render_stats.State = .{},
+    accumulator: f32 = 0,
+    frames: usize = 0,
+    shot: ?Shot,
+    exit: bool = false,
+};
+
+var frame_state: ?Frame = null;
+
 pub fn main() void {
     run() catch @panic("physics-shapes: run failed");
 }
@@ -94,34 +122,25 @@ comptime {
 
 fn run() !void {
     const allocator = em_alloc.allocator;
-    const shot = nativeShotArgs();
-    const width: c_int = 960;
-    const height: c_int = 600;
 
     // Single-threaded Jolt init (engine seam, num_threads = 0).
     try physics.init(allocator);
-    defer physics.deinit();
 
     var store = physics.Store.init(allocator);
-    defer store.deinit();
 
     const world = try physics.World.create(allocator, 2048);
-    defer world.destroy();
     world.setGravity(.{ 0, -9.81, 0 });
 
     rl.SetConfigFlags(rl.FLAG_MSAA_4X_HINT);
-    rl.InitWindow(width, height, "fabula physics-shapes (Jolt Hello World port)");
-    defer rl.CloseWindow();
+    rl.InitWindow(960, 600, "fabula physics-shapes (Jolt Hello World port)");
     rl.SetTargetFPS(targetFps());
 
     const origin = try store.intern("physics-shapes");
-    var scene: std.ArrayListUnmanaged(Scene) = .empty;
-    defer scene.deinit(allocator);
+    frame_state = .{ .store = store, .world = world, .origin = origin, .cam = undefined, .orbit = undefined, .center = undefined, .shot = null };
 
-    // HelloWorld: static floor.
+    // HelloWorld: static floor (unlinked; the store sync targets moving
+    // bodies).
     {
-        // Floor is unlinked static geometry; the store sync targets
-        // moving bodies.
         const body = try world.addBody(.{
             .shape = .{ .box = floor_half },
             .pos = floor_pos,
@@ -129,12 +148,9 @@ fn run() !void {
             .friction = 0.5,
             .restitution = 0,
         });
-        try scene.append(allocator, .{ .body = body, .kind = .floor });
+        try frame_state.?.scene.append(allocator, .{ .body = body, .kind = .floor });
     }
-
-    // PyramidScene: boxes, one shape reused by Jolt via a shared
-    // refcounted shape; the engine seam creates per body here, which is
-    // the protocol shape for now (shape sharing needs a protocol entry).
+    // PyramidScene: boxes.
     var i: usize = 0;
     while (i < pyramid_height) : (i += 1) {
         const lo = i / 2;
@@ -155,11 +171,10 @@ fn run() !void {
                     .friction = 0.6,
                     .restitution = 0.05,
                 });
-                try scene.append(allocator, .{ .body = link.body, .kind = .box });
+                try frame_state.?.scene.append(allocator, .{ .body = link.body, .kind = .box });
             }
         }
     }
-
     // HelloWorld: a dynamic sphere with downward velocity.
     {
         const link = try world.spawnLinked(&store, origin, .{
@@ -168,7 +183,7 @@ fn run() !void {
             .restitution = 0.5,
         });
         world.setLinearVelocity(link.body, drop_vel);
-        try scene.append(allocator, .{ .body = link.body, .kind = .sphere });
+        try frame_state.?.scene.append(allocator, .{ .body = link.body, .kind = .sphere });
     }
     // Shape gallery: capsule and cylinder drops.
     {
@@ -177,7 +192,7 @@ fn run() !void {
             .pos = .{ 3, 3, 2 },
             .restitution = 0.3,
         });
-        try scene.append(allocator, .{ .body = link.body, .kind = .capsule });
+        try frame_state.?.scene.append(allocator, .{ .body = link.body, .kind = .capsule });
     }
     {
         const link = try world.spawnLinked(&store, origin, .{
@@ -185,7 +200,7 @@ fn run() !void {
             .pos = .{ -3, 4, 2 },
             .restitution = 0.3,
         });
-        try scene.append(allocator, .{ .body = link.body, .kind = .cylinder });
+        try frame_state.?.scene.append(allocator, .{ .body = link.body, .kind = .cylinder });
     }
 
     // Broad phase optimization once after batch insertion (HelloWorld
@@ -203,7 +218,7 @@ fn run() !void {
     var orbit = camera_mod.Orbit{};
     orbit.frame(f3(center), 38.0);
 
-    var cam = rl.Camera{
+    const cam = rl.Camera{
         .position = v3(orbit.position()),
         .target = center,
         .up = .{ .x = 0, .y = 1, .z = 0 },
@@ -211,124 +226,148 @@ fn run() !void {
         .projection = rl.CAMERA_PERSPECTIVE,
     };
 
-    var stats = render_stats.State{};
+    frame_state = .{
+        .store = store,
+        .world = world,
+        .origin = origin,
+        .cam = cam,
+        .orbit = orbit,
+        .center = center,
+        .shot = nativeShotArgs(),
+    };
+
+    if (is_web) {
+        // One frame per rAF callback; simulate_infinite_loop keeps the
+        // stack alive (run() does not return on web).
+        emscripten_set_main_loop(&frameStep, 0, 1);
+        return;
+    }
+    while (!rl.WindowShouldClose()) {
+        frameStep();
+        if (frame_state.?.exit) break;
+    }
+
+    // Native teardown (web never reaches this).
+    frame_state = null;
+    physics.deinit();
+}
+
+// One frame: input, fixed-timestep physics catch-up, sync, render.
+fn frameStep() callconv(.c) void {
+    const f = &frame_state.?;
+    const allocator = em_alloc.allocator;
+
+    f.stats.beginFrame();
+
+    const dt: f32 = @floatCast(rl.GetFrameTime());
+    if (!rl.IsWindowHidden()) f.accumulator += dt;
+
+    // Left-click: shoot from the camera toward where the cursor
+    // points — the mouse ray intersected with the floor plane (y = 0);
+    // above the horizon aims 30 m along the ray. Orbiting is on
+    // right-drag.
+    if (rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT)) {
+        const ray = rl.GetScreenToWorldRay(rl.GetMousePosition(), f.cam);
+        const from = [3]f32{ ray.position.x, ray.position.y, ray.position.z };
+        const rdir = [3]f32{ ray.direction.x, ray.direction.y, ray.direction.z };
+        var target: [3]f32 = undefined;
+        if (rdir[1] < -0.001) {
+            const t = -from[1] / rdir[1];
+            target = .{ from[0] + rdir[0] * t, 0, from[2] + rdir[2] * t };
+        } else {
+            target = .{ from[0] + rdir[0] * 30, from[1] + rdir[1] * 30, from[2] + rdir[2] * 30 };
+        }
+        var dir = [3]f32{ target[0] - from[0], target[1] - from[1], target[2] - from[2] };
+        const len = @sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+        if (len > 0.001) {
+            dir[0] /= len;
+            dir[1] /= len;
+            dir[2] /= len;
+            const link = f.world.spawnLinked(&f.store, f.origin, .{
+                .shape = .{ .sphere = ball_radius },
+                .pos = from,
+                .restitution = 0.6,
+            }) catch @panic("ball spawn failed");
+            f.world.setLinearVelocity(link.body, .{ dir[0] * ball_speed, dir[1] * ball_speed, dir[2] * ball_speed });
+            f.scene.append(allocator, .{ .body = link.body, .kind = .ball }) catch @panic("scene append failed");
+        }
+    }
 
     // Fixed timestep accumulator (architecture.md): step 1/60, catch up
     // when deltas pile up.
-    const fixed_dt: f32 = 1.0 / 60.0;
-    const max_steps_per_frame = 5;
-    var accumulator: f32 = 0;
-
-    var frames: usize = 0;
-    while (!rl.WindowShouldClose()) {
-        stats.beginFrame();
-
-        const dt: f32 = @floatCast(rl.GetFrameTime());
-        if (!rl.IsWindowHidden()) accumulator += dt;
-
-        // Left-click: shoot from the camera toward where the cursor
-        // points — the mouse ray intersected with the floor plane
-        // (y = 0); above the horizon aims 30 m along the ray.
-        // Orbiting is on right-drag instead.
-        if (rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT)) {
-            const ray = rl.GetScreenToWorldRay(rl.GetMousePosition(), cam);
-            const from = [3]f32{ ray.position.x, ray.position.y, ray.position.z };
-            const rdir = [3]f32{ ray.direction.x, ray.direction.y, ray.direction.z };
-            var target: [3]f32 = undefined;
-            if (rdir[1] < -0.001) {
-                const t = -from[1] / rdir[1];
-                target = .{ from[0] + rdir[0] * t, 0, from[2] + rdir[2] * t };
-            } else {
-                target = .{ from[0] + rdir[0] * 30, from[1] + rdir[1] * 30, from[2] + rdir[2] * 30 };
-            }
-            var dir = [3]f32{ target[0] - from[0], target[1] - from[1], target[2] - from[2] };
-            const len = @sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
-            if (len > 0.001) {
-                dir[0] /= len;
-                dir[1] /= len;
-                dir[2] /= len;
-                const link = try world.spawnLinked(&store, origin, .{
-                    .shape = .{ .sphere = ball_radius },
-                    .pos = from,
-                    .restitution = 0.6,
-                });
-                world.setLinearVelocity(link.body, .{ dir[0] * ball_speed, dir[1] * ball_speed, dir[2] * ball_speed });
-                try scene.append(allocator, .{ .body = link.body, .kind = .ball });
-            }
+    var steps: usize = 0;
+    while (f.accumulator >= 1.0 / 60.0) {
+        f.world.step(1.0 / 60.0) catch @panic("physics step failed");
+        f.accumulator -= 1.0 / 60.0;
+        steps += 1;
+        if (steps >= 5) {
+            f.accumulator = 0;
+            break;
         }
+    }
+    f.world.sync(&f.store);
 
-        var steps: usize = 0;
-        while (accumulator >= fixed_dt) {
-            try world.step(fixed_dt);
-            accumulator -= fixed_dt;
-            steps += 1;
-            if (steps >= max_steps_per_frame) {
-                accumulator = 0;
+    if (rl.IsMouseButtonDown(rl.MOUSE_BUTTON_RIGHT)) {
+        const d = rl.GetMouseDelta();
+        f.orbit.rotate(d.x, d.y);
+    }
+    f.orbit.zoom(rl.GetMouseWheelMove());
+    f.cam.position = v3(f.orbit.position());
+
+    rl.BeginDrawing();
+    defer rl.EndDrawing();
+
+    rl.ClearBackground(rl.SKYBLUE);
+
+    rl.BeginMode3D(f.cam);
+    rl.DrawGrid(40, 1.0);
+
+    // Each scene item draws from its synced ECS transform; a local
+    // matrix (column-major, raylib layout) orients the primitives.
+    var tris: usize = 0;
+    for (f.scene.items) |item| {
+        var t: *const physics.Transform = undefined;
+        var found = false;
+        for (f.world.links.items) |link| {
+            if (link.body == item.body) {
+                t = f.store.transform(link.entity).?;
+                found = true;
                 break;
             }
         }
-        world.sync(&store);
+        if (!found) continue;
+        var m = physics.toMat(t.*);
+        rlDrawBody(&m, item, &tris, &f.stats);
+    }
 
-        if (rl.IsMouseButtonDown(rl.MOUSE_BUTTON_RIGHT)) {
-            const d = rl.GetMouseDelta();
-            orbit.rotate(d.x, d.y);
-        }
-        orbit.zoom(rl.GetMouseWheelMove());
-        cam.position = v3(orbit.position());
+    rl.EndMode3D();
 
-        rl.BeginDrawing();
-        defer rl.EndDrawing();
+    var label_buf: [128]u8 = undefined;
+    const label = std.fmt.bufPrintZ(&label_buf, "fabula physics-shapes: {d} bodies | left-click shoots at the cursor, right-drag orbits", .{f.world.physics.getNumBodies()}) catch unreachable;
+    rl.DrawText(label.ptr, 10, 10, 18, rl.DARKGREEN);
+    var fps_buf: [16]u8 = undefined;
+    const fps = std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{rl.GetFPS()}) catch unreachable;
+    rl.DrawText(fps.ptr, 10, 34, 18, rl.DARKGREEN);
 
-        rl.ClearBackground(rl.SKYBLUE);
-
-        rl.BeginMode3D(cam);
-        rl.DrawGrid(40, 1.0);
-
-        var tris: usize = 0;
-        // Each scene item draws from its synced ECS transform; a local
-        // matrix (column-major, raylib layout) orients the primitives.
-        for (scene.items) |item| {
-            var t: *const physics.Transform = undefined;
-            var found = false;
-            for (world.links.items) |link| {
-                if (link.body == item.body) {
-                    t = store.transform(link.entity).?;
-                    found = true;
-                    break;
-                }
-            }
-            if (!found) continue;
-            var m = physics.toMat(t.*);
-            rlDrawBody(&m, item, &tris, &stats);
-        }
-
-        rl.EndMode3D();
-
-        var label_buf: [128]u8 = undefined;
-        const label = try std.fmt.bufPrintZ(&label_buf, "fabula physics-shapes: {d} bodies | left-click shoots at the cursor, right-drag orbits", .{world.physics.getNumBodies()});
-        rl.DrawText(label.ptr, 10, 10, 18, rl.DARKGREEN);
-        var fps_buf: [16]u8 = undefined;
-        const fps = try std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{rl.GetFPS()});
-        rl.DrawText(fps.ptr, 10, 34, 18, rl.DARKGREEN);
-
-        stats.endFrame(@intCast(rl.GetFPS()));
-        if (!is_web and envFlag("FABULA_STATS") and frames % 60 == 0) {
-            const s = stats.read();
-            _ = printf("render/stats: fps=%d draw-calls=%d triangles=%d ms-frame=%.2f\n", s.fps, s.draw_calls, s.triangles, rl.GetFrameTime() * 1000.0);
-        }
-        frames += 1;
-        if (shot) |s| {
-            if (frames >= s.frames) {
-                rlDrawRenderBatchActive();
-                rl.TakeScreenshot(s.path.ptr);
-                break;
-            }
+    f.stats.endFrame(@intCast(rl.GetFPS()));
+    if (!is_web and envFlag("FABULA_STATS") and f.frames % 60 == 0) {
+        const s = f.stats.read();
+        _ = printf("render/stats: fps=%d draw-calls=%d triangles=%d ms-frame=%.2f\n", s.fps, s.draw_calls, s.triangles, rl.GetFrameTime() * 1000.0);
+    }
+    f.frames += 1;
+    if (f.shot) |s| {
+        if (f.frames >= s.frames) {
+            rlDrawRenderBatchActive();
+            rl.TakeScreenshot(s.path.ptr);
+            f.exit = true;
         }
     }
 }
 
 // One body draw: transform frame + primitive per kind. Nominal triangle
-// counts, since primitive triangle counts are fixed and known.
+// counts, since primitive triangle counts are fixed and known. The
+// frame matrix is column-major (raylib layout); primitives draw around
+// the local origin — DrawCylinder is base-anchored, hence -half_height.
 fn rlDrawBody(m: *[16]f32, item: Scene, tris: *usize, stats: *render_stats.State) void {
     rlPushMatrix();
     rlMultMatrixf(@ptrCast(m));

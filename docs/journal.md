@@ -1013,3 +1013,33 @@ Agents read this first; the latest entry is the current truth.
 - Follow-up (user request): shooting moved to left-click with the shot
   raised from 30 to 45 m/s; right-drag now orbits the camera (the two
   mouse buttons swapped). Gates re-run green.
+- Follow-up (user-measured wasm fps drop, same in real Chrome and
+  Firefox): the physics bundle's cost profile — probes first:
+  - Physics is NOT the bottleneck. node probe of the full demo scene:
+    91-body pyramid settling ~0.1 ms/step on wasm (ReleaseSafe, no
+    ASYNCIFY), ~0 once asleep (bodies go to sleep).
+  - ASYNCIFY costs 6x: the same probe with -sASYNCIFY runs the 600
+    settling steps in 353 ms vs 59 ms without. The instrument covers
+    the whole bundle, and the raylib sync loop additionally pays a
+    full stack unwind/rewind every frame: WindowShouldClose() calls
+    emscripten_sleep(12) (the only sleep site in our raylib web
+    objects, vendor/raylib/src/platforms/rcore_web.c:180).
+  - Fix: scripts/wasm physics bundle drops -sASYNCIFY (BUNDLE_NO_ASYNC)
+    and the example restructures to the raylib-recommended web pattern:
+    native keeps the synchronous while(!WindowShouldClose()); web runs
+    one frame per emscripten_set_main_loop(&frameStep, 0, 1) callback
+    (rAF); one frameStep body shared by both paths (module-level Frame
+    state), callconv(.c) frame can't try (catch @panic on infallible
+    demo ops). callMain's implicit exit keeps the runtime alive with
+    EXIT_RUNTIME unset, so the loop survives. run() never returns on
+    web; teardown defers are native-only. Bundle 5.14 MB -> 1.52 MB
+    with the instrument gone.
+  - Other bundles keep the sync loop + ASYNCIFY: they were
+    user-verified at the rAF cap in real browsers, so the change is
+    scoped where it measurably hurt. If a future engine-wide loop
+    policy lands, emscripten_set_main_loop is the direction (would
+    also remove the asm.js-free ASYNCIFY link overhead everywhere).
+  - Web verification note: chromium on this box stopped launching
+    mid-session (SIGKILL at startup even for a trivial page — same
+    console pipeline that worked earlier); native gates re-verified,
+    wasm bundle rebuilt. The user re-verifies fps in real browsers.
