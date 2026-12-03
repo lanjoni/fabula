@@ -92,7 +92,7 @@ fn run() void {
         .light_color = .{ 0.05, 0.055, 0.06, 1.0 },
         .ambient = .{ 0.045, 0.05, 0.06, 1.0 },
     };
-    lit_shader.setConfig(lit, cfg);
+    lit_shader.setConfig(lit, if (envFlag("FABULA_UNLIT")) lit_shader.unlit_config else cfg);
     const locs = lit_shader.shadowLocs(lit);
 
     // Bias for a perspective spot map (NDc scales hyperbolically): the

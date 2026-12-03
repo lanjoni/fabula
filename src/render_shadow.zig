@@ -262,10 +262,16 @@ pub const Pass = struct {
         // map disagrees with the compare.
         rlEnableDepthTest();
         rlViewport(0, 0, self.size, self.size);
+        // A near-vertical view direction is parallel to world up: the
+        // look-at degenerates (cross(up, dir) ~ 0) and kills the map.
+        // Aiming down is the coverage pattern for wide casters, so fall
+        // back to a horizontal up instead.
+        var up: [3]f32 = .{ 0, 1, 0 };
+        if (dot3(to_target, to_target) < 3.0 * to_target[1] * to_target[1]) up = .{ 0, 0, -1 };
         rl.BeginMode3D(.{
             .position = .{ .x = caster.pos[0], .y = caster.pos[1], .z = caster.pos[2] },
             .target = .{ .x = caster.target[0], .y = caster.target[1], .z = caster.target[2] },
-            .up = .{ .x = 0, .y = 1, .z = 0 },
+            .up = .{ .x = up[0], .y = up[1], .z = up[2] },
             .fovy = caster.fovy,
             .projection = rl.CAMERA_ORTHOGRAPHIC,
         });

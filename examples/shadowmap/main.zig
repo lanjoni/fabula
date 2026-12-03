@@ -130,7 +130,7 @@ fn run() void {
         .light_color = .{ 1.0, 1.0, 1.0, 1.0 },
         .ambient = .{ 0.1, 0.1, 0.1, 1.0 },
     };
-    lit_shader.setConfig(lit, cfg);
+    lit_shader.setConfig(lit, if (envFlag("FABULA_UNLIT")) lit_shader.unlit_config else cfg);
     const locs = lit_shader.shadowLocs(lit);
     lit_shader.setGamma(lit, locs, true); // the original's warm/bright tone
     lit_shader.setShadowStrength(lit, locs, 0.25); // darker than default

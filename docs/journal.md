@@ -876,3 +876,21 @@ Agents read this first; the latest entry is the current truth.
   60-fps cap all configs still sit under 1 ms/frame of a 16.7 ms
   budget; the light budget policy (one caster + 4 non-shadow lights)
   holds with the spot caster included.
+- Bench table in the user's 3-state form (no light+no shadow / light
+  +no shadow / light+shadow, iGPU, 2 reps): lighting is indistinguishable
+  from unlit in every scene (<=4% = noise), the shadow pass costs
+  ~20-25% of frame time: shadow-boxes 1779-1835 fps -> 1481/1475,
+  shadowmap 2646/2618 -> 2217/2232, gltf-view 1815/1795 -> 1439/1429.
+  batch-view (no caster) flat at ~1110 fps across all three states.
+  FABULA_UNLIT knob added to shadowmap and shadow-boxes (gltf-view and
+  batch-view already had it) so every scene can render all three
+  states.
+- Follow-up fix (user-flagged: "you removed the shadow cast
+  altogether"): the straight-down map camera is PARALLEL to world up,
+  so raymath's look-at degenerates (cross(up, dir) ~ 0, zero basis
+  vector) and the compare dissolved to one constant texel -> zero
+  shadows everywhere. Pass.begin now falls back to up=(0,0,-1) when
+  the view is within ~10 deg of vertical. Verified by the same phase
+  capture: shadowed-vs-shadowless pixel diff went from 0 to 27k px,
+  and the top-view sweep shows shadows tapering to every edge with no
+  frustum cuts.
