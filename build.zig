@@ -143,6 +143,11 @@ pub fn build(b: *std.Build) void {
     _ = zjolt_dep.artifact("joltc");
     test_step.dependOn(&zjolt_dep.builder.top_level_steps.get("test").?.step);
 
+    // Phase 2: the engine physics module compiles + its tests run with the
+    // engine suite (drops a box onto a floor and checks entity<->body sync).
+    engine_mod.addImport("zjolt", zjolt_dep.module("root"));
+    engine_mod.linkLibrary(zjolt_dep.artifact("joltc"));
+
     const zrecast_dep = b.dependency("zrecast", .{ .target = target, .optimize = optimize });
     _ = zrecast_dep.artifact("zrecast");
     test_step.dependOn(&zrecast_dep.builder.top_level_steps.get("test").?.step);
@@ -319,4 +324,34 @@ pub fn build(b: *std.Build) void {
     const input_demo_run = b.addRunArtifact(input_demo_exe);
     const run_input_demo_step = b.step("run-input-demo", "Run the native input demo");
     run_input_demo_step.dependOn(&input_demo_run.step);
+
+    // Phase 2 milestone: Jolt Hello World port on the engine physics seam
+    // — pyramid of boxes + shape drops, native and wasm.
+    const physics_mod = b.createModule(.{
+        .root_source_file = b.path("src/physics.zig"),
+    });
+    physics_mod.addImport("zjolt", zjolt_dep.module("root"));
+    const physics_shapes_mod = b.createModule(.{
+        .root_source_file = b.path("examples/physics-shapes/main.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    physics_shapes_mod.addImport("raylib_h", raylib_h_mod);
+    physics_shapes_mod.addImport("camera", camera_mod);
+    physics_shapes_mod.addImport("render_stats", render_stats_h_mod);
+    physics_shapes_mod.addImport("physics", physics_mod);
+    physics_shapes_mod.addImport("em_alloc", em_alloc_h_mod);
+    physics_shapes_mod.addImport("zjolt", zjolt_dep.module("root"));
+    physics_shapes_mod.linkLibrary(raylib_lib);
+    physics_shapes_mod.linkLibrary(zjolt_dep.artifact("joltc"));
+    addHostLibPath(physics_shapes_mod, target);
+    const physics_shapes_exe = b.addExecutable(.{
+        .name = "fabula-physics-shapes",
+        .root_module = physics_shapes_mod,
+    });
+    b.installArtifact(physics_shapes_exe);
+
+    const physics_shapes_run = b.addRunArtifact(physics_shapes_exe);
+    const run_physics_shapes_step = b.step("run-physics-shapes", "Run the native Jolt shapes demo");
+    run_physics_shapes_step.dependOn(&physics_shapes_run.step);
 }

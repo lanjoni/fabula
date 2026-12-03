@@ -92,7 +92,16 @@ scenes see zero behavior or frame-cost change until a scene opts in:
 
 ## Phase 2 — Physics (6–10 sessions)
 
-- Jolt init (single-threaded), body create/destroy, entity<->body sync
+- [x] Jolt init (single-threaded), body create/destroy, entity<->body
+      sync (2026-12-03, first session; `src/physics.zig` seam with the
+      two-layer rig, `spawnLinked`/`sync` against the ECS store, tested;
+      host: `examples/physics-shapes`, the engine port of Jolt's official
+      Hello World (floor + velocity drop) with the performance test's
+      PyramidScene layout, raylib-primitive rendering; native gate and
+      wasm bundle green — physics-on-wasm proven by a node probe:
+      init/world/120 steps, box settles on the floor). wasm ABI findings
+      (em_alloc 16-byte alignment, Jolt stack size, wasm32 mirror drift)
+      in docs/journal.md
 - Raycast, character controller
 - Determinism notes documented (fixed timestep)
 

@@ -3856,7 +3856,8 @@ fn zphysicsFree(maybe_ptr: ?*anyopaque) callconv(.c) void {
 
         const info = state.?.mem_allocations.fetchRemove(@intFromPtr(ptr)).?.value;
 
-        const mem = @as([*]u8, @ptrCast(ptr))[0..info.size];
+        // wasm32 has a 32-bit usize; the tracked size is u48.
+        const mem = @as([*]u8, @ptrCast(ptr))[0..@as(usize, @intCast(info.size))];
 
         state.?.mem_allocator.rawFree(
             mem,

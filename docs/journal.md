@@ -902,3 +902,168 @@ Agents read this first; the latest entry is the current truth.
   locations) right BEFORE the Janet integration — the Janet cfuns
   must wrap that renderer, not the raw pass dance, to keep the
   protocol's render/ surface small.
+- Phase 2 session 1 (2026-12-03) — Jolt engine seam + Hello World port
+  (native + wasm).
+  - `src/physics.zig`: the engine physics seam (pure Zig, imports zjolt
+    + ecs only). Jolt init pinned to `num_threads = 0` (no worker
+    threads; jobs execute on the calling thread during barrier Wait —
+    sequential and deterministic, and Jolt's JPH_CPU_WASM path ignores
+    thread counts entirely when built without pthreads, so no pthread
+    dependency on web). Two-layer rig (non-moving/moving object layers
+    1:1 with broad-phase layers, filters mirroring Jolt's Hello World
+    Layers.h). `World`: create/destroy, gravity, addBody over a Shape
+    union (box half-extents/sphere/cylinder/capsule), removeBody,
+    setLinearVelocity, step; `spawnLinked(store, origin, desc)` adds a
+    rigid body plus an ECS entity and keeps the link — `sync()` writes
+    body pos/quat back into store transforms (entity<->body sync).
+    ecs.zig types are re-exported from physics.zig so consumers never
+    root a second ecs module (same "one module per file" collision rule
+    as raylib_h). Tests: layer filter matrix; drop-a-box-onto-floor
+    through 120 fixed steps with store-sync assertions.
+  - `examples/physics-shapes`: port of Jolt's official HelloWorld.cpp
+    (CC0) — floor, velocity drop — extended with the pyramid layout
+    from the performance test's PyramidScene.h (6-high, 1 m boxes) and
+    a capsule + cylinder drop. Bodies render via raylib primitives:
+    per body a column-major matrix from the synced ECS transform is
+    pushed with rlPushMatrix/rlMultMatrixf and the shape primitive
+    draws at the local origin. Right-click spawns a ball from the
+    camera with velocity toward the pyramid (repeatable Hello World
+    velocity demo). Fixed-timestep accumulator (1/60, max 5 catch-up
+    steps, skipped while hidden) per architecture.md. render/stats
+    adapter, FABULA_SHOT/FABULA_MAXFPS/FABULA_STATS knobs. Native
+    ReleaseSafe gate screenshot verified; uncapped numbers available
+    via FABULA_MAXFPS=0 for a later bench.
+  - **em_alloc must guarantee 16-byte alignment on every allocation**.
+    dlmalloc's malloc/realloc guarantee only 8, but zphysicsRealloc
+    slices old memory as [*]align(16) (rvec_align) and safe-mode
+    @alignCast panics ("incorrectAlignment", stack: BodyManager::Init
+    realloc on wasm). Native glibc malloc is 16-aligned, which masked
+    it — native tests would never catch this. Fix: emAlloc always
+    posix_memalign(max(align, 16)), emRemap declines growth (realloc's
+    result alignment is unguaranteed; the Allocator copy path is
+    aligned via posix_memalign), shrink stays in place. posix_memalign
+    for >16 was already needed by Jolt's cache-line free lists (first
+    crash of the session: "zphysics: out of memory" = em_alloc
+    returning null for a 64-byte-aligned request).
+  - Wasm joltc build (scripts/wasm): source list mirrors
+    vendor/zjolt/build.zig — keep the two in sync with the vendored
+    dependency. Lessons earned on emsdk 7.0.1 + clang 24:
+    - `-include type_traits`: emsdk 7's libc++ no longer pulls
+      <type_traits> out of <utility> (<cmath> neither); Jolt's headers
+      assume the transitive include. Non-invasive force-include fixes
+      every TU.
+    - `-sDEFAULT_TO_CXX` on the link: joltc.a needs libc++; plain emcc
+      drivers only pull it for C++ inputs and an .o input is not one.
+    - `-sSTACK_SIZE=8388608`: the 64 KB default overflows inside
+      ProcessBodyPair during the first collision step ("Stack overflow
+      detected" then memory-access OOB). 8 MB matches a native thread
+      stack; heap grows to the 16 MB temp allocator on top, fine.
+    - zphysics.zig patch (vendored, same pattern as the two existing
+      ones): zphysicsFree sliced [0..info.size] with a u48 tracked size
+      — u48 as a usize slice bound does not compile on wasm32;
+      @intCast to usize. (u48 was chosen to fit x86-64 tracking; the
+      cast preserves the exact semantics.)
+  - **wasm32 tail-padding ABI drift (open for the character session)**:
+    Itanium dsize layout REUSES CharacterBaseSettings' tail padding on
+    wasm32 — mUp ends at dsize 60 against a 64-byte C mirror, so
+    CharacterSettings fields sit 4 bytes earlier than JPC's header
+    mirror (offsetof mGravityFactor 72 vs 76; sizeof mismatch x2).
+    Every other JPC mirror passes. Vendored JoltPhysicsC_Extensions.cpp
+    now skips those three static asserts under `__wasm32__` with a
+    comment; the JPC_Character* API itself still compiles but its
+    settings mirrors must be reworked per-ABI before the character
+    controller milestone can run on web (native unaffected).
+  - Phys-on-wasm probe technique (worth keeping): a physics-only build
+    (no raylib) linked by emcc and run in emsdk's node —
+    `emcc obj.o joltc.a -sDEFAULT_TO_CXX -sSTACK_SIZE=8388608`; export
+    the entry with `@export(&fn, .{ .name = "__main_argc_argv" })`
+    (bare `pub export fn` did NOT surface in Module for node); emsdk
+    7's run() never auto-calls main, so node must invoke
+    __main_argc_argv/_main itself. Probe proves init/world/bodies/
+    120 steps/box settled (y=0 on the floor top) — the chain em_alloc
+    -> zphysics -> Jolt all works on wasm.
+  - Web bundle gate: console-verified (WebGL2 ES 3.0 context, TIMER
+    entered, only the known cosmetic ES2 vertexAttribPointer noise);
+    new headless-chromium note: this version refuses software WebGL
+    fallback without `--enable-unsafe-swiftshader`, and --screenshot
+    still never captures an ASYNCIFY canvas frame (black 2.9 KB PNG,
+    same environmental flakiness recorded in Phase 1) — the console
+    pass plus the node probe carries the gate; real-browser visual
+    confirmation pending for the human as usual.
+  - Phys bundle ~5.14 MB wasm (of the 20 MB budget; emcc -Os objects +
+    ASYNCIFY). Jolt compile is one-time cached under
+    zig-out/web/tmp/jolt/joltc.a.
+  - Gates: zig build test green (includes the physics suite), ReleaseSafe
+    native (pre-existing LLD libGL/libX11 archive-member warnings on all
+    examples, exit 0), scripts/wasm green, native screenshot verified.
+- Follow-up (user request): the physics-shapes ball launcher now aims
+  where the cursor points — rl.GetScreenToWorldRay (this raylib has no
+  GetMouseRay) unprojects the mouse, the ray intersects the floor plane
+  y=0 as the target (above the horizon aims 30 m along the ray), and
+  the ball spawns from the camera with velocity toward that target.
+  Gates re-run green (tests, ReleaseSafe, wasm bundle).
+- Follow-up (user report, cylinder "strange when shot"): DrawCylinder
+  anchors at its BASE and grows upward, while the physics cylinder is
+  centered on the body origin — the visual sat half a height above the
+  physics shape and detached completely once it tumbled. It now draws
+  from local y = -half_height. Contours added for the round shapes
+  (DrawSphereWires/DrawCapsuleWires/DrawCylinderWires; boxes already
+  had wires) — same pushed matrix, darker shade of each fill color.
+  Gates re-run green (tests, ReleaseSafe, wasm).
+- Follow-up (user request): shooting moved to left-click with the shot
+  raised from 30 to 45 m/s; right-drag now orbits the camera (the two
+  mouse buttons swapped). Gates re-run green.
+- Follow-up (user-measured wasm fps drop, same in real Chrome and
+  Firefox): the physics bundle's cost profile — probes first:
+  - Physics is NOT the bottleneck. node probe of the full demo scene:
+    91-body pyramid settling ~0.1 ms/step on wasm (ReleaseSafe, no
+    ASYNCIFY), ~0 once asleep (bodies go to sleep).
+  - ASYNCIFY costs 6x: the same probe with -sASYNCIFY runs the 600
+    settling steps in 353 ms vs 59 ms without. The instrument covers
+    the whole bundle, and the raylib sync loop additionally pays a
+    full stack unwind/rewind every frame: WindowShouldClose() calls
+    emscripten_sleep(12) (the only sleep site in our raylib web
+    objects, vendor/raylib/src/platforms/rcore_web.c:180).
+  - Fix: scripts/wasm physics bundle drops -sASYNCIFY (BUNDLE_NO_ASYNC)
+    and the example restructures to the raylib-recommended web pattern:
+    native keeps the synchronous while(!WindowShouldClose()); web runs
+    one frame per emscripten_set_main_loop(&frameStep, 0, 1) callback
+    (rAF); one frameStep body shared by both paths (module-level Frame
+    state), callconv(.c) frame can't try (catch @panic on infallible
+    demo ops). callMain's implicit exit keeps the runtime alive with
+    EXIT_RUNTIME unset, so the loop survives. run() never returns on
+    web; teardown defers are native-only. Bundle 5.14 MB -> 1.52 MB
+    with the instrument gone.
+  - Other bundles keep the sync loop + ASYNCIFY: they were
+    user-verified at the rAF cap in real browsers, so the change is
+    scoped where it measurably hurt. If a future engine-wide loop
+    policy lands, emscripten_set_main_loop is the direction (would
+    also remove the asm.js-free ASYNCIFY link overhead everywhere).
+  - Web verification note: chromium on this box stopped launching
+    mid-session (SIGKILL at startup even for a trivial page — same
+    console pipeline that worked earlier); native gates re-verified,
+    wasm bundle rebuilt. The user re-verifies fps in real browsers.
+- Fix (user report: only shot balls visible on the rAF web build): the
+  main-loop rewrite left TWO state bugs — (1) run() assigned
+  frame_state twice; the second reinitialization reset the scene list
+  to empty, so everything appended at init vanished from the draw list
+  while balls spawned later rendered; (2) the Frame was built by
+  copying the local Store BY VALUE, whose copied map/list pointers and
+  lengths went stale the moment spawnLinked appended (sync/render read
+  a fossil store — transform .? panics on native). Fix: frame_state is
+  a heap-allocated *Frame created once; the store is constructed in
+  place on the heap so nothing ever copies live-owning state; native
+  teardown frees world/store/scene/frame explicitly. Lesson repeated
+  from batch-view: never copy structs with owning pointers; and CHECK
+  the screenshot pixels, not its byte diff — the empty-scene gate
+  passed byte-diff by luck.
+- Bench addendum (user request): physics-shapes iGPU vs RTX 4080,
+  uncapped, native ReleaseSafe, 2x linear fit over 1000/3000-frame
+  FABULA_SHOT exits: iGPU 0.533/0.555 ms/frame (~1800 fps), RTX 4080
+  0.403/0.447 (~2300 fps); startup 0.14-0.25 s. Both sit near the
+  CPU-submission floor on par with the other demos (input-demo 0.31,
+  shadowmap 0.45, shadow-boxes 0.55, gltf-view 0.59, batch-view 0.88
+  on the same iGPU); the GPU delta is driver overhead, physics is
+  amortized ~1 step per 130 uncapped frames. Caveat: uncapped makes
+  the fixed 1/60 sim slow-motion (sim ~1.5 s at the 3000-frame exit),
+  so this measures the render path, not worst-case contact load.
