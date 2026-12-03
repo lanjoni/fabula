@@ -1043,3 +1043,17 @@ Agents read this first; the latest entry is the current truth.
     mid-session (SIGKILL at startup even for a trivial page — same
     console pipeline that worked earlier); native gates re-verified,
     wasm bundle rebuilt. The user re-verifies fps in real browsers.
+- Fix (user report: only shot balls visible on the rAF web build): the
+  main-loop rewrite left TWO state bugs — (1) run() assigned
+  frame_state twice; the second reinitialization reset the scene list
+  to empty, so everything appended at init vanished from the draw list
+  while balls spawned later rendered; (2) the Frame was built by
+  copying the local Store BY VALUE, whose copied map/list pointers and
+  lengths went stale the moment spawnLinked appended (sync/render read
+  a fossil store — transform .? panics on native). Fix: frame_state is
+  a heap-allocated *Frame created once; the store is constructed in
+  place on the heap so nothing ever copies live-owning state; native
+  teardown frees world/store/scene/frame explicitly. Lesson repeated
+  from batch-view: never copy structs with owning pointers; and CHECK
+  the screenshot pixels, not its byte diff — the empty-scene gate
+  passed byte-diff by luck.

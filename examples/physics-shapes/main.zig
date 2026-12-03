@@ -90,6 +90,7 @@ const Scene = struct {
 // loop and the web rAF callback. The web main loop never returns, so
 // this stays alive for the page's lifetime (no teardown on web).
 const Frame = struct {
+    allocator: std.mem.Allocator,
     store: physics.Store,
     world: *physics.World,
     origin: physics.Origin,
@@ -104,7 +105,7 @@ const Frame = struct {
     exit: bool = false,
 };
 
-var frame_state: ?Frame = null;
+var frame_state: ?*Frame = null;
 
 pub fn main() void {
     run() catch @panic("physics-shapes: run failed");
@@ -126,8 +127,6 @@ fn run() !void {
     // Single-threaded Jolt init (engine seam, num_threads = 0).
     try physics.init(allocator);
 
-    var store = physics.Store.init(allocator);
-
     const world = try physics.World.create(allocator, 2048);
     world.setGravity(.{ 0, -9.81, 0 });
 
@@ -135,8 +134,22 @@ fn run() !void {
     rl.InitWindow(960, 600, "fabula physics-shapes (Jolt Hello World port)");
     rl.SetTargetFPS(targetFps());
 
-    const origin = try store.intern("physics-shapes");
-    frame_state = .{ .store = store, .world = world, .origin = origin, .cam = undefined, .orbit = undefined, .center = undefined, .shot = null };
+    // One heap frame for the program's lifetime; the store is
+    // constructed in place so nothing ever copies live-owning state.
+    const frame = try allocator.create(Frame);
+    frame.* = .{
+        .allocator = allocator,
+        .store = physics.Store.init(allocator),
+        .world = world,
+        .origin = undefined,
+        .scene = .empty,
+        .cam = undefined,
+        .orbit = undefined,
+        .center = undefined,
+        .shot = null,
+    };
+    frame_state = frame;
+    frame.origin = try frame.store.intern("physics-shapes");
 
     // HelloWorld: static floor (unlinked; the store sync targets moving
     // bodies).
@@ -148,7 +161,7 @@ fn run() !void {
             .friction = 0.5,
             .restitution = 0,
         });
-        try frame_state.?.scene.append(allocator, .{ .body = body, .kind = .floor });
+        try frame.scene.append(allocator, .{ .body = body, .kind = .floor });
     }
     // PyramidScene: boxes.
     var i: usize = 0;
@@ -165,42 +178,42 @@ fn run() !void {
                     half + (box_size + box_sep) * @as(f32, @floatFromInt(i)),
                     -@as(f32, @floatFromInt(pyramid_height)) + box_size * @as(f32, @floatFromInt(k)) + (if (i & 1 == 1) half else 0.0),
                 };
-                const link = try world.spawnLinked(&store, origin, .{
+                const link = try world.spawnLinked(&frame.store, frame.origin, .{
                     .shape = .{ .box = .{ half, half, half } },
                     .pos = pos,
                     .friction = 0.6,
                     .restitution = 0.05,
                 });
-                try frame_state.?.scene.append(allocator, .{ .body = link.body, .kind = .box });
+                try frame.scene.append(allocator, .{ .body = link.body, .kind = .box });
             }
         }
     }
     // HelloWorld: a dynamic sphere with downward velocity.
     {
-        const link = try world.spawnLinked(&store, origin, .{
+        const link = try world.spawnLinked(&frame.store, frame.origin, .{
             .shape = .{ .sphere = 0.5 },
             .pos = drop_pos,
             .restitution = 0.5,
         });
         world.setLinearVelocity(link.body, drop_vel);
-        try frame_state.?.scene.append(allocator, .{ .body = link.body, .kind = .sphere });
+        try frame.scene.append(allocator, .{ .body = link.body, .kind = .sphere });
     }
     // Shape gallery: capsule and cylinder drops.
     {
-        const link = try world.spawnLinked(&store, origin, .{
+        const link = try world.spawnLinked(&frame.store, frame.origin, .{
             .shape = .{ .capsule = .{ .half_height = 0.4, .radius = 0.3 } },
             .pos = .{ 3, 3, 2 },
             .restitution = 0.3,
         });
-        try frame_state.?.scene.append(allocator, .{ .body = link.body, .kind = .capsule });
+        try frame.scene.append(allocator, .{ .body = link.body, .kind = .capsule });
     }
     {
-        const link = try world.spawnLinked(&store, origin, .{
+        const link = try world.spawnLinked(&frame.store, frame.origin, .{
             .shape = .{ .cylinder = .{ .half_height = 0.5, .radius = 0.35 } },
             .pos = .{ -3, 4, 2 },
             .restitution = 0.3,
         });
-        try frame_state.?.scene.append(allocator, .{ .body = link.body, .kind = .cylinder });
+        try frame.scene.append(allocator, .{ .body = link.body, .kind = .cylinder });
     }
 
     // Broad phase optimization once after batch insertion (HelloWorld
@@ -226,15 +239,10 @@ fn run() !void {
         .projection = rl.CAMERA_PERSPECTIVE,
     };
 
-    frame_state = .{
-        .store = store,
-        .world = world,
-        .origin = origin,
-        .cam = cam,
-        .orbit = orbit,
-        .center = center,
-        .shot = nativeShotArgs(),
-    };
+    frame.cam = cam;
+    frame.orbit = orbit;
+    frame.center = center;
+    frame.shot = nativeShotArgs();
 
     if (is_web) {
         // One frame per rAF callback; simulate_infinite_loop keeps the
@@ -244,18 +252,22 @@ fn run() !void {
     }
     while (!rl.WindowShouldClose()) {
         frameStep();
-        if (frame_state.?.exit) break;
+        if (frame.exit) break;
     }
 
     // Native teardown (web never reaches this).
+    frame.world.destroy();
+    frame.store.deinit();
+    frame.scene.deinit(frame.allocator);
+    allocator.destroy(frame);
     frame_state = null;
+    rl.CloseWindow();
     physics.deinit();
 }
 
 // One frame: input, fixed-timestep physics catch-up, sync, render.
 fn frameStep() callconv(.c) void {
-    const f = &frame_state.?;
-    const allocator = em_alloc.allocator;
+    const f = frame_state.?;
 
     f.stats.beginFrame();
 
@@ -289,7 +301,7 @@ fn frameStep() callconv(.c) void {
                 .restitution = 0.6,
             }) catch @panic("ball spawn failed");
             f.world.setLinearVelocity(link.body, .{ dir[0] * ball_speed, dir[1] * ball_speed, dir[2] * ball_speed });
-            f.scene.append(allocator, .{ .body = link.body, .kind = .ball }) catch @panic("scene append failed");
+            f.scene.append(f.allocator, .{ .body = link.body, .kind = .ball }) catch @panic("scene append failed");
         }
     }
 
