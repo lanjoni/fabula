@@ -349,15 +349,23 @@ fn rlDrawBody(m: *[16]f32, item: Scene, tris: *usize, stats: *render_stats.State
         },
         .sphere, .ball => {
             const col: rl.Color = if (item.kind == .sphere) rl.BLUE else rl.MAGENTA;
+            const wire: rl.Color = if (item.kind == .sphere) rl.DARKBLUE else rl.PURPLE;
             rl.DrawSphereEx(.{ .x = 0, .y = 0, .z = 0 }, item.radius, 12, 12, col);
+            rl.DrawSphereWires(.{ .x = 0, .y = 0, .z = 0 }, item.radius, 8, 12, wire);
             tris.* += 288;
         },
         .capsule => {
             rl.DrawCapsule(.{ .x = 0, .y = -item.half_height, .z = 0 }, .{ .x = 0, .y = item.half_height, .z = 0 }, item.radius, 8, 6, rl.VIOLET);
+            rl.DrawCapsuleWires(.{ .x = 0, .y = -item.half_height, .z = 0 }, .{ .x = 0, .y = item.half_height, .z = 0 }, item.radius, 8, 6, rl.DARKPURPLE);
             tris.* += 96;
         },
         .cylinder => {
-            rl.DrawCylinder(.{ .x = 0, .y = 0, .z = 0 }, item.radius, item.radius, item.half_height * 2, 12, rl.GOLD);
+            // DrawCylinder anchors at the BASE and grows upward; the
+            // physics cylinder is centered on the body origin, so draw
+            // from local y = -half_height (span -hh..+hh).
+            const h = item.half_height * 2;
+            rl.DrawCylinder(.{ .x = 0, .y = -item.half_height, .z = 0 }, item.radius, item.radius, h, 12, rl.GOLD);
+            rl.DrawCylinderWires(.{ .x = 0, .y = -item.half_height, .z = 0 }, item.radius, item.radius, h, 12, rl.DARKBROWN);
             tris.* += 72;
         },
     }

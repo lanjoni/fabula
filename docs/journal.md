@@ -1002,3 +1002,11 @@ Agents read this first; the latest entry is the current truth.
   y=0 as the target (above the horizon aims 30 m along the ray), and
   the ball spawns from the camera with velocity toward that target.
   Gates re-run green (tests, ReleaseSafe, wasm bundle).
+- Follow-up (user report, cylinder "strange when shot"): DrawCylinder
+  anchors at its BASE and grows upward, while the physics cylinder is
+  centered on the body origin — the visual sat half a height above the
+  physics shape and detached completely once it tumbled. It now draws
+  from local y = -half_height. Contours added for the round shapes
+  (DrawSphereWires/DrawCapsuleWires/DrawCylinderWires; boxes already
+  had wires) — same pushed matrix, darker shade of each fill color.
+  Gates re-run green (tests, ReleaseSafe, wasm).
