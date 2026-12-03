@@ -9,15 +9,10 @@ Crocotile 3D and imported — Fabula never authors levels.
 
 ## Stack
 
-- Zig 0.16.0-dev.3142 (mach-nominated nightly, pinned in tools/)
+- Zig 0.16.0-dev.3142 (pinned nightly, see tools/UPSTREAM)
 - raylib 6.2 renderer (OpenGL 3.3 native, WebGL2 on web via Emscripten)
 - Jolt physics (single-threaded), Recast/Detour navigation, via vendored shims
 - Janet 1.43.1 embedded (amalgamated, vendored)
-
-Renderer history: Phase 0 spiked Mach (native triangle passed) but its
-webgpu/wasm path does not exist in current upstream, so the pre-authorized
-pivot to raylib + Emscripten happened before any game-facing code. Game code
-must stay behind the engine's renderer seam so a future swap stays cheap.
 
 WASM is not retrofitted: every session ends with native build, wasm build,
 and tests green (zig objects for wasm32-freestanding + emsdk link — scripts/wasm).
