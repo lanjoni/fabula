@@ -227,12 +227,21 @@ fn run() !void {
         const dt: f32 = @floatCast(rl.GetFrameTime());
         if (!rl.IsWindowHidden()) accumulator += dt;
 
-        // Right-click: launch a ball from the camera toward the pyramid
-        // (the velocity demo of the Hello World drop, repeatable).
+        // Right-click: shoot from the camera toward where the cursor
+        // points — the mouse ray intersected with the floor plane
+        // (y = 0); above the horizon aims 30 m along the ray.
         if (rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_RIGHT)) {
-            const target = center;
-            const from = cam.position;
-            var dir = [3]f32{ target.x - from.x, target.y - from.y, target.z - from.z };
+            const ray = rl.GetScreenToWorldRay(rl.GetMousePosition(), cam);
+            const from = [3]f32{ ray.position.x, ray.position.y, ray.position.z };
+            const rdir = [3]f32{ ray.direction.x, ray.direction.y, ray.direction.z };
+            var target: [3]f32 = undefined;
+            if (rdir[1] < -0.001) {
+                const t = -from[1] / rdir[1];
+                target = .{ from[0] + rdir[0] * t, 0, from[2] + rdir[2] * t };
+            } else {
+                target = .{ from[0] + rdir[0] * 30, from[1] + rdir[1] * 30, from[2] + rdir[2] * 30 };
+            }
+            var dir = [3]f32{ target[0] - from[0], target[1] - from[1], target[2] - from[2] };
             const len = @sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
             if (len > 0.001) {
                 dir[0] /= len;
@@ -240,7 +249,7 @@ fn run() !void {
                 dir[2] /= len;
                 const link = try world.spawnLinked(&store, origin, .{
                     .shape = .{ .sphere = ball_radius },
-                    .pos = f3(from),
+                    .pos = from,
                     .restitution = 0.6,
                 });
                 world.setLinearVelocity(link.body, .{ dir[0] * ball_speed, dir[1] * ball_speed, dir[2] * ball_speed });
@@ -296,7 +305,7 @@ fn run() !void {
         rl.EndMode3D();
 
         var label_buf: [128]u8 = undefined;
-        const label = try std.fmt.bufPrintZ(&label_buf, "fabula physics-shapes: {d} bodies | right-click launches a ball", .{world.physics.getNumBodies()});
+        const label = try std.fmt.bufPrintZ(&label_buf, "fabula physics-shapes: {d} bodies | right-click shoots at the cursor", .{world.physics.getNumBodies()});
         rl.DrawText(label.ptr, 10, 10, 18, rl.DARKGREEN);
         var fps_buf: [16]u8 = undefined;
         const fps = try std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{rl.GetFPS()});

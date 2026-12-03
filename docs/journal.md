@@ -996,3 +996,9 @@ Agents read this first; the latest entry is the current truth.
   - Gates: zig build test green (includes the physics suite), ReleaseSafe
     native (pre-existing LLD libGL/libX11 archive-member warnings on all
     examples, exit 0), scripts/wasm green, native screenshot verified.
+- Follow-up (user request): the physics-shapes ball launcher now aims
+  where the cursor points — rl.GetScreenToWorldRay (this raylib has no
+  GetMouseRay) unprojects the mouse, the ray intersects the floor plane
+  y=0 as the target (above the horizon aims 30 m along the ray), and
+  the ball spawns from the camera with velocity toward that target.
+  Gates re-run green (tests, ReleaseSafe, wasm bundle).
