@@ -1501,3 +1501,50 @@ Agents read this first; the latest entry is the current truth.
   link the full raylib lib again). scripting.md now records module
   organization for game scripts (main.janet imports everything, module
   singletons, hot-reload module-cache caveat).
+
+- Phase 4 session 1 — harness + Janet boot + fbl bridge (2026-12-03).
+  - src/fbl.zig: engine boot appends a `["scripts/lib/:all:.janet" :source nil]` entry
+    to module/paths (entries are [template kind checker] tuples — a bare
+    string breaks module/find's 3-slot destructure) and imports every
+    protocol namespace from the editor stubs in scripts/lib/fbl/. Two
+    Janet 1.43 mechanics learned en route: `import`'s return value is the
+    merge TARGET env, not the module — the module table comes from
+    `(require "fbl/<ns>")`; and import merges prefix bindings
+    (fbl.input/configure et al) as copies whose PROTOTYPE is the module's
+    binding at merge time, so an api module must merge() again after
+    janet-def'ing the real cfuns or scripts read stale stub values.
+  - input/render cfuns move under fbl.input/fbl.render per protocol:
+    janet_def goes into the module table with bare member keys
+    ("configure", "stats", ...), visible to scripts as
+    fbl.input/configure. input-demo updated to query through the bridge.
+  - Error propagation: Engine.eval/evalFile log the error value to
+    stderr via fputs (std.debug.print is not linkable on
+    wasm32-freestanding — it pulls std.Io.Threaded). evalFile slurps the
+    file through Janet so the same call works on web — and converts once
+    via janet_to_string because slurp returns a BUFFER (unwrapping it as
+    a string parsed garbage). Tests: top-level/compile/stub-call errors
+    eval-fail without crashing the engine; evalFile missing file and
+    hello-main both covered. Engine allocations go through a host-libc
+    allocator seam (fbl.allocator: std.heap.c_allocator native,
+    em_alloc malloc wasm32).
+  - Shared host harness (src/host.zig): `host.run(.{ .title, .main, ... })`
+    = engine boot + thin-main evalFile + window/present + device feed
+    (keys/buttons/gamepad axes -> input.poll) + stats publication +
+    FABULA_MAXFPS/FABULA_SHOT. The wasm entry shim (emscriptenMain ->
+    __main_argc_argv export) stays in the example root like triangle —
+    the shim needs the example's host.run opts.
+  - Gate: examples/hello-main is one host.run call (+ the shim);
+    scripts/hello/main.janet exercises fbl.input/configure +
+    fbl.render/stats. Native: boots, prints, screenshot pass; scripted
+    `(fbl.scene/register!)` stub error prints engine-side (file/line) and
+    fails the boot as a normal Zig error — engine never crashes.
+  - Wasm: janet.c compiled by emcc into the bundle (first web Janet boot —
+    closes the Phase 0 leftover). build.zig now builds janet as a static
+    lib out of engine_mod so the wasm path links the emcc object instead.
+    CI guard held: the hello bundle links no raylib lib/jolt/zrecast
+    archives (engine obj + windowing core + janet) — 2.2 MB wasm
+    (nav-physics is 1.72 MB; janet ~0.5 MB, budget fine). In-browser
+    (user): sky-blue canvas at rAF cap, PLATFORM: WEB initialized, no
+    uncaught aborts.
+  - Gates: zb test (all pass), ReleaseSafe native build, scripts/wasm all
+    bundles incl. fabula-hello-main.html.

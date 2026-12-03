@@ -1,20 +1,24 @@
-// The protocol render/stats cfun (docs/protocol.md render/). Like input's
+// The fbl.render/stats cfun (docs/protocol.md render/). Like input's
 // cfuns, it reads the engine-owned render_stats State that the render
 // adapter feeds each frame.
 const std = @import("std");
+const fbl = @import("fbl.zig");
 const j = @import("janet_h.zig");
 const render_stats = @import("render_stats.zig");
 
 var registered: ?*render_stats.State = null;
 
-pub fn register(env: [*c]j.JanetTable, s: *render_stats.State) void {
+pub fn register(env: [*c]j.JanetTable, s: *render_stats.State) fbl.Error!void {
     registered = s;
+    const mod = try fbl.module(env, "render");
     j.janet_def(
-        env,
-        "render/stats",
+        mod,
+        "stats",
         j.janet_wrap_cfunction(&cfunStats),
-        "(render/stats)\n\nSnapshot of the last rendered frame: {:fps n :draw-calls n :triangles n :meshes n}.",
+        "(fbl.render/stats)\n\nSnapshot of the last rendered frame: {:fps n :draw-calls n :triangles n :meshes n}.",
     );
+    // Re-merge so the merged prefix bindings see the cfun just bound.
+    try fbl.merge(env, "render");
 }
 
 pub fn clearRegistered(s: *render_stats.State) void {

@@ -1,0 +1,11 @@
+# Editor stub for fbl.ent — docs/protocol.md fbl.ent/.
+(def new! nil)
+(def destroy! nil)
+(def remove-by-origin! nil)
+(def set-pos! nil)
+(def get-pos nil)
+(def set-rot! nil)
+(def get-rot nil)
+(def set-scale! nil)
+(def get-scale nil)
+(def data nil)

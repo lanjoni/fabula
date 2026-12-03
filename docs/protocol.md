@@ -256,11 +256,12 @@ mapping table lives in game scripts, not in the engine.
 No deliverable in the current roadmap. If it ever happens: selection,
 gizmos, grid/plane snap, tile stamping, undo/redo as fbl.editor/ cfuns.
 
-Status: nothing implemented — all Phase 4 code was reset on the human's
-call; only this protocol carries the plan. The `fbl.<ns>/fn` naming,
-map-only `fbl.scene/register!` and the thin-main contract are the
-binding decisions of the reset. Implementation order after here:
-Janet boot + fbl bridge (+ editor stubs), engine loop + fbl.scene
-(fbl.input lands with it), fbl.ent + fbl.render spawn, fbl.phys +
-fbl.nav, fbl.camera + lights, netrepl, hot-reload, web. Debug harness
+Status: all Phase 4 code before the reset was deleted; the reset
+protocol decisions below now have a first implementation — session 1
+landed the editor stubs (scripts/lib/fbl/), the shared host harness
+(`host.run`) and the fbl bridge with real cfuns for fbl.input and
+fbl.render (details in docs/journal.md). Remaining implementation order
+after here: engine loop + fbl.scene (+ fbl.input port, fbl.draw),
+fbl.ent + fbl.render spawn, fbl.phys + fbl.nav, fbl.camera + lights,
+netrepl, hot-reload, web netrepl. Debug harness
 flags (`FABULA_*`) stay out of the protocol — example-host concerns.

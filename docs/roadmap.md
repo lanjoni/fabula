@@ -55,9 +55,9 @@ Acceptance gates:
 
 Phase 1 status: complete (2026-12-02, sessions on this date). Open
 leftovers recorded in docs/journal.md belong to later phases: engine
-boot on wasm (no example boots Janet on web yet, Phase 2+/Janet layer)
-and the cosmetic WebGL `vertexAttribPointer` noise in raylib's ES2 batch
-path (raylib upgrade session).
+boot on wasm was closed by Phase 4 session 1 (fabula-hello-main boots
+Janet on web); the cosmetic WebGL `vertexAttribPointer` noise in raylib's ES2 batch
+path remains (raylib upgrade session).
 
 ### Shadow rendering — to happen in Phase 1
 
@@ -168,15 +168,14 @@ that survived — docs/protocol.md now carries the reset decisions:
   do boot / runFrame / device feed / protocol draw / present. Nothing
   else per example.
 
-Restart plan (session boundaries flex). NEXT SESSION starts at 1.
+Restart plan (session boundaries flex). NEXT SESSION starts at 2.
 
-1. Harness + Janet boot + fbl bridge. The shared example harness
-   (boot + scripts/main.janet eval + device feed + camera mapping +
-   present + FABULA_* + wasm shim — an example's Zig is ~1 harness
-   call), env with the fbl.<ns> bindings filled with real cfuns, editor
-   stubs in scripts/lib/ and docs (fbl.scene.janet...), error
-   propagation. Gate: a hello-main boots and a script error never
-   crashes the engine.
+1. [x] Harness + Janet boot + fbl bridge (2026-12-03; details in
+   docs/journal.md): shared host harness (`host.run`), fbl.<ns> bridge
+   filling the scripts/lib/fbl/ editor stubs with real cfuns
+   (fbl.input, fbl.render live; errors propagate without crashing the
+   engine), hello-main gate native + wasm (first web Janet boot). Gate
+   met: hello-main boots, script errors eval-fail cleanly.
    - Keep the engine module raylib-free so the test suite stays light
      (CI-regression guard from the reset).
 2. Engine loop + fbl.scene (map register!, deferred switch/push/pop,

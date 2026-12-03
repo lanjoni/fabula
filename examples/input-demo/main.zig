@@ -24,9 +24,9 @@ fn targetFps() c_int {
 // (1) or gamepad axis 5 (right trigger) — gamepad maps configured
 // together per the protocol's half-configuration rule.
 const configure_script =
-    "(input/configure {:key->action       {87 :forward 83 :back 65 :left 68 :right 71 :toggle-grid}\n" ++
-    "                   :button->action   {1 :fire}\n" ++
-    "                   :axis-index->action {5 :fire}})";
+    "(fbl.input/configure {:key->action       {87 :forward 83 :back 65 :left 68 :right 71 :toggle-grid}\n" ++
+    "                      :button->action   {1 :fire}\n" ++
+    "                      :axis-index->action {5 :fire}})";
 
 const Shot = struct {
     frames: usize,
@@ -128,12 +128,12 @@ fn run() !void {
         });
 
         // Script-side action queries; raw device state ends here.
-        const forward = try e.evalBoolean("(input/pressed? :forward)");
-        const back = try e.evalBoolean("(input/pressed? :back)");
-        const left = try e.evalBoolean("(input/pressed? :left)");
-        const right = try e.evalBoolean("(input/pressed? :right)");
-        const toggle = try e.evalBoolean("(input/just-pressed? :toggle-grid)");
-        const fire = try e.evalBoolean("(input/just-pressed? :fire)");
+        const forward = try e.evalBoolean("(fbl.input/pressed? :forward)");
+        const back = try e.evalBoolean("(fbl.input/pressed? :back)");
+        const left = try e.evalBoolean("(fbl.input/pressed? :left)");
+        const right = try e.evalBoolean("(fbl.input/pressed? :right)");
+        const toggle = try e.evalBoolean("(fbl.input/just-pressed? :toggle-grid)");
+        const fire = try e.evalBoolean("(fbl.input/just-pressed? :fire)");
 
         const dt = rl.GetFrameTime();
         const speed: f32 = 8.0;

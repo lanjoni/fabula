@@ -1,0 +1,10 @@
+# Editor stub for fbl.draw — docs/protocol.md fbl.draw/.
+(def cube! nil)
+(def cube-wires! nil)
+(def sphere! nil)
+(def sphere-wires! nil)
+(def capsule! nil)
+(def cylinder! nil)
+(def plane! nil)
+(def grid! nil)
+(def text! nil)
