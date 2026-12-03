@@ -1465,3 +1465,22 @@ Agents read this first; the latest entry is the current truth.
   (text/HUD surface, sensor/trigger overlap) get a mini tuning round
   when the ports reach them. Session 2 (Janet boot + cfun bridge) is
   next on this branch.
+- Phase 4 reset (2026-12-03, human call): the sessions 2–8
+  implementation was deleted; branch reset to the protocol docs
+  (e527fbd3). Reasons: examples accumulated host boilerplate the reset
+  removes, CI regressed (the engine test suite started compiling and
+  linking the full raylib lib; wasm bundles started carrying
+  jolt/zrecast/janet archives — timeouts on CI hardware), and the API
+  shape changed after the work had landed. Protocol.md now binds the
+  restart on three binding decisions, all verified against Janet
+  1.43 by probes:
+  - namespacing: cfuns live in real Janet modules fbl.<ns>; scripts
+    read fbl.scene/register! (Janet module refs are ONE member deep —
+    fbl.scene/register! works via import fbl.scene :as fbl.scene;
+    two-level paths and plain table bindings do NOT resolve — probed
+    with the engine boot).
+  - fbl.scene/register! map-only.
+  - thin main: scripts/main.janet is the boot entry; hosts shrink to
+    boot/runFrame/device/draw/present.
+  Restart plan is in docs/roadmap.md. Nothing implemented until the
+  human reviews the protocol.

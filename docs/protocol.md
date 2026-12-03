@@ -7,204 +7,228 @@ sign-off.
 
 Design rules:
 
-- Entities are opaque handles (Janet abstract type or integer id). Never
-  expose raw Zig pointers to scripts.
+- Entities are opaque handles (integer ids). Never expose raw Zig
+  pointers to scripts.
 - Entities carry an **origin** tag at spawn; bulk cleanup removes by
   origin (level change = one call).
 - Transform/position data crosses as Janet tuples or arrays of numbers.
-- Every mutating function is safe to call from the REPL while the game loop
-  is running (deferred or immediate execution decided per-function and
-  documented here).
-- Error handling: cfun functions return Janet errors on invalid input.
-  Scripts must not be able to crash the engine.
+- Every mutating function is safe to call from the REPL while the game
+  loop is running (deferred or immediate execution noted per function).
+- Error handling: invalid input returns Janet errors; script errors
+  never crash the engine.
+- **Native interop is namespaced under the `fbl` module tree.** A call
+  reads `fbl.scene/register!`, never bare `scene/register!`: game
+  scripts stay lint-clean in editors (no unknown-symbol noise on
+  reserved names) and engine-bound names cannot collide with game code.
 - Mutating functions end in `!` (docs/scripting.md naming rule).
 
-Decisions recorded 2026-12-03 (protocol tuning day, first Phase 4
-session; raw decisions and evidence in git history + journal, this
-date):
+## Why `fbl.<ns>/fn` resolves
 
-- `camera/` is a namespace with several camera modes (orbit,
-  first-person, follow) — not one fixed orbit camera.
-- Entities follow the feles-tales model: scripts compose entity props
-  in data; engine handles travel inside the props table; per-entity
-  state lives in a mutable data table.
-- Physics is created from property tables, builder style (same pattern
-  as feles-tales' rapier.builder): one table per component kind.
-- `game/` has one per-frame update hook; scene/ `:update` is the other
-  path. No separate fixed-step script hook.
+Each namespace is a real Janet module (`fbl.scene`, `fbl.ent`, ...)
+shipped as an editor-facing stub under `scripts/lib/`. The engine
+imports every namespace at boot with the dotted alias and fills the
+module tables with the real cfuns; scripts bind with the same import
+when the editor needs static resolution:
+
+```janet
+(import fbl/scene :as fbl.scene)
+```
+
+Janet resolves `fbl.scene/register!` as module `fbl.scene`, member
+`register!` — one level (verified: Janet module refs are one member
+deep; nested paths like `fbl.scene.game/...` do not resolve).
+
+## Thin main
+
+The engine evaluates `scripts/main.janet` automatically at boot. The
+main does nothing but register scenes, set the per-frame hook and
+configure the camera/input — every other behavior lives in functions
+the scenes call. A host binary is: boot, runFrame loop, device feed,
+protocol camera/entities draw, present. No script-loading plumbing per
+example: `scripts/main.janet` is the entry to every game.
+
+Decisions recorded 2026-12-03 (protocol tuning day + the reset
+follow-up):
+
+- `fbl.<ns>/fn` namespacing (above), verified against Janet 1.43.
+- `fbl.scene/register!` takes a MAP of scenes only (no key/def arity).
+- Thin-main contract (above).
 
 Planned namespaces (to be filled in as phases land):
 
-## ent/ — entities
+## fbl.scene/ — lifecycle
+
+Scenes follow a Phaser-like lifecycle, managed from Janet:
+
+- `(fbl.scene/register! {:key1 def1 :key2 def2 ...})` — the map form is
+  the only form. A def is a table/struct with optional `:preload`,
+  `:create`, `:update`, `:destroy` functions and `:depends` (array of
+  scene keys; missing and cyclic depends rejected). All scenes in one
+  map share one graph validation, so they may depend on each other.
+  Duplicate keys throw.
+- `(fbl.scene/switch! key)` / `(fbl.scene/push! key)` / `(fbl.scene/pop!)`
+  — deferred to end of frame (deactivating scenes run `:destroy`, new
+  ones run `:preload` then `:create`).
+- `(fbl.scene/set-delta-factor! key factor)` — time-scale one scene
+  (slow-mo, pause) without affecting physics or other scenes.
+- Update runs only for scenes with an `:update` fn; `:destroy` is the
+  only place that must clean scene-local state.
+
+## fbl.ent/ — entities
 
 Entities are data-first: the caller passes a props table, the engine
 keeps it and attaches handles. Game logic lives in scripts.
 
-- `(ent/new! origin props)` -> id — `origin` is required (drives bulk
-  teardown). `props` may carry `:mesh` (a mesh handle from
-  `render/load-gltf` or runtime geometry), `:pos [x y z]`,
-  `:rot [x y z w]`, `:scale [x y z]`, plus any script-private keys.
-- `(ent/destroy! id)`
-- `(ent/remove-by-origin! origin)` — bulk cleanup for level teardown
-- `(ent/set-pos! id [x y z])`, `(ent/get-pos id)`
-- `(ent/set-rot! id [x y z w])`, `(ent/get-rot id)`
-- `(ent/set-scale! id [x y z])`
-- `(ent/data id)` -> the per-entity mutable table (FSM state, timers,
-  counters). Performance-first: the bag is a plain engine-side table,
-  read once per frame, mutated in place — no copies, no indirection,
-  no per-frame allocation. Event reaction (hooks on data change) is
-  intentionally open for now; the FSM pattern
-  (`next!` -> transition at end of frame, docs/scripting.md) covers
-  state-driven behavior until something like watches is proven to be
-  needed by real gameplay.
+- `(fbl.ent/new! origin props)` -> id — `origin` is required (drives
+  bulk teardown). `props` is a mutable table (or a struct literal,
+  copied into an engine-owned table); it may carry `:mesh` (a handle
+  from `fbl.render/load-gltf`), `:pos [x y z]`, `:rot [x y z w]`,
+  `:scale [x y z]`, plus any script-private keys.
+- `(fbl.ent/destroy! id)`
+- `(fbl.ent/remove-by-origin! origin)` — bulk cleanup for level teardown
+- `(fbl.ent/set-pos! id [x y z])`, `(fbl.ent/get-pos id)`
+- `(fbl.ent/set-rot! id [x y z w])`, `(fbl.ent/get-rot id)`
+- `(fbl.ent/set-scale! id [x y z])`, `(fbl.ent/get-scale id)`
+- `(fbl.ent/data id)` -> the per-entity mutable table (FSM state,
+  timers, counters). Engine-owned; value-level immutability discipline:
+  keep immutable values inside and swap whole values. Event hooks are
+  intentionally open until gameplay proves the need.
 
-## scene/ — lifecycle
-
-Scenes follow a Phaser-like lifecycle, managed from Janet:
-
-- `(scene/register! key {:depends [...] :preload fn :create fn
-  :update fn :destroy fn})` — scenes may depend on other scenes
-- `(scene/switch! key)` / `(scene/push! key)` / `(scene/pop!)`
-- `(scene/set-delta-factor! key factor)` — time-scale one scene
-  (slow-mo, pause) without affecting physics or other scenes
-- Update runs only for scenes with an `:update` fn; `:destroy` is the
-  only place that must clean scene-local state
-
-## input/ — action-based
+## fbl.input/ — action-based
 
 Game code queries actions, never raw keys:
 
-- `(input/configure! {:key->action ... :button->action ...
+- `(fbl.input/configure! {:key->action ... :button->action ...
   :axis-index->action ...})` — gamepad keys optional, but both gamepad
   maps required together or neither; invalid config throws
-- `(input/pressed? action)`, `(input/just-pressed? action)`
+- `(fbl.input/pressed? action)`, `(fbl.input/just-pressed? action)`
 - `just-pressed?` flags clear at end of frame after update callbacks
 
-## phys/ — physics (Jolt)
+## fbl.phys/ — physics (Jolt)
 
-One props table per component kind, created with builder-style cfuns
-(feles-tales `rapier.builder` pattern). Invalid props throw.
+One props table per component kind, builder style. Invalid props throw.
+`:origin` is required on spawn props. The engine steps bodies and
+characters once per fixed timestep (1/60, catch-up capped); scripts
+never step physics.
 
-- `(phys/body-add! props)` -> id — props: `:shape` (one of
+- `(fbl.phys/body-add! props)` -> id — props: `:shape` (one of
   `[:box hx hy hz]`, `[:sphere r]`, `[:capsule half-height r]`,
   `[:cylinder half-height r]`, `[:mesh verts tris]`), `:pos`,
   `:rot [x y z w]`, `:motion :dynamic` (default) | `:static` |
   `:kinematic`, `:mass`, `:friction`, `:restitution`,
   `:angular-damping`
   - `:mesh` is for static terrain/level bodies only (Jolt MeshShape,
-    triangle soup); the engine will accept it from mesh handles or
-    explicit verts/tris when the first mesh-terrain level needs it —
-    not implemented in the seam yet. Dynamic mesh props go through a
-    convex hull shape (to come with Phase 5 colliders).
-- `(phys/body-remove! id)`
-- `(phys/body-pos id)`, `(phys/body-rot id)`
-- `(phys/set-pos! id [x y z])`
-- `(phys/set-velocity! id [x y z])`, `(phys/apply-impulse! id [x y z])`
-- `(phys/set-gravity! [x y z])`
-- `(phys/raycast from to)` -> hit table `{:body :pos :normal :dist}`
-  or nil; raycasts run between steps against current world state
+    triangle soup); dynamic mesh props go through a convex hull shape
+    (to come with Phase 5 colliders).
+- `(fbl.phys/body-remove! id)`, `(fbl.phys/body-pos id)`,
+  `(fbl.phys/body-rot id)`, `(fbl.phys/set-pos! id [x y z])`,
+  `(fbl.phys/set-velocity! id [x y z])`,
+  `(fbl.phys/apply-impulse! id [x y z])`,
+  `(fbl.phys/set-gravity! [x y z])`
+- `(fbl.phys/raycast from to)` -> hit table
+  `{:body :pos :normal :dist}` or nil; runs between steps
 
-Character controller (CharacterVirtual under the hood):
+Character controller (CharacterVirtual under the hood); the engine
+steps characters — scripts only set velocities:
 
-- `(phys/character-new! props)` -> id — props: `:pos`, `:half-height`,
-  `:radius`, `:max-slope-deg`, `:mass`, `:max-strength`
-- `(phys/character-update! id dt)` — once per fixed step
-- `(phys/character-set-velocity! id [x y z])`
-- `(phys/character-velocity id)`, `(phys/character-on-ground? id)`
-- `(phys/character-remove! id)`
-- Characters link their entity transform automatically (origin-tagged
-  entities, same as today's spawnCharacter seam)
+- `(fbl.phys/character-new! props)` -> id — props: `:origin`, `:pos`,
+  `:half-height`, `:radius`, `:max-slope-deg`, `:mass`,
+  `:max-strength`
+- `(fbl.phys/character-set-velocity! id [x y z])`
+- `(fbl.phys/character-velocity id)`,
+  `(fbl.phys/character-on-ground? id)`
+- `(fbl.phys/character-remove! id)`
 
-## nav/ — pathfinding (Recast/Detour)
+## fbl.nav/ — pathfinding (Recast/Detour)
 
-- `(nav/bake! meshes opts)` — high-level: `meshes` is an array of mesh
-  handles (level geometry from render/ or runtime meshes); the engine
-  reduces them to the triangle soup for the bake. `opts`:
-  `:radius` (agent radius; drives cell size). A rebake replaces the
-  active navmesh.
-- `(nav/find-path from to)` -> array of waypoints `[x y z]` or nil;
-  unreachable goals return a partial path when one exists
-- `(nav/random-point)` -> `[x y z]` on the navmesh or nil. Stays
-  engine-side on purpose: the point must lie on the navmesh, so it
-  cannot be a pure math fn in scripts.
+- `(fbl.nav/bake! meshes opts)` — high-level: `meshes` is an array of
+  mesh handles (level geometry) or an explicit soup table
+  `{:verts [...] :tris [...]}`; opts: `:radius` (agent radius, drives
+  cell size). A rebake replaces the active navmesh. Soup winding must
+  face up.
+- `(fbl.nav/find-path from to)` -> array of `[x y z]` waypoints or nil;
+  unreachable goals yield a partial path when one exists
+- `(fbl.nav/random-point)` -> `[x y z]` on the navmesh or nil (kept
+  engine-side: the point must lie on the navmesh)
 
-## render/ — assets, lights, stats
+## fbl.render/ — assets, lights, stats
 
 - Asset loading:
-  - `(render/load-gltf path)` -> gltf handle (glTF/GLB)
-  - `(render/gltf-nodes handle)` -> array of node tables
+  - `(fbl.render/load-gltf path)` -> gltf handle (glTF/GLB)
+  - `(fbl.render/gltf-nodes handle)` -> node tables
     `{:name :extras :pos :rot :scale}` — names + custom properties as
-    data, so game scripts can run the feles-tales adapter pattern
-    (glb scene -> level entities). The full level/ mapping lands with
-    Phase 5.
-  - GPU resources are freed by origin teardown (architecture.md), not
-    by an explicit free call.
+    data for the feles-tales-style adapter pattern (glb scene ->
+    entities). The full level/ mapping lands with Phase 5.
+  - GPU resources are freed by origin teardown (architecture.md).
 - Lights (budget policy: one shadow-casting directional by default,
   ~4 point/spot max):
-  - `(render/light-add! props)` -> id — props: `:kind
-    :directional|:point|:spot`, `:pos`, `:color`, `:intensity`,
-    `:cast-shadows` (default `false`), plus other per-light toggles as
-    they land. Over-budget lights are rejected (throw); violations log
-    once, not per frame.
-  - `(render/light-remove! id)`, `(render/light-set! id props)`
-- `(render/stats)` -> `{:fps n :draw-calls n :triangles n :meshes n}`
-- `(render/set-pixel-ratio ratio)` — explicit, never auto-halved
+  - `(fbl.render/light-add! props)` -> id — props: `:kind
+    :directional | :point | :spot`, `:cast-shadows` (default false),
+    `:enabled` (default true). Over-budget lights are rejected (throw);
+    violations log once.
+  - `(fbl.render/light-remove! id)`, `(fbl.render/light-set! id props)`
+  - per-light position/color/intensity uniforms land with Phase 5's
+    shader hookup
+- `(fbl.render/stats)` -> `{:fps n :draw-calls n :triangles n :meshes n}`
+- `(fbl.render/set-pixel-ratio ratio)` — explicit, never auto-halved
 
-## camera/ — cameras
+## fbl.camera/ — cameras
 
 Several engine-implemented modes; scripts pick one and drive it.
 
-- `(camera/set-mode! mode props)` — `:orbit` (props: `:center`,
+- `(fbl.camera/set-mode! mode props)` — `:orbit` (props: `:center`,
   `:distance`), `:follow` (props: `:target` entity id, `:offset`,
   `:lerp`), `:first-person` (props: `:pos`, `:yaw`, `:pitch`)
-- `(camera/update! props)` — mode-specific knobs: orbit
-  (`:center`, `:distance`), follow (`:target`, `:offset`, `:lerp`),
-  first-person (`:pos`, `:yaw`, `:pitch`)
-- `(camera/orbit-rotate! dx dy)`, `(camera/orbit-zoom! d)` — pointer
-  wiring for scripted orbit driving
-- `(camera/pos)` -> `[x y z]`, `(camera/target)` -> `[x y z]`
+- `(fbl.camera/update! props)` — mode-specific knobs
+- `(fbl.camera/orbit-rotate! dx dy)`, `(fbl.camera/orbit-zoom! d)` —
+  pointer wiring for scripted orbit driving
+- `(fbl.camera/pos)` -> `[x y z]`, `(fbl.camera/target)` -> `[x y z]`
 
-## game/ — loop and lifecycle
+## fbl.game/ — loop and lifecycle
 
-- `(game/quit)`
-- `(game/set-update! fn)` — fn runs every frame with
+- `(fbl.game/quit)`
+- `(fbl.game/set-update! fn)` — fn runs every frame with
   `{:frame n :delta dt}` (`dt` = raw frame delta; scene delta factors
   do not apply to this hook)
-- `(game/frame)` -> current frame counter
+- `(fbl.game/frame)` -> current frame counter
+- `(fbl.game/reload!)` — re-evaluate the engine-loaded scripts
+  (hot-reload); the environment survives
 - The engine owns the fixed-timestep loop (accumulator, catch-up cap,
   skip-while-hidden); scripts never step physics themselves
-- Script hot-reload: engine re-evaluates `scripts/` on file change or
-  explicit call; environment must survive reload.
+- Hot-reload also triggers on file change of engine-loaded scripts;
+  re-evaluation happens in the same env (re-definitions replace; make
+  top-level registrations idempotent — docs/scripting.md)
 
-## level/ — Crocotile integration
+## fbl.level/ — Crocotile integration (Phase 5)
 
 Levels are authored in Crocotile 3D. Fabula imports its output; it does
-not author levels. Engine guarantees: teardown removes by origin and frees GPU
-resources.
+not author levels. Engine guarantees: teardown removes by origin and
+frees GPU resources.
 
-- `(level/load-croctile path)` — parse .ctrn / scene-data JSON, spawn
-  entities from objects and instances (returns level root id)
-- `(level/load-gltf path)` — same via glTF/GLB export (custom properties
-  from Crocotile arrive as glTF node extras); implemented as a script
-  adapter over `render/load-gltf` + `render/gltf-nodes` + `ent/new!`
-- `(level/instance-info id)` — source object name, tile layer, custom
-  properties (for scripts to attach behavior by marker)
-- `(level/colliders-from-meshes)` — generate simple box/convex colliders
+- `(fbl.level/load-croctile path)` — parse .ctrn / scene-data JSON,
+  spawn entities from objects and instances (returns level root id)
+- `(fbl.level/load-gltf path)` — same via glTF/GLB export; a script
+  adapter over `fbl.render/load-gltf` + `fbl.render/gltf-nodes` +
+  `fbl.ent/new!`
+- `(fbl.level/instance-info id)` — source object name, tile layer,
+  custom props (behavior attaches by marker)
+- `(fbl.level/colliders-from-meshes)` — simple box/convex colliders
   from imported tile geometry
 
-Marker convention: scripts attach behavior to Crocotile objects by name or
-custom property (e.g. object named `spawn-player`, `light`, `nav-blocker`).
-The mapping table lives in game scripts, not in the engine.
+Marker convention: scripts attach behavior to Crocotile objects by
+name or custom property (`spawn-player`, `light`, `nav-blocker`). The
+mapping table lives in game scripts, not in the engine.
 
 ## editor/ — in-house editing (optional, later)
 
 No deliverable in the current roadmap. If it ever happens: selection,
-gizmos, grid/plane snap, tile stamping, undo/redo as cfuns here.
+gizmos, grid/plane snap, tile stamping, undo/redo as fbl.editor/ cfuns.
 
-Status: `input/` is done (native; wasm pending engine boot on web).
-The camera/, ent/-data, phys/ builder + character, nav/, render/
-lights + assets, and game/ update-hook surfaces were decided in the
-2026-12-03 protocol tuning day and land in Phase 4 sessions 2–6.
-scene/ and ent/ exist Zig-side without cfuns. `level/` is planned for
-Phase 5. Debug harness flags (`FABULA_*`) stay out of the protocol —
-example-host concerns.
+Status: nothing implemented — all Phase 4 code was reset on the human's
+call; only this protocol carries the plan. The `fbl.<ns>/fn` naming,
+map-only `fbl.scene/register!` and the thin-main contract are the
+binding decisions of the reset. Implementation order after here:
+Janet boot + fbl bridge (+ editor stubs), engine loop + fbl.scene
+(fbl.input lands with it), fbl.ent + fbl.render spawn, fbl.phys +
+fbl.nav, fbl.camera + lights, netrepl, hot-reload, web. Debug harness
+flags (`FABULA_*`) stay out of the protocol — example-host concerns.

@@ -148,57 +148,42 @@ push them.
       THROUGH a crate at (-6,0) pushing it to x=-10.03; native gate,
       wasm bundle 1.72 MB (joltc + zrecast), headless Chromium pass)
 
-## Phase 4 — Janet layer (6–10 sessions)
+## Phase 4 — Janet layer (6–10 sessions) — RESET, restart below
 
-- Janet environment boot, cfun bridge, error propagation
-- `(nav/find-path from to)` and `(nav/bake meshes)` cfuns — the engine
-  seam (`src/nav.zig`) is done and both Phase 3 samples follow path
-  corners; only the Janet surface is left (protocol.md: "array of
-  waypoints or nil"; precedent: ent/ exist Zig-side without cfuns)
-- NetREPL server in-process (TCP native, WebSocket web)
-- Script hot-reload; environment survives reload
-- Human day: write/tune the protocol doc before this phase starts
+The first Phase 4 attempt (sessions 2–8: boot/cfun bridge, scenes,
+ent/render spawn, phys/nav, camera/lights, netrepl, hot-reload) was
+reset on the human's call: the examples carried too much boilerplate,
+CI regressed (engine tests started linking the full raylib lib; wasm
+bundles tripled by carrying jolt/zrecast/janet archives) and the API
+shape changed underneath the work (fbl.<ns>/fn namespacing, map-only
+register!, thin main). The signed-off protocol is the only deliverable
+that survived — docs/protocol.md now carries the reset decisions:
 
-Session plan (boundaries flex; one milestone per session; the examples'
-host boilerplate is the agenda — window/loop/camera/physics setup all
-move behind the protocol, games become Janet scripts; tuning-day gap
-evidence in git history + journal, 2026-12-03):
+- Every cfun is a member of a dotted module `fbl.<ns>` — scripts read
+  `fbl.scene/register!`, never bare engine names. Editor-facing stubs
+  ship under `scripts/lib/` (`fbl/<ns>.janet`); the engine imports
+  each namespace at boot and fills the tables with real cfuns.
+- `(fbl.scene/register! {:k1 def1 ...})` — map form only.
+- Thin main: the engine evaluates `scripts/main.janet` at boot; hosts
+  do boot / runFrame / device feed / protocol draw / present. Nothing
+  else per example.
 
-1. **Human protocol day — DONE (2026-12-03).** protocol.md signed
-   off: camera/, light cfuns, phys/ body+character surface, nav/bake
-   format, ent data-first spawn + data table, game/ update hook.
-2. **Janet boot + cfun bridge.** Environment boots with protocol
-   cfuns; error propagation (a script error never crashes the engine);
-   `game/quit` + frame counter.
-3. **Engine-owned loop + scene/.** Fixed timestep, hidden-window skip,
-   per-frame order (scene update -> physics -> input end-of-frame);
-   scene/register/switch/push/pop + delta factor. Proof: input-demo
-   runs from Janet.
-4. **ent/ + render spawn surface.** `(ent/new! origin props)` /
-   destroy/remove-by-origin + data table, mesh/model load + attach
-   (glTF path proven in gltf-view).
-5. **phys/ + nav/ cfuns.** Full body params (motion/friction/
-   restitution/damping, cylinder), character controller surface,
-   raycast, find-path/bake/randomPoint. Proof: physics-shapes or
-   nav-agents from Janet.
-6. **camera/ + lighting.** Default orbit camera + script cameras;
-   Rig add/remove + cast_shadows flag. Proof: nav-physics from Janet.
-7. **NetREPL** (TCP native, in-process).
-8. **Hot reload** — environment survives re-evaluation.
-9. **Web boot** — Janet engine boot on wasm + netrepl WebSocket bridge
-   (Phase 1/2 leftover). wasm gate green all along.
-10. **Backstop** — only leftovers shed from earlier sessions: decide
-    example-harness dedupe (FABULA_* env, shot args) after the ports
-    show what survives; docs updates.
+Restart plan (session boundaries flex):
 
-Extra proof targets (user, 2026-12-03; expected to surface gaps as
-the ports do): (1) a combat example — player damaging entities, via
-sensor/trigger overlap or raycast hit tests, health in `ent/data`,
-knockback via apply-impulse; forces the sensor/trigger decision
-(feles-tales precedent: sensor colliders + intersect-sensor queries).
-(2) a score example — exposes the missing text/HUD surface (nothing
-in the protocol renders text today). Both get a mini protocol-tuning
-round when reached.
+1. Janet boot + fbl bridge — env with the fbl.<ns> bindings, editor
+   stubs under scripts/lib/, error propagation.
+2. Engine loop + fbl.scene (map register!, deferred switch/push/pop,
+   delta factor) + fbl.input; input-demo driven from scripts/main.
+3. fbl.ent + fbl.render spawn (+ gltf-view port).
+4. fbl.phys + fbl.nav (physics-shapes or nav-agents port).
+5. fbl.camera + lights (nav-physics port).
+6. NetREPL (native).
+7. Hot-reload.
+8. Web netrepl (WebSocket bridge + browser verification).
+
+The earlier attempt's engine-side learnings stay in journal.md history
+(Janet keyword-call dispatch, fixed-timestep accumulator design, host
+wall-clock dt, wasm syscall/link details).
 
 ## Phase 5 — Crocotile integration (4–8 sessions)
 
