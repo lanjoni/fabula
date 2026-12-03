@@ -145,13 +145,19 @@ const gl_depth_component: c_uint = 0x1902;
 const gl_depth_component24: c_int = 0x81A6;
 const gl_unsigned_int: c_uint = 0x1405;
 const gl_nearest: c_uint = 0x2600;
-const gl_min_filter: c_uint = 0x2601;
+const gl_min_filter: c_uint = 0x2801; // GL_TEXTURE_MIN_FILTER (0x2601 is GL_LINEAR!)
 const gl_mag_filter: c_uint = 0x2800;
 const gl_clamp_to_edge: c_int = 0x812F;
 const gl_wrap_s: c_uint = 0x2802;
 const gl_wrap_t: c_uint = 0x2803;
 
 extern fn glActiveTexture(unit: c_uint) void;
+const gl_depth_component_f: c_uint = 0x1902;
+const gl_float_t: c_uint = 0x1406;
+const gl_none: c_uint = 0x0000;
+extern fn glReadBuffer(mode: c_uint) void;
+extern fn glReadPixels(x: c_int, y: c_int, w: c_int, h: c_int, format: c_uint, t: c_uint, data: *anyopaque) void;
+extern fn glGetError() c_uint;
 
 fn loadDepthTexture(size: c_int) c_uint {
     if (es2) {
@@ -244,6 +250,25 @@ pub const Pass = struct {
         rl.EndMode3D();
         rlDisableFramebuffer();
         rlViewport(0, 0, rl.GetScreenWidth(), rl.GetScreenHeight());
+    }
+
+    /// Binds the FBO for readback diagnostics. Returns the depth at the
+    /// map center (raw-GL readback must run INSIDE the binding —
+    /// shadow-boxes' lesson); ~0 means empty, < 1 means geometry.
+    /// Depth-only FBOs sample with READ_BUFFER NONE — without it Firefox
+    /// refuses the call ("READ_BUFFER attachment is not defined"),
+    /// Chrome just returns 0.
+    pub fn readCenter(self: *const Pass) f32 {
+        // Drain stale errors first so the check reflects this readback.
+        _ = glGetError();
+        rlEnableFramebuffer(self.fbo);
+        glReadBuffer(gl_none);
+        var d: f32 = 0;
+        glReadPixels(@divTrunc(self.size, 2), @divTrunc(self.size, 2), 1, 1, gl_depth_component_f, gl_float_t, @ptrCast(&d));
+        rlDisableFramebuffer();
+        // Chromium's WebGL2 rejects the DEPTH_COMPONENT readback (the
+        // buffer stays 0); callers should treat a GL error as n/a.
+        return if (glGetError() != 0) -1 else d;
     }
 
     /// Binds the depth map for the lit shader's `shadowMap` sampler,

@@ -648,3 +648,34 @@ Agents read this first; the latest entry is the current truth.
   - Gates: zig build test 205/205 (2 new: caster framing, knob parse),
     fmt clean, ReleaseSafe native, wasm bundles, web screenshots
     verified (shadow-on matches native; baked off matches native off).
+- Same-day follow-up (user's Firefox showed no shadows; console cracked it):
+  the web shadow pass was broken by a WRONG GL ENUM CONSTANT in
+  `src/render_shadow.zig`: `gl_min_filter = 0x2601` (that is GL_LINEAR;
+  GL_TEXTURE_MIN_FILTER is 0x2801 — the verified shadowmap example had it
+  right; I mistyped the block when copying). Consequences: the texParameter
+  call was rejected ("pname: Invalid enum value <0x2601>"), so the depth
+  texture stayed mipmap-incomplete; Firefox refuses to sample incomplete
+  textures ("TEXTURE_2D at unit 1 is incomplete: bad mipmap dimension or
+  format") = no shadows, while ANGLE/SwiftShader sampled it leniently and
+  my headless gate kept passing. Fix: correct constant; web screenshots
+  re-verified (shadow-on vs Module.ENV-baked off differ; texParameter
+  warning gone).
+  - Instrument added to gltf-view for exactly this class of bug:
+    printf() state lines on stdout/web-console ("shadows on/off", depth
+    map health) and FABULA_SHADOWDBG=1, which draws the depth map as a
+    corner overlay. The overlay renders on desktop GL; on web it does
+    not draw (raylib's ES2 quad path hits the known
+    vertexAttribPointer/enableVertexAttribArray INVALID_VALUE noise and
+    the quad is dropped) — on web, read the console lines instead.
+    `Pass.readCenter` samples the map center raw (desktop: 0.4972 —
+    geometry, healthy; empty map would read 1.0); web rejects the
+    DEPTH_COMPONENT readback, so it returns -1 and the example prints
+    "readback unsupported" (also needs glReadBuffer(GL_NONE) inside the
+    FBO binding or Firefox refuses the whole call).
+  - Lesson: Chrome/SwiftShader leniency can falsify a web visual gate;
+    Firefox's strict GL warnings were the real oracle. Future web gates
+    should include one Firefox console pass (or assert no WebGL
+    warnings), not only Chrome/SwiftShader screenshots.
+  - Gates: tests green, native off-path still pixel-identical to the
+    pre-shadow baseline, wasm bundles rebuilt, web (ANGLE GL hardware
+    and SwiftShader) shadow-on vs off verified.

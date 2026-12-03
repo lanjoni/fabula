@@ -13,6 +13,10 @@ const render_shadow = @import("render_shadow");
 
 extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
 
+// Console on wasm goes through emscripten's stdout (minshell routes it
+// to console.log); native printf lands on stdout too.
+extern fn printf(fmt: [*:0]const u8, ...) c_int;
+
 // FABULA_MAXFPS=<n> overrides the 60 fps cap; 0 uncaps (raylib target 0).
 fn targetFps() c_int {
     const v = getenv("FABULA_MAXFPS") orelse return 60;
@@ -21,6 +25,8 @@ fn targetFps() c_int {
 
 // FABULA_UNLIT=1 compares against the lit default (flat texture colors).
 // FABULA_STATS=1 prints the live render/stats snapshot every 60 frames.
+// FABULA_SHADOWDBG=1 draws the depth map as a corner overlay (the light's
+// view of the scene; an empty map is a white square).
 fn envFlag(name: [*:0]const u8) bool {
     const v = getenv(name) orelse return false;
     return std.mem.eql(u8, std.mem.span(v), "1");
@@ -163,6 +169,7 @@ fn litShader() rl.Shader {
 
 fn run() !void {
     const shot = nativeShotArgs();
+    const shadow_dbg = envFlag("FABULA_SHADOWDBG");
     const width: c_int = 960;
     const height: c_int = 600;
 
@@ -207,8 +214,15 @@ fn run() !void {
     var shadow_pass: ?render_shadow.Pass = null;
     var shadows_enabled = render_shadow.knobEnabled();
     if (shadows_enabled) {
-        shadow_pass = render_shadow.Pass.init(shadow_settings) catch null;
-        if (shadow_pass == null) shadows_enabled = false;
+        if (render_shadow.Pass.init(shadow_settings)) |p| {
+            shadow_pass = p;
+            _ = printf("gltf-view: shadows on (depth map %dx%d)\n", shadow_settings.size, shadow_settings.size);
+        } else |_| {
+            shadows_enabled = false;
+            _ = printf("gltf-view: shadow FBO failed, rendering shadowless\n");
+        }
+    } else {
+        _ = printf("gltf-view: shadows off (FABULA_SHADOWS=0)\n");
     }
     defer if (shadow_pass) |*p| p.deinit();
 
@@ -294,6 +308,15 @@ fn run() !void {
             if (!shadow_set) {
                 lit_shader.setShadow(lit, shadow_locs, light_vp, shadow_settings.bias, true);
                 shadow_set = true;
+                // Depth map self-check: the scene center sits mid-map, so
+                // an empty (1.0) center means the depth pass drew nothing.
+                // -1 = the readback is not supported (web).
+                const dc = pass.readCenter();
+                if (dc >= 0) {
+                    _ = printf("gltf-view: depth map center=%.4f\n", dc);
+                } else {
+                    _ = printf("gltf-view: depth map readback unsupported here\n");
+                }
             }
         }
 
@@ -314,6 +337,13 @@ fn run() !void {
         rlEnableBackfaceCulling();
 
         rl.DrawText("fabula gltf-view: drag to orbit, wheel to zoom", 10, 10, 18, rl.DARKGREEN);
+        if (shadow_dbg and shadow_pass != null) {
+            const d = shadow_pass.?;
+            const map = rl.Texture{ .id = d.depth_tex, .width = d.size, .height = d.size, .mipmaps = 1, .format = 0 };
+            const dst = rl.Rectangle{ .x = @floatFromInt(width - 148), .y = 52, .width = 96, .height = 96 };
+            const src = rl.Rectangle{ .x = 0, .y = 0, .width = @floatFromInt(d.size), .height = @floatFromInt(d.size) };
+            rl.DrawTexturePro(map, src, dst, .{ .x = 0, .y = 0 }, 0, .{ .r = 255, .g = 255, .b = 255, .a = 255 });
+        }
         var fps_buf: [16]u8 = undefined;
         const fps = try std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{rl.GetFPS()});
         rl.DrawText(fps.ptr, 10, 34, 18, rl.DARKGREEN);
