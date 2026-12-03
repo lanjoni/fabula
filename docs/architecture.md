@@ -95,6 +95,13 @@ Adopted from prior art (feles-tales):
 - **Per-scene delta factor**: scenes can time-scale their own delta
   (slow-mo, pause) without touching other scenes or physics.
 - Frame counter is exposed to scripts (for every-N-frames logic).
+- Physics determinism: single-threaded Jolt (`num_threads = 0`; jobs run
+  on the calling thread), fixed 1/60 step, accumulator capped at 5
+  catch-up steps (excess delta is dropped, never simulated as one large
+  step), steps skipped while the window is hidden. With the same input
+  sequence and step order the simulation reproduces across platforms.
+  Queries (raycasts) run between steps against the current world state,
+  outside the update loop.
 
 ## Engine systems and startup
 

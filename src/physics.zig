@@ -142,6 +142,25 @@ pub const Link = struct {
     entity: ecs.Entity,
 };
 
+fn quatRotate(q: [4]f32, v: [3]f32) [3]f32 {
+    // Jolt quat convention x,y,z,w.
+    const u = [3]f32{ q[0], q[1], q[2] };
+    const t = [3]f32{
+        2 * (u[1] * v[2] - u[2] * v[1]),
+        2 * (u[2] * v[0] - u[0] * v[2]),
+        2 * (u[0] * v[1] - u[1] * v[0]),
+    };
+    return .{
+        v[0] + q[3] * t[0] + (u[1] * t[2] - u[2] * t[1]),
+        v[1] + q[3] * t[1] + (u[2] * t[0] - u[0] * t[2]),
+        v[2] + q[3] * t[2] + (u[0] * t[1] - u[1] * t[0]),
+    };
+}
+
+fn quatRotateInv(q: [4]f32, v: [3]f32) [3]f32 {
+    return quatRotate(.{ -q[0], -q[1], -q[2], q[3] }, v);
+}
+
 pub const World = struct {
     allocator: std.mem.Allocator,
     physics: *zphy.PhysicsSystem,
@@ -245,6 +264,54 @@ pub const World = struct {
         self.body_iface.setLinearVelocity(body, vel);
     }
 
+    pub const RaycastHit = struct {
+        body: zphy.BodyId,
+        pos: [3]f32,
+        normal: [3]f32,
+        fraction: f32,
+    };
+
+    // First hit along from -> to against the current world state
+    // (query runs outside the update loop; safe between steps).
+    // World-space normal follows Body::GetWorldSpaceSurfaceNormal:
+    // local position is center-of-mass-relative, rotated back by the
+    // body rotation.
+    pub fn raycast(self: *World, from: [3]f32, to: [3]f32) ?RaycastHit {
+        const dir = [3]f32{
+            to[0] - from[0],
+            to[1] - from[1],
+            to[2] - from[2],
+        };
+        const query = self.physics.getNarrowPhaseQuery();
+        const result = query.castRay(
+            .{
+                .origin = .{ from[0], from[1], from[2], 1 },
+                .direction = .{ dir[0], dir[1], dir[2], 0 },
+            },
+            .{},
+        );
+        if (!result.has_hit) return null;
+        const hit = result.hit;
+        const pos = [3]f32{
+            from[0] + dir[0] * hit.fraction,
+            from[1] + dir[1] * hit.fraction,
+            from[2] + dir[2] * hit.fraction,
+        };
+        var lock: zphy.BodyLockRead = .{};
+        zphy.BodyLockRead.lock(&lock, self.physics.getBodyLockInterface(), hit.body_id);
+        defer zphy.BodyLockRead.unlock(&lock);
+        var normal = [3]f32{ 0, 1, 0 };
+        if (lock.body) |body| {
+            const com: [3]f32 = .{ body.position[0], body.position[1], body.position[2] };
+            const local = quatRotateInv(
+                body.rotation,
+                .{ pos[0] - com[0], pos[1] - com[1], pos[2] - com[2] },
+            );
+            normal = quatRotate(body.rotation, body.shape.getSurfaceNormal(hit.sub_shape_id, local));
+        }
+        return .{ .body = hit.body_id, .pos = pos, .normal = normal, .fraction = hit.fraction };
+    }
+
     // Writes body transforms into the linked entities' transforms.
     pub fn sync(self: *World, store: *ecs.Store) void {
         for (self.links.items) |link| {
@@ -328,4 +395,44 @@ test "drop a box onto a floor" {
     world.removeBody(box.body);
     try testing.expectEqual(@as(usize, 1), world.linkCount());
     try testing.expectEqual(@as(u32, 1), world.physics.getNumBodies());
+}
+
+test "raycast hits floor, sphere normal, misses upward" {
+    try init(testing.allocator);
+    defer deinit();
+
+    var store = ecs.Store.init(testing.allocator);
+    defer store.deinit();
+
+    const world = try World.create(testing.allocator, 1024);
+    defer world.destroy();
+
+    const floor = try world.addBody(.{
+        .shape = .{ .box = .{ 15, 0.5, 15 } },
+        .pos = .{ 0, -0.5, 0 },
+        .motion = .static,
+        .restitution = 0,
+    });
+    const sphere = try world.addBody(.{
+        .shape = .{ .sphere = 1 },
+        .pos = .{ 2, 3, 0 },
+    });
+
+    // Straight down: first hit is the sphere top, normal +Y.
+    const hit = world.raycast(.{ 2, 10, 0 }, .{ 2, -10, 0 }).?;
+    try testing.expectEqual(sphere, hit.body);
+    try testing.expectApproxEqAbs(@as(f32, 4.0), hit.pos[1], 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 2.0), hit.pos[0], 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 1.0), hit.normal[1], 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 0.0), hit.normal[0], 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 0.3), hit.fraction, 0.001);
+
+    // Past the sphere down the same line: the floor, hit at y = 0,
+    // body-origin == COM for a box at identity rotation.
+    const floor_hit = world.raycast(.{ -2, 10, 0 }, .{ -2, -10, 0 }).?;
+    try testing.expectEqual(floor, floor_hit.body);
+    try testing.expectApproxEqAbs(@as(f32, 0.0), floor_hit.pos[1], 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 1.0), floor_hit.normal[1], 0.001);
+
+    try testing.expect(world.raycast(.{ 2, 5, 0 }, .{ 2, 20, 0 }) == null);
 }
