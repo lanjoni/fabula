@@ -1548,3 +1548,13 @@ Agents read this first; the latest entry is the current truth.
     uncaught aborts.
   - Gates: zb test (all pass), ReleaseSafe native build, scripts/wasm all
     bundles incl. fabula-hello-main.html.
+
+- Post session-1 follow-up (2026-12-03, user): no magic paths for game
+  scripts. host.run opts gained `.scripts` (game script root: installs
+  the `<scripts>/:all:.janet` module path template; main defaults to
+  `<scripts>/main.janet`) and `.fbl_lib` (engine-owned fbl.<ns> stubs,
+  default scripts/lib). Engine.boot takes BootOpts(.fbl_lib) instead of
+  the hardcoded boot-time template. hello-main passes only
+  .scripts = "scripts/hello". scripting.md module section and protocol
+  thin-main sample updated; the reset decisions in roadmap keep their
+  original wording as history.

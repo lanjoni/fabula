@@ -14,7 +14,13 @@ extern fn rlDrawRenderBatchActive() void;
 
 pub const Opts = struct {
     title: [:0]const u8,
-    main: []const u8 = "scripts/main.janet",
+    // Game script root: the game decides where its scripts live. Imports
+    // resolve under it (module path template <scripts>/:all:.janet) and
+    // main defaults to <scripts>/main.janet — no magic paths.
+    scripts: []const u8 = "scripts",
+    main: ?[]const u8 = null,
+    // Engine-owned fbl.<ns> editor stubs (vendored engine files).
+    fbl_lib: []const u8 = "scripts/lib",
     width: c_int = 960,
     height: c_int = 600,
     clear_color: rl.Color = rl.SKYBLUE,
@@ -42,12 +48,18 @@ fn shotArgs() ?Shot {
 pub fn run(opts: Opts) !void {
     const shot = shotArgs();
 
-    const e = try eng.Engine.boot();
+    const e = try eng.Engine.boot(.{ .fbl_lib = opts.fbl_lib });
     defer e.shutdown();
 
+    // Imports resolve under the game's script root; main defaults there.
+    var pbuf: [512]u8 = undefined;
+    const path_insert = std.fmt.bufPrintZ(&pbuf, "(array/insert module/paths 0 [\"{s}/:all:.janet\" :source nil])", .{opts.scripts}) catch return error.OutOfMemory;
+    _ = try e.eval(path_insert);
+    var mbuf: [512]u8 = undefined;
+    const main = opts.main orelse (std.fmt.bufPrint(&mbuf, "{s}/main.janet", .{opts.scripts}) catch return error.OutOfMemory);
     // Script errors print their value through the engine's eval path and
     // surface here as an error — never as a crash.
-    _ = try e.evalFile(opts.main);
+    _ = try e.evalFile(main);
 
     rl.InitWindow(opts.width, opts.height, opts.title.ptr);
     defer rl.CloseWindow();

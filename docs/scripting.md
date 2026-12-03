@@ -65,10 +65,14 @@ find raw key codes in gameplay code, move them to the input config.
 ## Modules — organizing game scripts
 
 `scripts/main.janet` is the only file the engine evaluates by default;
-it imports everything else. Imported scripts are plain Janet modules:
+it imports everything else. Imported scripts are plain Janet modules
+(the game's script root is `host.run(.{ .scripts = ... })` data, not a
+magic path — modules resolve under that root and main defaults to
+`<scripts>/main.janet`):
 
-- `(import ai/goblin)` loads `scripts/ai/goblin.janet` (repo-relative
-  default module paths; cwd = repo root).
+- `(import ai/goblin)` loads `<scripts>/ai/goblin.janet` — the module
+  path template `<scripts>/:all:.janet` is installed from the host's
+  `.scripts` root (relative to the process cwd).
 - A module evaluates once per run — later imports hit the cache. A
   module-level `(var state @())` is a singleton shared game-wide; its
   top-level defs are its surface, reached as `goblin/update!`.

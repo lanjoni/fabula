@@ -10,7 +10,7 @@ pub const namespaces = [_][]const u8{
     "render", "draw", "camera", "game", "level",
 };
 
-pub const Error = error{EvalFailed};
+pub const Error = error{ EvalFailed, OutOfMemory };
 
 // Host libc allocator seam: std.heap.c_allocator is not linkable on the
 // wasm32-freestanding build (see em_alloc.zig for the wasm side).
@@ -22,11 +22,13 @@ else
     std.heap.c_allocator;
 
 
-pub fn importAll(env: [*c]j.JanetTable) Error!void {
-    // Prepend so the repo's stubs win over any system-wide janet libpath.
-    // :all: keeps the fbl/<ns> directory prefix; nil checker = always
-    // try, file existence is checked by module/find itself.
-    const push = "(array/insert module/paths 0 [\"scripts/lib/:all:.janet\" :source nil])";
+pub fn importAll(env: [*c]j.JanetTable, lib: []const u8) Error!void {
+    // Prepend so the engine's stubs win over any system-wide janet
+    // libpath. :all: keeps the fbl/<ns> directory prefix; nil checker =
+    // always try, file existence is checked by module/find itself.
+    var buf: [512]u8 = undefined;
+    const push = std.fmt.bufPrintZ(&buf, "(array/insert module/paths 0 [\"{s}/:all:.janet\" :source nil])", .{lib}) catch
+        return error.OutOfMemory;
     _ = try doStringZ(env, push);
     inline for (namespaces) |ns| try merge(env, ns);
 }

@@ -4,7 +4,9 @@ const host = @import("host");
 // native builds use `main` directly (examples/triangle convention).
 pub fn main() void {
     // Script errors print engine-side before this error surfaces.
-    host.run(.{ .title = "fabula hello-main", .main = "scripts/hello/main.janet" }) catch
+    // The game decides where its scripts live: imports and the default
+    // main come from this root.
+    host.run(.{ .title = "fabula hello-main", .scripts = "scripts/hello" }) catch
         @panic("hello-main: boot failed");
 }
 

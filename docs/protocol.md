@@ -50,11 +50,15 @@ native/wasm entry shim. A game's entire Zig side is the harness call:
 
 ```zig
 pub fn main() void {
-    host.run(.{ .title = "my game", .main = "scripts/main.janet" });
+    host.run(.{ .title = "my game", .scripts = "my-game/scripts" });
 }
 ```
 
-Most of a game's code is Janet: `scripts/main.janet` (and the scenes it
+The script root is host opts data — no magic paths: game imports
+resolve under `.scripts` (module path template `<scripts>/:all:.janet`)
+and the main script defaults to `<scripts>/main.janet`.
+
+Most of a game's code is Janet: the main script (and the scenes it
 loads) register scenes, drive behavior in `:update`, and draw their
 visuals through `fbl.draw/*`. The engine auto-draws entities that
 carry a `:mesh`; everything else is script-drawn. Nothing example-

@@ -57,7 +57,7 @@ fn run() !void {
     defer std.heap.c_allocator.free(order);
     std.debug.assert(std.mem.eql(u8, order[0], "window"));
 
-    const e = try eng.Engine.boot();
+    const e = try eng.Engine.boot(.{});
     defer e.shutdown();
     _ = try e.eval(configure_script);
 

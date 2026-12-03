@@ -24,13 +24,19 @@ test {
 
 pub const Error = error{ JanetInitFailed, EvalFailed, OutOfMemory };
 
+pub const BootOpts = struct {
+    // Engine-owned editor stubs for the fbl.<ns> tree (vendored engine
+    // files, not game scripts); overridable so games control the layout.
+    fbl_lib: []const u8 = "scripts/lib",
+};
+
 pub const Engine = struct {
     env: [*c]c.JanetTable,
     // Owned by the engine; cfuns reach them through *_api.
     input: *input.State,
     render: *render_stats.State,
 
-    pub fn boot() Error!Engine {
+    pub fn boot(opts: BootOpts) Error!Engine {
         if (c.janet_init() != 0) return error.JanetInitFailed;
         errdefer c.janet_deinit();
         const env = c.janet_core_env(null) orelse return error.JanetInitFailed;
@@ -38,9 +44,9 @@ pub const Engine = struct {
         st.* = input.State.init(fbl.allocator);
         const rs = fbl.allocator.create(render_stats.State) catch return error.OutOfMemory;
         rs.* = .{};
-        // The fbl.<ns> stubs (scripts/lib/fbl/) must be importable before
-        // the api modules bind the real cfuns into them.
-        try fbl.importAll(env);
+        // The fbl.<ns> stubs must be importable before the api modules
+        // bind the real cfuns into them.
+        try fbl.importAll(env, opts.fbl_lib);
         try input_api.register(env, st);
         try render_stats_api.register(env, rs);
         return .{ .env = env, .input = st, .render = rs };
@@ -91,14 +97,14 @@ pub const Engine = struct {
 pub const janet_version = c.JANET_VERSION;
 
 test "boot evaluates expressions" {
-    const engine = try Engine.boot();
+    const engine = try Engine.boot(.{});
     defer engine.shutdown();
     const result = try engine.eval("(+ 40 2)");
     try std.testing.expectEqual(@as(c_int, 42), c.janet_unwrap_integer(result));
 }
 
 test "input cfuns configure bindings and query actions" {
-    const engine = try Engine.boot();
+    const engine = try Engine.boot(.{});
     defer engine.shutdown();
     _ = try engine.eval(
         "(fbl.input/configure {:key->action {87 :forward 71 :toggle} :button->action {1 :fire} :axis-index->action {5 :fire}})",
@@ -121,7 +127,7 @@ test "input cfuns configure bindings and query actions" {
 }
 
 test "render cfun returns the last published frame snapshot" {
-    const engine = try Engine.boot();
+    const engine = try Engine.boot(.{});
     defer engine.shutdown();
 
     const empty = try engine.eval("(length (fbl.render/stats))");
@@ -143,7 +149,7 @@ test "render cfun returns the last published frame snapshot" {
 }
 
 test "input cfuns reject invalid configs and unknown actions" {
-    const engine = try Engine.boot();
+    const engine = try Engine.boot(.{});
     defer engine.shutdown();
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.input/configure {:button->action {1 :fire}})"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.input/configure {:key->action {87 :fire :a 87}})"));
@@ -155,7 +161,7 @@ test "input cfuns reject invalid configs and unknown actions" {
 }
 
 test "script errors propagate without crashing the engine" {
-    const engine = try Engine.boot();
+    const engine = try Engine.boot(.{});
     defer engine.shutdown();
     try std.testing.expectError(error.EvalFailed, engine.eval("(error \"boom\")"));
     // Compile errors and stub calls fail as eval errors too...
@@ -167,7 +173,7 @@ test "script errors propagate without crashing the engine" {
 }
 
 test "evalFile runs the hello-main script through the fbl bridge" {
-    const engine = try Engine.boot();
+    const engine = try Engine.boot(.{});
     defer engine.shutdown();
     _ = try engine.evalFile("scripts/hello/main.janet");
     // The configured action resolves through fbl.input; no device feed
