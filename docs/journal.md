@@ -852,3 +852,27 @@ Agents read this first; the latest entry is the current truth.
   taper to the plane edges, no acne at the fringes. Same single-map
   idea to keep when a game scene needs full coverage: aim down, not
   along the light axis, whenever the approved look is omni-ish.
+- Bench rerun with light/shadow columns (user request, addendum-3
+  method: two frame counts 1000/3000, linear fit, 2 reps, uncapped,
+  iGPU Mesa RPL-S; runs exit via FABULA_SHOT=<n> so frame counts are
+  exact; startup column = intercept):
+  config                        ms/frame  rep2   startup
+  input-demo (baseline)           0.299   0.309   0.5s
+  gltf-view  shadows=off          0.550   0.554   0.7s
+  gltf-view  shadows=on           0.707   0.686   0.8s
+  shadowmap  shadows=off          0.378   0.378   0.5s
+  shadowmap  shadows=on           0.437   0.453   0.6s
+  shadow-boxes shadows=off        0.553   0.536   0.7s
+  shadow-boxes shadows=on         0.664   0.677   0.8s
+  batch-view lights=0             0.882   0.901   1.0s
+  batch-view lights=2             0.931   0.940   1.0s
+  batch-view lights=4             0.910   0.894   1.0s
+  Columns: the shadow pass (same scene on - off) costs +0.06 ms/frame
+  (robot demo, 1024^2 + 2 objects) to +0.16 ms (gltf-view full scene,
+  33 meshes + tree canopies); the shadow-boxes spot rig +0.11-0.14 ms
+  (12 boxes + the spot compare). Moving point lights remain within
+  noise (+0.03-0.05 ms at 2-4 orbiting lights; rep2 crosses 0) — the
+  fixed-slot design keeps dynamic lights effectively free. At the
+  60-fps cap all configs still sit under 1 ms/frame of a 16.7 ms
+  budget; the light budget policy (one caster + 4 non-shadow lights)
+  holds with the spot caster included.
