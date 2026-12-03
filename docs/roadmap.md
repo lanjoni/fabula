@@ -115,7 +115,9 @@ scenes see zero behavior or frame-cost change until a scene opts in:
 - [x] Determinism notes documented (fixed timestep; architecture.md
       Game loop section, 2026-12-03)
 
-## Phase 3 — Navigation (5–8 sessions)
+## Phase 3 — Navigation — COMPLETE (2026-12-03, both deliverables in
+## two sessions; both agents-follow-path samples land here, the Janet
+## protocol surface lands in Phase 4 with the rest of the cfuns)
 
 User-shaped deliverables (2026-12-03): (1) a sample with agents moving
 and avoiding obstacles; (2) the same combined with physics — static
@@ -132,9 +134,8 @@ push them.
       six agents wander by random-goal -> corners; native gate, wasm
       bundle (245 KB, nav ffi minus tilecache/crowd/abi units) and
       headless Chromium pass)
-- [ ] `nav/find-path` in protocol, agent follows path sample — engine
-      seam landed above; the Janet cfuns join the protocol surface in
-      Phase 4 (precedent: ent/ exist Zig-side without cfuns)
+      wasm bundle (245 KB, nav ffi minus tilecache/crowd/abi units) and
+      headless Chromium pass)
 - [x] Deliverable 2: physics + nav — static colliders baked as
       obstacles, dynamic pushable bodies excluded from the mesh
       (2026-12-03, session 2, same session as the milestone above per
@@ -150,6 +151,10 @@ push them.
 ## Phase 4 — Janet layer (6–10 sessions)
 
 - Janet environment boot, cfun bridge, error propagation
+- `(nav/find-path from to)` and `(nav/bake meshes)` cfuns — the engine
+  seam (`src/nav.zig`) is done and both Phase 3 samples follow path
+  corners; only the Janet surface is left (protocol.md: "array of
+  waypoints or nil"; precedent: ent/ exist Zig-side without cfuns)
 - NetREPL server in-process (TCP native, WebSocket web)
 - Script hot-reload; environment survives reload
 - Human day: write/tune the protocol doc before this phase starts
