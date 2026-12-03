@@ -586,3 +586,319 @@ Agents read this first; the latest entry is the current truth.
     Lesson: when comparing captures, both binaries must be at the same
     orbit phase — the auto-orbit makes lighting a function of capture
     time.
+- Phase 1 (2026-12-02) — shadow rendering closed: the de-risking spike
+  (option A) and engine adoption in one milestone, in
+  `src/render_shadow.zig` + a fixed-slot shadow term in
+  `src/lit_shader.zig`; host example gltf-view.
+  - `render_shadow.Pass`: depth-only FBO from the light, raw GLES3 depth
+    texture on BOTH platforms (DEPTH_COMPONENT24 is core on WebGL2 and
+    GL 3.3 — one path, no renderbuffer fallback dance), and a depth
+    shader that keeps the lit shader's alpha-discard (cutoff 0.01).
+    `Caster.fromBounds` frames an axis-aligned scene: light at
+    target + dir * 2.5*size (dir = TO-light vector, see polarity lesson),
+    square ortho with fovy = size * margin (2.0 covers the 0.87*size
+    half-diagonal), near/far tightened to l +- half via
+    rlSetMatrixProjection. The light VP is captured from the matrices
+    BeginMode3D installed, with the projection override applied first —
+    the shadowmap session's aspect lesson generalized to ortho.
+  - POLARITY gotcha worth keeping: lit_shader's `lightDir` is a to-light
+    vector (Phong-style, the tuned three.js comparison), so the light
+    camera sits at target + dir*dist and looks back along -dir. The
+    first iteration placed it at target - dir*dist; A/B diff showed the
+    pass shadowed exactly the LIT faces (lit-side normals point at the
+    map's camera, so the map's occluders were the backfaces of lit
+    geometry). The diff shape (whole lit regions dark = polarity flip)
+    is a fast diagnostic.
+  - Spike proof (the roadmap's one wrinkle): with the depth-pass cutoff
+    at 0.0 (no discard → transparent canopy texels write depth) the
+    diff vs the correct build clusters exactly across the canopies;
+    with cutoff 1.1 (everything discarded) the map empties and shadows
+    vanish. Transparent texels must discard in the shadow pass, and a
+    dappled canopy shadow on the grass is visible in the correct build.
+  - Zero-cost off-path: FABULA_SHADOWS=0 skips the pass entirely and
+    leaves shadowEnabled = 0 in the fixed-slot uniforms (set once at
+    startup with an identity VP). Verified pixel-identical to the
+    pre-shadow baseline screenshot apart from the FPS-label rows
+    (python pixel diff: only rows 50-61 differ). ReleaseSafe uncapped
+    A/B on the iGPU: ~0.40 ms/frame both ways — oscillation noise is
+    bigger than the pass cost at this scene size.
+  - An FBO failure degrades to shadowless (shadow-boxes' web fallback
+    policy) instead of failing the app: Pass.init errors and the
+    example clears shadows_enabled.
+  - Wasm: same raw-GLES3 depth texture path on WebGL2; bundles rebuilt
+    (gltf-view bundle 4553 B html + 771402 B wasm, budget fine).
+    Headless verification notes: this chromium's window init FAILS
+    under --disable-gpu/--use-gl=swiftshader combos ("GLFW: Failed to
+    initialize Window") but works with --use-angle=swiftshader (WebGL
+    2.0 context, SwiftShader). The runtime knob is read via
+    getenv/Module.ENV, so the page bakes FABULA_SHADOWS=0 by injecting
+    Module.ENV (verified: baked page matches the native off screenshot
+    to AA noise) — that is the "baked at build time" web knob; minshell
+    leaves it unset (shadows on).
+  - Cosmetic/anomalous: one run (of ~10 identical) logged a single
+    "WebGL: INVALID_ENUM: texParameter" console warning; a byte-equal
+    rebuild did not reproduce it and the same four calls replayed in
+    plain JS are silent, so it reads as headless-environment timing
+    noise — no GL errors follow and rendering is correct. Worth
+    rechecking in the raylib-upgrade session if it reappears.
+  - Engine/protocol split kept: the per-light cast_shadows flag exists
+    engine-side (lighting.Rig.Light, default off per roadmap); no
+    render/light cfuns were added — script-visible light control waits
+    for the human's protocol sign-off (same policy as camera).
+  - Gates: zig build test 205/205 (2 new: caster framing, knob parse),
+    fmt clean, ReleaseSafe native, wasm bundles, web screenshots
+    verified (shadow-on matches native; baked off matches native off).
+- Same-day follow-up (user's Firefox showed no shadows; console cracked it):
+  the web shadow pass was broken by a WRONG GL ENUM CONSTANT in
+  `src/render_shadow.zig`: `gl_min_filter = 0x2601` (that is GL_LINEAR;
+  GL_TEXTURE_MIN_FILTER is 0x2801 — the verified shadowmap example had it
+  right; I mistyped the block when copying). Consequences: the texParameter
+  call was rejected ("pname: Invalid enum value <0x2601>"), so the depth
+  texture stayed mipmap-incomplete; Firefox refuses to sample incomplete
+  textures ("TEXTURE_2D at unit 1 is incomplete: bad mipmap dimension or
+  format") = no shadows, while ANGLE/SwiftShader sampled it leniently and
+  my headless gate kept passing. Fix: correct constant; web screenshots
+  re-verified (shadow-on vs Module.ENV-baked off differ; texParameter
+  warning gone).
+  - Instrument added to gltf-view for exactly this class of bug:
+    printf() state lines on stdout/web-console ("shadows on/off", depth
+    map health) and FABULA_SHADOWDBG=1, which draws the depth map as a
+    corner overlay. The overlay renders on desktop GL; on web it does
+    not draw (raylib's ES2 quad path hits the known
+    vertexAttribPointer/enableVertexAttribArray INVALID_VALUE noise and
+    the quad is dropped) — on web, read the console lines instead.
+    `Pass.readCenter` samples the map center raw (desktop: 0.4972 —
+    geometry, healthy; empty map would read 1.0); web rejects the
+    DEPTH_COMPONENT readback, so it returns -1 and the example prints
+    "readback unsupported" (also needs glReadBuffer(GL_NONE) inside the
+    FBO binding or Firefox refuses the whole call).
+  - Lesson: Chrome/SwiftShader leniency can falsify a web visual gate;
+    Firefox's strict GL warnings were the real oracle. Future web gates
+    should include one Firefox console pass (or assert no WebGL
+    warnings), not only Chrome/SwiftShader screenshots.
+  - Gates: tests green, native off-path still pixel-identical to the
+    pre-shadow baseline, wasm bundles rebuilt, web (ANGLE GL hardware
+    and SwiftShader) shadow-on vs off verified.
+- examples/shadowmap migrated to the engine shadow modules (2026-12-02):
+  the hand-rolled depth FBO, raw GLES3 depth texture, PCF shader and
+  BeginMode3D VP capture are gone — render_shadow.Pass owns the pass
+  and lit_shader's fixed-slot shadow term owns the compare. What
+  carried over: the platform+cube+robot.glb scene, arrow-key light
+  control (travel direction inverted into the engine's to-light
+  convention), the robot texcoord VBO fixup (the engine's own depth
+  shader needs the same texcoords), engine camera, render/stats, and
+  the FABULA_SHADOWS=0 / FABULA_SHOT knobs.
+  Trade-off accepted by the migration: the raylib example's 9-tap PCF
+  and specular gradient do not carry over — the engine lit shader
+  compares single-tap with a slope-scaled 0.4 attenuation and no
+  specular; that is now the engine default lighting identity.
+  Verified: native screenshot (robot+cube shadows), FABULA_SHADOWS=0
+  differs, wasm bundle in headless Chromium (ANGLE hardware) with
+  console state lines and no new GL errors beyond the known ES2 noise.
+- Fix (user-reported, shadowmap migration): arrow-key light movement was
+  broken in both builds — shadowPass uploaded the shadow uniforms only
+  once (a set-once latch valid for static lights like gltf-view), so
+  the lit shader kept the first frame's lightVP while the depth map
+  re-rasterized from the moved light; the compare matrix disagreed with
+  the raster and shadows broke the moment the light moved. Rule for the
+  engine render system: shadow uniform uploads are per-frame whenever
+  the light is not static; the set-once pattern is for static rigs.
+  Verified with a temporary auto-sweep build: two captures at different
+  phases show the robot/cube shadows tracking the light direction
+  (frame diff 16k px); sweep reverted after the experiment.
+- Same example (user-reported): holding an arrow key barely moved the
+  light. The old accumulate-then-clamp control saturated travel.x/z at
+  +-0.6 inside ~0.2 s = a ~12° arc total. Arrow keys now drive a
+  spherical control — azimuth spins unbounded (1.5 rad/s), elevation
+  tilts (0.8 rad/s, clamped 0.25..1.35) — so holding rotates the light
+  a full circle. Verified with a temporary continuous-spin capture:
+  shadows sweep around the platform across frames.
+- Shadowmap movement parity (user-reported): the spherical spin model
+  rotated ~100x faster than the original (129° vs ~12° per 1.5 s hold)
+  and UP/DOWN tilted elevation instead of sliding on z. Restored the
+  original control exactly: accumulate travel x/z at 3/s with the +-0.6
+  clamps, normalize, invert to the engine's to-light vector. Verified
+  against the pre-migration build with injected XTEST key presses
+  (python-xlib): same swing per second, same direction; baseline built
+  from a git worktree at the pre-migration commit.
+- Tone parity round on the shadowmap example (user feedback: warmer
+  original, then too bright shadow tone wanted darker, then metal
+  missing). Three fixed-slot additions to lit_shader, matching the
+  shadow term's established pattern (always-present uniforms, no
+  recompiles, off by default so other consumers stay byte-identical —
+  verified vs prior screenshots):
+  - gammaEnabled: output pow(1/2.2), the raylib-example look; shadowmap
+    opts in.
+  - shadowStrength: shadow attenuation, default 0.4; shadowmap sets
+    0.25 ("a bit darker").
+  - specEnabled + viewPos: the example's specular term (metal glints on
+    the robot; kept unshadowed like the original, where glints survive
+    in shadow). Camera position uploads per frame while enabled.
+- examples/shadow-boxes migrated to the engine shadow primitives
+  (user challenge: wonky shadows even pre-PR). The hand-rolled
+  FBO + raw-GL spot shader is gone; render_shadow.Pass + lit_shader's
+  shadow term own it now. The spot cone became a sweeping directional
+  caster (the engine shader has no spot slot yet); light tuning per
+  user asks: ambient 0.018-0.025 (near black), warm light intensity
+  1.9/1.6/1.2, sweep speed restored to the old demo's 0.55 rad/s (the
+  0.25 start read as a slow global "brighter and brighter" drift).
+  Diagnostics earned (worth keeping):
+  - The CPU consistency probe MUST use the column-major acting element
+    (i,j) = stored m[j*4+i]; my transposed probe produced garbage that
+    sent the session down a stale-map goose chase. Probe results with
+    the correct math: raster projection = our ortho exactly
+    (m10=-0.071, m14=-2.5), box top sc.z 0.357 vs stored 0.3568
+    (self-consistent = lit), ground center sc.z 0.583 vs stored 0.376
+    (occluder = box) — shadows render correctly; at 51° elevation they
+    are short (0.8x box height) and often hidden behind the box stacks,
+    which made phases look shadowless.
+  - printf under output redirection is block-buffered; debug probes
+    during headless runs need stdbuf -o0 or stderr.
+  - scripts/wasm: -M module names are per-compilation global; declaring
+    -Mraymath once per build-obj (root and render_shadow share it via
+    --dep).
+  FABULA_SHADOWDBG depth-map overlay ported here from gltf-view.
+- Session revert point (user request, before starting a fresh context):
+  HEAD rewound to 40edda7e (shadow-boxes on the engine pass, directional
+  caster + sweeping light). The uncommitted spot-caster debugging spiral
+  was discarded; its committed state survives on branch
+  `spot-caster-wip` (d5fc5e6b: Caster.fromSpot perspective projection +
+  lit_shader spot term + specEnabled declaration + shadow-boxes spot
+  demo). Handoff for the next session on the spot work:
+  - TWO REAL BUGS were found and validated, NOT yet in main: (1)
+    `Pass.begin` must call rlEnableDepthTest() — the 2D path leaves
+    depth testing off between frames, so the depth pass rasterized
+    last-draw-wins garbage (probe: DEPTH_TEST=0 during pass 1) and the
+    map disagreed with the compare; (2) `Caster.fromSpot` far must
+    exceed the lit range generously (range*2) — at range*1.2 the map's
+    ground portion clipped (white hole in the map dump beyond far).
+  - The rest of the spiral was instrument noise: a CPU consistency
+    probe MUST use the column-major acting element (i,j) = m[j*4+i]
+    (the transposed variant produced garbage that faked a stale-map
+    diagnosis); debugRow had a buffer-size bug (128 floats into [16]);
+    printf under redirection is block-buffered (use stdbuf -o0).
+  - Visual target for shadow-boxes per the user: baseline
+    (pre-migration) look — near-black room, faint cool moonlight fill,
+    ONE warm spot pool with distance falloff + real shadows. The old
+    demo's shader wrote lit without material albedo; engine shader
+    multiplies albedo, so match with bright ground material.
+  - Open engine question from the spiral: whether ortho maps in
+    gltf-view/shadowmap are also intermittently depth-test-off (the
+    fix belongs in Pass.begin either way).
+- Spot-caster resumed from handoff (2026-12-02, user-driven): the
+  validated spot work merged (Caster.kind perspective + fromSpot,
+  lit_shader spot term + setSpot) ALONG WITH the handoff's two fixes
+  (Pass.begin rlEnableDepthTest; fromSpot far = range*2, test updated).
+  shadow-boxes reworked: dark room + faint moonlight fill + ONE warm
+  spot (baseline path/cone/intensity), spot caster + per-frame
+  setShadow/setShadowStrength (setShadow resets the strength slot every
+  call), bias 0.0009 for the perspective map.
+  - User-flagged "shadow clips another object" (polygonal cutouts on
+    box faces facing away from the bulb): the engine's shadow term
+    multiplied the WHOLE lit sum with the spot's depth map, so the
+    faint moonlight fill got shadowed by the spot's frustum garbage.
+    BASELINE RULE now in the shader: with the spot as caster, the
+    shadow multiplies only the spot contribution; the directional fill
+    is unshadowed (the one caster slot can own only one light). Slope
+    bias uses the caster's own angle (casterNdl) instead of the
+    directional's. Directional-caster rigs (gltf-view/shadowmap) keep
+    their exact compare.
+  - User-flagged "spot smaller than in main" + "shadow area smaller
+    than the visible area". ROOT CAUSE IN THE BASELINE ITSELF: its
+    cone edges are @cos(DEGREES) — cos(18 rad)=0.6603, cos(21.8 rad) =
+    -0.9862 (proven by glGetUniformfv readback: the running baseline's
+    spotAngles are (0.6603, -0.9862)) — the cone never cuts, so the
+    approved "wide soft pool" is a near-omni light with radial falloff.
+    My degreesToRadians(18/21.8) narrow cone was mathematically
+    CORRECT but the wrong look. The example now uploads the baseline's
+    effective edges (kept deliberately, with a comment) + range 24:
+    pixel-identical to the baseline at a fixed sweep phase (maxdiff 0,
+    zero differing px). Shadow map frustum widened to 90 deg so most
+    of the wide pool gets real shadows; beyond the frustum the compare
+    is out of the map region (shadowless there, same as baseline's
+    inside-bounds rule) — that is also the honest answer to "objects
+    at the extreme opposite don't cast shadow": rays reaching the pool
+    are all inside the frustum, so nothing outside can shade it.
+  - Bulb marker added to the demo (wire ball at the bulb + aim line to
+    the target, user request) — it became the key instrument: it pins
+    the bulb position the CPU is actually driving.
+  - Latent NaN hazard fixed in lit_shader: setConfig zeroed the point
+    slots but never pointRange; a fragment exactly at pointPos
+    evaluates 0/0 -> NaN into lit for every consumer. setConfig now
+    uploads pointRange=1000 with the zeroed colors.
+  - Debug lessons: GetShaderLocation returns the RAW GL uniform
+    location (glGetUniformfv(program, loc, data) reads it directly);
+    my earlier Shader.locs[slot] indexing was nonsense (printed -1s
+    and cost an hour). Perl single-line subs with inline comments
+    swallowed following code (`// ...);` ate a paren) — use whole-line
+    patterns and always verify the binary timestamp before capturing;
+    the 'tone parity maxdiff 5px' claim earlier in this session was
+    bogus (relative ./zig-out after cd ran the baseline binary twice).
+  - Gates: zig build test, fmt, ReleaseSafe native, scripts/wasm
+    bundles, web console pass (WebGL2/ESSL 3.0 init, no GL error
+    lines). Headless still can't screenshot the canvas (environment
+    noise, recorded before); visual native verification via
+    FABULA_SHOT captures.
+- Follow-up (user-flagged, "shadows behind the bulb are cut off"):
+  with the near-omni pool, a 120 deg frustum aimed at the origin left
+  the ground strip behind the bulb outside the map (shadow compare
+  out of bounds -> shadowless, visible as a straight cut). The demo
+  now aims the raster camera STRAIGHT DOWN at the bulb's ground point
+  with 150 deg (fromSpot(sp, {sp.x,0,sp.z}, 150, 24)): the whole 30x30
+  plane stays inside the compare's bounds for any bulb position, and
+  the light uniforms are untouched, so the pool tone is unchanged.
+  Verified top-down (orbit.pitch=1.29 in the demo; the user asked for
+  the top camera) at frames 300/540/780: no straight cuts, shadows
+  taper to the plane edges, no acne at the fringes. Same single-map
+  idea to keep when a game scene needs full coverage: aim down, not
+  along the light axis, whenever the approved look is omni-ish.
+- Bench rerun with light/shadow columns (user request, addendum-3
+  method: two frame counts 1000/3000, linear fit, 2 reps, uncapped,
+  iGPU Mesa RPL-S; runs exit via FABULA_SHOT=<n> so frame counts are
+  exact; startup column = intercept):
+  config                        ms/frame  rep2   startup
+  input-demo (baseline)           0.299   0.309   0.5s
+  gltf-view  shadows=off          0.550   0.554   0.7s
+  gltf-view  shadows=on           0.707   0.686   0.8s
+  shadowmap  shadows=off          0.378   0.378   0.5s
+  shadowmap  shadows=on           0.437   0.453   0.6s
+  shadow-boxes shadows=off        0.553   0.536   0.7s
+  shadow-boxes shadows=on         0.664   0.677   0.8s
+  batch-view lights=0             0.882   0.901   1.0s
+  batch-view lights=2             0.931   0.940   1.0s
+  batch-view lights=4             0.910   0.894   1.0s
+  Columns: the shadow pass (same scene on - off) costs +0.06 ms/frame
+  (robot demo, 1024^2 + 2 objects) to +0.16 ms (gltf-view full scene,
+  33 meshes + tree canopies); the shadow-boxes spot rig +0.11-0.14 ms
+  (12 boxes + the spot compare). Moving point lights remain within
+  noise (+0.03-0.05 ms at 2-4 orbiting lights; rep2 crosses 0) — the
+  fixed-slot design keeps dynamic lights effectively free. At the
+  60-fps cap all configs still sit under 1 ms/frame of a 16.7 ms
+  budget; the light budget policy (one caster + 4 non-shadow lights)
+  holds with the spot caster included.
+- Bench table in the user's 3-state form (no light+no shadow / light
+  +no shadow / light+shadow, iGPU, 2 reps): lighting is indistinguishable
+  from unlit in every scene (<=4% = noise), the shadow pass costs
+  ~20-25% of frame time: shadow-boxes 1779-1835 fps -> 1481/1475,
+  shadowmap 2646/2618 -> 2217/2232, gltf-view 1815/1795 -> 1439/1429.
+  batch-view (no caster) flat at ~1110 fps across all three states.
+  FABULA_UNLIT knob added to shadowmap and shadow-boxes (gltf-view and
+  batch-view already had it) so every scene can render all three
+  states.
+- Follow-up fix (user-flagged: "you removed the shadow cast
+  altogether"): the straight-down map camera is PARALLEL to world up,
+  so raymath's look-at degenerates (cross(up, dir) ~ 0, zero basis
+  vector) and the compare dissolved to one constant texel -> zero
+  shadows everywhere. Pass.begin now falls back to up=(0,0,-1) when
+  the view is within ~10 deg of vertical. Verified by the same phase
+  capture: shadowed-vs-shadowless pixel diff went from 0 to 27k px,
+  and the top-view sweep shows shadows tapering to every edge with no
+  frustum cuts.
+- Decision (user, 2026-12-02): the example-level render boilerplate
+  (shadow pass orchestration, shader swaps, per-frame uniform uploads,
+  sampler binding) stays as-is for the remaining Phase 2+ demos and
+  gets tidied into a single engine renderer module (owning Pass +
+  lit_shader + stats; scenes declare rigs, never touch materials or
+  locations) right BEFORE the Janet integration — the Janet cfuns
+  must wrap that renderer, not the raw pass dance, to keep the
+  protocol's render/ surface small.

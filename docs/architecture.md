@@ -8,7 +8,7 @@ writes games on top of it and lives in the Janet REPL.
 
 | Layer | Choice | Notes |
 |---|---|---|
-| Language | Zig 0.16.0-dev.3142+5ccfeb926 | mach-nominated nightly (hexops); pinned tarball in `tools/UPSTREAM` |
+| Language | Zig 0.16.0 | pinned; see `tools/install.sh` |
 | Renderer | raylib 6.2 | OpenGL 3.3 native, WebGL2 web via Emscripten 7; see "Renderer decision" |
 | Physics | Jolt 5.3.1 via vendored `zjolt` (zig-gamedev/zphysics + JoltPhysicsC) | single-threaded config; SharedArrayBuffer policy deferred |
 | Pathfinding | Recast/Detour via vendored `zrecast` v0.1.1 | upstream is stable, low drift risk |
@@ -35,15 +35,14 @@ writes games on top of it and lives in the Janet REPL.
 
 ## Renderer decision (Phase 0 gate, closed)
 
-Phase 0 spiked Mach: the native triangle gate passed (Vulkan on Linux), but
-Mach main@4be8e50 — still the upstream tip as of 2026-12-02 — has no wasm
-story: sysgpu's `.webgpu` backend is a `@compileError` stub and mach core
-has no wasm32 path. The pre-authorized pivot fired: the renderer is
-**raylib 6.2 + Emscripten** (OpenGL 3.3 native; WebGL2 in the browser).
-Both gates passed: a native triangle (raylib/GLFW/X11) and the same app
-running in a browser tab (raylib PLATFORM_WEB, asm.js-free wasm). If Mach
-ever lands a wasm/WebGPU backend, the swap happens behind the engine's
-renderer seam — game code never calls raylib directly.
+The first renderer spike rendered a triangle natively, but it had no
+compile path for web, and wasm is a first-class target — so the
+pre-authorized pivot fired: the renderer is **raylib 6.2 + Emscripten**
+(OpenGL 3.3 native; WebGL2 in the browser). Both gates passed: a native
+triangle (raylib/GLFW/X11) and the same app running in a browser tab
+(raylib PLATFORM_WEB, asm.js-free wasm). Spike details are recorded in
+docs/journal.md. Game code must stay behind the engine's renderer seam
+so a future renderer swap stays contained.
 
 ## Platforms
 

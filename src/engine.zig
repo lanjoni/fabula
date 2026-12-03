@@ -11,6 +11,7 @@ pub const lighting = @import("lighting.zig");
 pub const camera = @import("camera.zig");
 pub const systems = @import("systems.zig");
 pub const render_batch = @import("render_batch.zig");
+pub const render_shadow = @import("render_shadow.zig");
 
 // Keep all engine-module decls (and their tests) compiled into the test
 // build even when unreferenced.

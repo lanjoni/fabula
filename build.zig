@@ -105,11 +105,15 @@ pub fn build(b: *std.Build) void {
     const raylib_h_mod = b.createModule(.{
         .root_source_file = b.path("src/raylib_h.zig"),
     });
+    const raymath_h_mod = b.createModule(.{
+        .root_source_file = b.path("src/raymath_h.zig"),
+    });
     engine_mod.addIncludePath(b.path("vendor/janet"));
     engine_mod.addCSourceFile(.{ .file = b.path("vendor/janet/janet.c"), .flags = &.{} });
     // render_batch needs the raylib C declarations (no linking; only
     // buffer math runs in tests). The examples link the raylib lib.
     engine_mod.addImport("raylib_h", raylib_h_mod);
+    engine_mod.addImport("raymath", raymath_h_mod);
 
     const exe = b.addExecutable(.{
         .name = "fabula",
@@ -158,6 +162,11 @@ pub fn build(b: *std.Build) void {
     const lighting_h_mod = b.createModule(.{
         .root_source_file = b.path("src/lighting.zig"),
     });
+    const render_shadow_h_mod = b.createModule(.{
+        .root_source_file = b.path("src/render_shadow.zig"),
+    });
+    render_shadow_h_mod.addImport("raylib_h", raylib_h_mod);
+    render_shadow_h_mod.addImport("raymath", raymath_h_mod);
     const em_alloc_h_mod = b.createModule(.{
         .root_source_file = b.path("src/em_alloc.zig"),
     });
@@ -193,6 +202,8 @@ pub fn build(b: *std.Build) void {
     gltf_view_mod.addImport("lit_shader", lit_shader_h_mod);
     gltf_view_mod.addImport("render_stats", render_stats_h_mod);
     gltf_view_mod.addImport("lighting", lighting_h_mod);
+    gltf_view_mod.addImport("render_shadow", render_shadow_h_mod);
+    gltf_view_mod.addImport("raymath", raymath_h_mod);
     gltf_view_mod.linkLibrary(raylib_lib);
     addHostLibPath(gltf_view_mod, target);
     const gltf_view_exe = b.addExecutable(.{
@@ -235,8 +246,8 @@ pub fn build(b: *std.Build) void {
     const run_batch_view_step = b.step("run-batch-view", "Run the native batching demo");
     run_batch_view_step.dependOn(&batch_view_run.step);
 
-    // Phase 1 follow-up: real shadow mapping (dark room of boxes under a
-    // moving spotlight with one shadow map).
+    // Phase 1 follow-up: dark room of boxes under a sweeping light —
+    // migrated to the engine shadow pass (render_shadow + lit_shader).
     const shadow_boxes_mod = b.createModule(.{
         .root_source_file = b.path("examples/shadow-boxes/main.zig"),
         .target = target,
@@ -246,10 +257,9 @@ pub fn build(b: *std.Build) void {
     shadow_boxes_mod.addImport("camera", camera_mod);
     shadow_boxes_mod.addImport("render_stats", render_stats_h_mod);
     shadow_boxes_mod.addImport("em_alloc", em_alloc_h_mod);
-    const raymath_h_mod = b.createModule(.{
-        .root_source_file = b.path("src/raymath_h.zig"),
-    });
     shadow_boxes_mod.addImport("raymath", raymath_h_mod);
+    shadow_boxes_mod.addImport("lit_shader", lit_shader_h_mod);
+    shadow_boxes_mod.addImport("render_shadow", render_shadow_h_mod);
     shadow_boxes_mod.linkLibrary(raylib_lib);
     addHostLibPath(shadow_boxes_mod, target);
     const shadow_boxes_exe = b.addExecutable(.{
@@ -262,8 +272,8 @@ pub fn build(b: *std.Build) void {
     const run_shadow_boxes_step = b.step("run-shadow-boxes", "Run the native spotlight shadow demo");
     run_shadow_boxes_step.dependOn(&shadow_boxes_run.step);
 
-    // Official raylib shadowmap example port: directional light + ortho
-    // shadow map, PCF. Proves the web depth-texture shadow technique.
+    // Official raylib shadowmap example port, migrated to the engine
+    // shadow pass (render_shadow) and lit_shader's shadow term.
     const shadowmap_mod = b.createModule(.{
         .root_source_file = b.path("examples/shadowmap/main.zig"),
         .target = target,
@@ -272,10 +282,9 @@ pub fn build(b: *std.Build) void {
     shadowmap_mod.addImport("raylib_h", raylib_h_mod);
     shadowmap_mod.addImport("camera", camera_mod);
     shadowmap_mod.addImport("render_stats", render_stats_h_mod);
-    const raymath_h_mod_ = b.createModule(.{
-        .root_source_file = b.path("src/raymath_h.zig"),
-    });
-    shadowmap_mod.addImport("raymath", raymath_h_mod_);
+    shadowmap_mod.addImport("lit_shader", lit_shader_h_mod);
+    shadowmap_mod.addImport("render_shadow", render_shadow_h_mod);
+    shadowmap_mod.linkLibrary(raylib_lib);
     shadowmap_mod.linkLibrary(raylib_lib);
     addHostLibPath(shadowmap_mod, target);
     const shadowmap_exe = b.addExecutable(.{

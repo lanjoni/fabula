@@ -7,7 +7,7 @@ Failed sessions are reverted, not debugged forward.
 ## Phase 0 — Skeleton (3 sessions) — COMPLETE
 
 Status: complete (2026-12-02, sessions 1–2). Janet 1.43.1 vendored; raylib
-6.2 vendored after the Mach pivot; zjolt (Jolt 5.3.1) + zrecast vendored and
+6.2 vendored after the renderer pivot; zjolt (Jolt 5.3.1) + zrecast vendored and
 tested (174/174); wasm build green (`scripts/wasm`); `scripts/check` runs
 tests + ReleaseSafe native + wasm.
 
@@ -15,7 +15,7 @@ Acceptance gates:
 
 - [x] `build.zig` compiles raylib (vendored), zjolt (vendored Jolt), zrecast
       (vendored Recast/Detour), Janet amalgamated — all pinned, all committed
-      (Mach spike: native compiled + native triangle passed; web gate
+      (spike: native compiled + native triangle passed; web gate
       impossible → pivot, see journal 2026-12-02)
 - [x] emsdk + zig wasm target wired (`scripts/wasm`: zig objects + emcc link)
 - [x] local script: `zig build test` + native build + wasm build
@@ -54,11 +54,10 @@ Acceptance gates:
       browser at the rAF-capped 59 fps (2026-12-02)
 
 Phase 1 status: complete (2026-12-02, sessions on this date). Open
-leftovers are recorded in docs/journal.md and belong to Phase 2+: engine
-boot on wasm (no example boots Janet on web yet), engine-side adoption of
-the shadow-map technique (now scheduled in Phase 1, "Shadow rendering",
+leftovers recorded in docs/journal.md belong to later phases: engine
+boot on wasm (no example boots Janet on web yet, Phase 2+/Janet layer)
 and the cosmetic WebGL `vertexAttribPointer` noise in raylib's ES2 batch
-path.
+path (raylib upgrade session).
 
 ### Shadow rendering — to happen in Phase 1
 
@@ -76,12 +75,20 @@ scenes see zero behavior or frame-cost change until a scene opts in:
   recompiles); unbound sampler or disabled flag evaluates to `lit`.
 - The pass belongs to the render system (adapters may not need new calls
   if the engine drives the shadow pass when a caster is enabled).
-- [ ] De-risking spike first (option A): shadow-map over real glTF data
+- [x] De-risking spike first (option A): shadow-map over real glTF data
   with the lit shader's alpha-discard semantics — the one unproven
   wrinkle (transparent texels must discard in the shadow pass too, or
   the canopy self-shadows wrongly). Candidate host: examples/gltf-view.
-- [ ] Engine adoption behind the toggle structure above (per-light
+  (2026-12-02; A/B in the host proved both halves: cutoff 0.0 — no
+  discard — corrupts self-shadowing exactly across the canopies;
+  cutoff 1.1 — all discarded — empties the map. Details in
+  docs/journal.md.)
+- [x] Engine adoption behind the toggle structure above (per-light
   `cast_shadows`, runtime knob, zero-cost off-path).
+  (2026-12-02; `src/render_shadow.zig` + the fixed-slot shadow term in
+  `src/lit_shader.zig`; FABULA_SHADOWS=0 verified pixel-identical to the
+  pre-shadow build apart from the FPS label; web verified with the
+  same raw-GLES3 depth texture and the Module.ENV bake.)
 
 ## Phase 2 — Physics (6–10 sessions)
 
