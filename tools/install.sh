@@ -8,6 +8,7 @@ cd "$(dirname "$0")/.."
 ZIG_URL=https://pkg.hexops.org/zig/zig-x86_64-linux-0.16.0-dev.3142+5ccfeb926.tar.xz
 ZIG_DIR=zig-x86_64-linux-0.16.0-dev.3142+5ccfeb926
 ZIG_SHA=ab4e7bf6358a63e50aeec2243547b63791c75523685ad458d0c339448d723a88
+EMSDK_VER=7.0.1
 
 want() { [ -z "$1" ] || [ "$1" = "$2" ]; }
 
@@ -25,7 +26,7 @@ fi
 
 if want "$1" emsdk && [ ! -x tools/emsdk/emsdk ]; then
     git clone https://github.com/emscripten-core/emsdk tools/emsdk
-    (cd tools/emsdk && ./emsdk install 7.0.1 && ./emsdk activate 7.0.1)
+    (cd tools/emsdk && ./emsdk install "$EMSDK_VER" && ./emsdk activate "$EMSDK_VER")
     rm -rf tools/emsdk/.git tools/emsdk/downloads
 elif want "$1" emsdk; then
     echo "tools/emsdk: present"
