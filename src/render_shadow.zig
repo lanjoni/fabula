@@ -26,10 +26,13 @@ pub const Settings = struct {
 pub const Error = error{ FboFailed, FboIncomplete };
 
 pub const Caster = struct {
+    kind: enum { ortho, perspective } = .ortho,
     pos: [3]f32,
     target: [3]f32,
     dir: [3]f32, // to-light direction, normalized (lit shader's lightDir)
-    fovy: f32, // ortho height (== width) in world units
+    fovy: f32, // ortho height / cone angle in degrees
+    near: f32 = 0.1,
+    far: f32 = 1000.0,
 
     // Light frame covering an axis-aligned scene for a directional
     // light. The light sits along +dir (the to-light vector) far enough
@@ -50,6 +53,23 @@ pub const Caster = struct {
             .target = target,
             .dir = d,
             .fovy = size * settings.fovy_margin,
+        };
+    }
+
+    // The budgeted caster slot as a shadowed spot: fovy is the cone
+    // angle, near pulls close to the bulb. Far must exceed the lit
+    // range generously (range*2): at ~range*1.2 the map's ground
+    // portion clipped (white hole beyond far in the map dump).
+    pub fn fromSpot(pos: [3]f32, target: [3]f32, fovy: f32, range: f32) Caster {
+        const d = norm(.{ target[0] - pos[0], target[1] - pos[1], target[2] - pos[2] });
+        return .{
+            .kind = .perspective,
+            .pos = pos,
+            .target = target,
+            .dir = d,
+            .fovy = fovy,
+            .near = 0.1,
+            .far = range * 2.0,
         };
     }
 };
@@ -118,6 +138,7 @@ extern fn rlDisableFramebuffer() void;
 extern fn rlClearColor(r: u8, g: u8, b: u8, a: u8) void;
 extern fn rlClearScreenBuffers() void;
 extern fn rlViewport(x: c_int, y: c_int, w: c_int, h: c_int) void;
+extern fn rlEnableDepthTest() void;
 extern fn rlLoadFramebuffer() c_uint;
 extern fn rlFramebufferAttach(id: c_uint, tex_id: c_uint, attach_type: c_int, tex_type: c_int, mip: c_int) void;
 extern fn rlFramebufferComplete(id: c_uint) bool;
@@ -225,12 +246,21 @@ pub const Pass = struct {
             caster.target[2] - caster.pos[2],
         };
         const l = @sqrt(dot3(to_target, to_target));
-        const half = caster.fovy / 2.0;
-        const proj = rm.MatrixOrtho(-half, half, -half, half, @max(0.01, l - half), l + half);
+        const proj = switch (caster.kind) {
+            .ortho => blk: {
+                const half = caster.fovy / 2.0;
+                break :blk rm.MatrixOrtho(-half, half, -half, half, @max(0.01, l - half), l + half);
+            },
+            .perspective => rm.MatrixPerspective(std.math.degreesToRadians(caster.fovy), 1.0, caster.near, caster.far),
+        };
 
         rlEnableFramebuffer(self.fbo);
         rlClearColor(255, 255, 255, 255);
         rlClearScreenBuffers();
+        // The 2D path leaves depth testing off between frames; without
+        // this the depth pass rasterizes last-draw-wins garbage and the
+        // map disagrees with the compare.
+        rlEnableDepthTest();
         rlViewport(0, 0, self.size, self.size);
         rl.BeginMode3D(.{
             .position = .{ .x = caster.pos[0], .y = caster.pos[1], .z = caster.pos[2] },
@@ -325,4 +355,13 @@ test "knob: unset or any value but 0 keeps shadows on" {
     try std.testing.expect(parseKnob(@constCast("1")));
     try std.testing.expect(parseKnob(@constCast("")));
     try std.testing.expect(!parseKnob(@constCast("0")));
+}
+
+test "spot caster frames from the bulb through the target" {
+    const c = Caster.fromSpot(.{ 6, 8, 0 }, .{ 0, 0, 0 }, 45.0, 24.0);
+    try std.testing.expectEqual(@intFromEnum(c.kind), 1); // perspective
+    const dir = norm(.{ -6, -8, 0 });
+    for (c.dir, dir) |a, b| try std.testing.expectApproxEqAbs(b, a, 1e-6);
+    // Far must exceed the lit range generously or the ground clips.
+    try std.testing.expectApproxEqAbs(@as(f32, 48.0), c.far, 1e-5);
 }

@@ -77,6 +77,12 @@ const fs_gl33 =
     \\uniform float shadowBias;
     \\uniform float gammaEnabled;
     \\uniform float shadowStrength;
+    \\uniform float spotEnabled;
+    \\uniform vec3 spotPos;
+    \\uniform vec3 spotDir;
+    \\uniform vec4 spotColor;
+    \\uniform float spotRange;
+    \\uniform vec2 spotAngles;
     \\uniform float specEnabled;
     \\uniform vec3 viewPos;
     \\void main() {
@@ -89,16 +95,37 @@ const fs_gl33 =
     \\        spec = pow(max(0.0, dot(normalize(viewPos - fragPos), reflect(-normalize(lightDir), nl))), 16.0);
     \\    }
     \\    float shadow = 1.0;
+    \\    float spotF = 0.0;
+    \\    float spotNdl = 0.0;
+    \\    if (spotEnabled > 0.5) {
+    \\        vec3 L2 = spotPos - fragPos;
+    \\        float d2 = max(length(L2), 0.0001);
+    \\        vec3 Ld2 = L2 / d2;
+    \\        float atten = max(0.0, 1.0 - d2 / spotRange);
+    \\        atten *= atten;
+    \\        float cone = dot(-Ld2, normalize(spotDir));
+    \\        spotNdl = max(dot(nl, Ld2), 0.0);
+    \\        spotF = smoothstep(spotAngles.y, spotAngles.x, cone) * atten * spotNdl;
+    \\    }
     \\    if (shadowEnabled > 0.5) {
     \\        vec4 lw = lightVP * vec4(fragPos, 1.0);
     \\        vec3 sc = lw.xyz / lw.w * 0.5 + 0.5;
     \\        if (sc.x >= 0.0 && sc.x <= 1.0 && sc.y >= 0.0 && sc.y <= 1.0 && sc.z <= 1.0) {
     \\            float depth = texture(shadowMap, sc.xy).r;
-    \\            float biasTerm = shadowBias * (1.0 + (1.0 - ndl) * 3.0);
+    \\            float casterNdl = spotEnabled > 0.5 ? spotNdl : ndl;
+    \\            float biasTerm = shadowBias * (1.0 + (1.0 - casterNdl) * 3.0);
     \\            shadow = (sc.z - biasTerm <= depth) ? 1.0 : shadowStrength;
     \\        }
     \\    }
-    \\    vec3 lit = ambient.rgb + lightColor.rgb * (ndl * shadow + spec);
+    \\    vec3 lit;
+    \\    if (spotEnabled > 0.5) {
+    \\        // One caster slot: with a spot caster the shadow belongs to the:
+    \\        // spot (the baseline demo's rule); the directional fill has no
+    \\        // shadow map of its own here.
+    \\        lit = ambient.rgb + lightColor.rgb * (ndl + spec) + spotColor.rgb * spotColor.a * spotF * shadow;
+    \\    } else {
+    \\        lit = ambient.rgb + lightColor.rgb * (ndl * shadow + spec);
+    \\    }
     \\    for (int i = 0; i < 4; i++) {
     \\        vec3 L = pointPos[i] - fragPos;
     \\        float d = length(L);
@@ -156,6 +183,12 @@ const fs_es2 =
     \\uniform float shadowBias;
     \\uniform float gammaEnabled;
     \\uniform float shadowStrength;
+    \\uniform float spotEnabled;
+    \\uniform vec3 spotPos;
+    \\uniform vec3 spotDir;
+    \\uniform vec4 spotColor;
+    \\uniform float spotRange;
+    \\uniform vec2 spotAngles;
     \\uniform float specEnabled;
     \\uniform vec3 viewPos;
     \\void main() {
@@ -168,16 +201,37 @@ const fs_es2 =
     \\        spec = pow(max(0.0, dot(normalize(viewPos - fragPos), reflect(-normalize(lightDir), nl))), 16.0);
     \\    }
     \\    float shadow = 1.0;
+    \\    float spotF = 0.0;
+    \\    float spotNdl = 0.0;
+    \\    if (spotEnabled > 0.5) {
+    \\        vec3 L2 = spotPos - fragPos;
+    \\        float d2 = max(length(L2), 0.0001);
+    \\        vec3 Ld2 = L2 / d2;
+    \\        float atten = max(0.0, 1.0 - d2 / spotRange);
+    \\        atten *= atten;
+    \\        float cone = dot(-Ld2, normalize(spotDir));
+    \\        spotNdl = max(dot(nl, Ld2), 0.0);
+    \\        spotF = smoothstep(spotAngles.y, spotAngles.x, cone) * atten * spotNdl;
+    \\    }
     \\    if (shadowEnabled > 0.5) {
     \\        vec4 lw = lightVP * vec4(fragPos, 1.0);
     \\        vec3 sc = lw.xyz / lw.w * 0.5 + 0.5;
     \\        if (sc.x >= 0.0 && sc.x <= 1.0 && sc.y >= 0.0 && sc.y <= 1.0 && sc.z <= 1.0) {
     \\            float depth = texture2D(shadowMap, sc.xy).r;
-    \\            float biasTerm = shadowBias * (1.0 + (1.0 - ndl) * 3.0);
+    \\            float casterNdl = spotEnabled > 0.5 ? spotNdl : ndl;
+    \\            float biasTerm = shadowBias * (1.0 + (1.0 - casterNdl) * 3.0);
     \\            shadow = (sc.z - biasTerm <= depth) ? 1.0 : shadowStrength;
     \\        }
     \\    }
-    \\    vec3 lit = ambient.rgb + lightColor.rgb * (ndl * shadow + spec);
+    \\    vec3 lit;
+    \\    if (spotEnabled > 0.5) {
+    \\        // One caster slot: with a spot caster the shadow belongs to the
+    \\        // spot (the baseline demo's rule); the directional fill has no
+    \\        // shadow map of its own here.
+    \\        lit = ambient.rgb + lightColor.rgb * (ndl + spec) + spotColor.rgb * spotColor.a * spotF * shadow;
+    \\    } else {
+    \\        lit = ambient.rgb + lightColor.rgb * (ndl * shadow + spec);
+    \\    }
     \\    for (int i = 0; i < 4; i++) {
     \\        vec3 L = pointPos[i] - fragPos;
     \\        float d = length(L);
@@ -202,11 +256,17 @@ pub fn setConfig(shader: rl.Shader, cfg: Config) void {
     rl.SetShaderValue(shader, rl.GetShaderLocation(shader, "ambient"), &cfg.ambient, rl.SHADER_UNIFORM_VEC4);
     // Fixed-size uniform arrays: slot count never changes, so programs
     // never recompile for lighting; unused slots keep intensity 0.
+    // pointRange must be non-zero too: with colors zeroed the term adds
+    // nothing, but fragments exactly at pointPos would evaluate d/0 (NaN).
     const pos_loc = rl.GetShaderLocation(shader, "pointPos");
     const color_loc = rl.GetShaderLocation(shader, "pointColor");
+    const range_loc = rl.GetShaderLocation(shader, "pointRange");
     if (pos_loc != -1) rl.SetShaderValueV(shader, pos_loc, &zero_points_pos, rl.SHADER_UNIFORM_VEC3, 4);
     if (color_loc != -1) rl.SetShaderValueV(shader, color_loc, &zero_points_color, rl.SHADER_UNIFORM_VEC4, 4);
+    if (range_loc != -1) rl.SetShaderValue(shader, range_loc, &zero_point_range, rl.SHADER_UNIFORM_FLOAT);
 }
+
+const zero_point_range: f32 = 1000;
 
 const zero_points_pos = [4][3]f32{ .{ 0, 0, 0 }, .{ 0, 0, 0 }, .{ 0, 0, 0 }, .{ 0, 0, 0 } };
 const zero_points_color = [4][4]f32{ .{ 0, 0, 0, 0 }, .{ 0, 0, 0, 0 }, .{ 0, 0, 0, 0 }, .{ 0, 0, 0, 0 } };
@@ -258,6 +318,29 @@ pub fn setShadow(shader: rl.Shader, locs: ShadowLocs, light_vp: rl.Matrix, bias:
 
 pub fn setShadowStrength(shader: rl.Shader, locs: ShadowLocs, strength: f32) void {
     rl.SetShaderValue(shader, locs.strength, &strength, rl.SHADER_UNIFORM_FLOAT);
+}
+
+// The budgeted caster slot as a shadowed spot. The demo must upload
+// this every frame (pos/dir sweep); the shadow compare reuses the same
+// shadowMap/lightVP slots, so the scene casts either a directional or
+// a spot — never both at once.
+pub const Spot = struct {
+    pos: [3]f32,
+    dir: [3]f32, // travel direction (bulb -> target), normalized
+    color: [4]f32, // rgb color, a = intensity
+    range: f32, // squared falloff distance
+    inner_cos: f32,
+    outer_cos: f32,
+};
+
+pub fn setSpot(shader: rl.Shader, spot: Spot) void {
+    rl.SetShaderValue(shader, rl.GetShaderLocation(shader, "spotPos"), &spot.pos, rl.SHADER_UNIFORM_VEC3);
+    rl.SetShaderValue(shader, rl.GetShaderLocation(shader, "spotDir"), &spot.dir, rl.SHADER_UNIFORM_VEC3);
+    rl.SetShaderValue(shader, rl.GetShaderLocation(shader, "spotColor"), &spot.color, rl.SHADER_UNIFORM_VEC4);
+    rl.SetShaderValue(shader, rl.GetShaderLocation(shader, "spotRange"), &spot.range, rl.SHADER_UNIFORM_FLOAT);
+    rl.SetShaderValueV(shader, rl.GetShaderLocation(shader, "spotAngles"), &.{ spot.inner_cos, spot.outer_cos }, rl.SHADER_UNIFORM_VEC2, 1);
+    var on: f32 = 1.0;
+    rl.SetShaderValue(shader, rl.GetShaderLocation(shader, "spotEnabled"), &on, rl.SHADER_UNIFORM_FLOAT);
 }
 
 // Metal glints (the raylib example's specular term). The camera

@@ -785,3 +785,57 @@ Agents read this first; the latest entry is the current truth.
   - Open engine question from the spiral: whether ortho maps in
     gltf-view/shadowmap are also intermittently depth-test-off (the
     fix belongs in Pass.begin either way).
+- Spot-caster resumed from handoff (2026-12-02, user-driven): the
+  validated spot work merged (Caster.kind perspective + fromSpot,
+  lit_shader spot term + setSpot) ALONG WITH the handoff's two fixes
+  (Pass.begin rlEnableDepthTest; fromSpot far = range*2, test updated).
+  shadow-boxes reworked: dark room + faint moonlight fill + ONE warm
+  spot (baseline path/cone/intensity), spot caster + per-frame
+  setShadow/setShadowStrength (setShadow resets the strength slot every
+  call), bias 0.0009 for the perspective map.
+  - User-flagged "shadow clips another object" (polygonal cutouts on
+    box faces facing away from the bulb): the engine's shadow term
+    multiplied the WHOLE lit sum with the spot's depth map, so the
+    faint moonlight fill got shadowed by the spot's frustum garbage.
+    BASELINE RULE now in the shader: with the spot as caster, the
+    shadow multiplies only the spot contribution; the directional fill
+    is unshadowed (the one caster slot can own only one light). Slope
+    bias uses the caster's own angle (casterNdl) instead of the
+    directional's. Directional-caster rigs (gltf-view/shadowmap) keep
+    their exact compare.
+  - User-flagged "spot smaller than in main" + "shadow area smaller
+    than the visible area". ROOT CAUSE IN THE BASELINE ITSELF: its
+    cone edges are @cos(DEGREES) — cos(18 rad)=0.6603, cos(21.8 rad) =
+    -0.9862 (proven by glGetUniformfv readback: the running baseline's
+    spotAngles are (0.6603, -0.9862)) — the cone never cuts, so the
+    approved "wide soft pool" is a near-omni light with radial falloff.
+    My degreesToRadians(18/21.8) narrow cone was mathematically
+    CORRECT but the wrong look. The example now uploads the baseline's
+    effective edges (kept deliberately, with a comment) + range 24:
+    pixel-identical to the baseline at a fixed sweep phase (maxdiff 0,
+    zero differing px). Shadow map frustum widened to 90 deg so most
+    of the wide pool gets real shadows; beyond the frustum the compare
+    is out of the map region (shadowless there, same as baseline's
+    inside-bounds rule) — that is also the honest answer to "objects
+    at the extreme opposite don't cast shadow": rays reaching the pool
+    are all inside the frustum, so nothing outside can shade it.
+  - Bulb marker added to the demo (wire ball at the bulb + aim line to
+    the target, user request) — it became the key instrument: it pins
+    the bulb position the CPU is actually driving.
+  - Latent NaN hazard fixed in lit_shader: setConfig zeroed the point
+    slots but never pointRange; a fragment exactly at pointPos
+    evaluates 0/0 -> NaN into lit for every consumer. setConfig now
+    uploads pointRange=1000 with the zeroed colors.
+  - Debug lessons: GetShaderLocation returns the RAW GL uniform
+    location (glGetUniformfv(program, loc, data) reads it directly);
+    my earlier Shader.locs[slot] indexing was nonsense (printed -1s
+    and cost an hour). Perl single-line subs with inline comments
+    swallowed following code (`// ...);` ate a paren) — use whole-line
+    patterns and always verify the binary timestamp before capturing;
+    the 'tone parity maxdiff 5px' claim earlier in this session was
+    bogus (relative ./zig-out after cd ran the baseline binary twice).
+  - Gates: zig build test, fmt, ReleaseSafe native, scripts/wasm
+    bundles, web console pass (WebGL2/ESSL 3.0 init, no GL error
+    lines). Headless still can't screenshot the canvas (environment
+    noise, recorded before); visual native verification via
+    FABULA_SHOT captures.

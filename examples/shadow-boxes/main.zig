@@ -1,11 +1,10 @@
-// Dark room of boxes under a sweeping light — the shadow-caster demo
-// of the light budget, migrated to the engine primitives
-// (render_shadow.Pass + lit_shader's fixed-slot shadow term).
-// The original hand-rolled FBO/spot shader had displaced, inconsistent
-// shadows (user-verified); the engine pass captures the light VP from
-// the same matrices the depth raster uses, so the map and the compare
-// agree by construction. The old spot cone becomes a sweeping
-// directional caster (the engine shader has no spot slot yet).
+// Dark room of boxes under a moving spotlight — the shadow-caster demo
+// of the light budget on the engine primitives (render_shadow.Pass's
+// perspective spot caster + lit_shader's fixed-slot spot/shadow terms).
+// The engine pass captures the light VP from the same matrices the depth
+// raster uses, so the map and the compare agree by construction. The
+// visual target is the pre-migration baseline: near-black room, faint
+// cool moonlight fill, ONE warm spot pool with cone + distance falloff.
 // Headless verification: FABULA_SHOT=<frames>,<path.png>.
 const std = @import("std");
 const rl = @import("raylib_h");
@@ -44,28 +43,23 @@ const Box = struct {
     pos: [3]f32,
     size: [3]f32,
     yaw: f32,
-    color: rl.Color,
 };
 
 // The room: a ground plane and 12 boxes (same layout as before).
 const boxes = [_]Box{
-    .{ .pos = .{ -3, 1.5, -2 }, .size = .{ 3, 3, 3 }, .yaw = 0.2, .color = .{ .r = 140, .g = 110, .b = 84, .a = 255 } },
-    .{ .pos = .{ 2.5, 1.0, -3.5 }, .size = .{ 2, 2, 2 }, .yaw = 0.5, .color = .{ .r = 120, .g = 100, .b = 90, .a = 255 } },
-    .{ .pos = .{ 4.5, 2.25, 1.5 }, .size = .{ 4.5, 4.5, 4.5 }, .yaw = 0.1, .color = .{ .r = 150, .g = 120, .b = 100, .a = 255 } },
-    .{ .pos = .{ -2, 0.75, 3.0 }, .size = .{ 1.5, 1.5, 1.5 }, .yaw = 0.9, .color = .{ .r = 140, .g = 110, .b = 84, .a = 255 } },
-    .{ .pos = .{ 0.5, 0.5, -5.0 }, .size = .{ 1, 1, 1 }, .yaw = 0.3, .color = .{ .r = 130, .g = 105, .b = 80, .a = 255 } },
-    .{ .pos = .{ -5.5, 1.0, 0.5 }, .size = .{ 2, 2, 2 }, .yaw = 0.7, .color = .{ .r = 145, .g = 115, .b = 90, .a = 255 } },
-    .{ .pos = .{ 1.0, 0.6, 4.5 }, .size = .{ 1.2, 1.2, 1.2 }, .yaw = 1.2, .color = .{ .r = 125, .g = 100, .b = 85, .a = 255 } },
-    .{ .pos = .{ 3.5, 0.9, -0.5 }, .size = .{ 1.8, 1.8, 1.8 }, .yaw = 0.15, .color = .{ .r = 150, .g = 118, .b = 95, .a = 255 } },
-    .{ .pos = .{ -4.5, 2.0, -4.0 }, .size = .{ 4, 4, 4 }, .yaw = 0.45, .color = .{ .r = 135, .g = 108, .b = 82, .a = 255 } },
-    .{ .pos = .{ 5.5, 0.5, 4.5 }, .size = .{ 1, 1, 1 }, .yaw = 0.6, .color = .{ .r = 140, .g = 110, .b = 84, .a = 255 } },
-    .{ .pos = .{ -1.0, 0.4, 6.0 }, .size = .{ 0.8, 0.8, 0.8 }, .yaw = 0.25, .color = .{ .r = 130, .g = 102, .b = 80, .a = 255 } },
-    .{ .pos = .{ 6.0, 0.75, -3.0 }, .size = .{ 1.5, 1.5, 1.5 }, .yaw = 0.85, .color = .{ .r = 148, .g = 116, .b = 92, .a = 255 } },
+    .{ .pos = .{ -3, 1.5, -2 }, .size = .{ 3, 3, 3 }, .yaw = 0.2 },
+    .{ .pos = .{ 2.5, 1.0, -3.5 }, .size = .{ 2, 2, 2 }, .yaw = 0.5 },
+    .{ .pos = .{ 4.5, 2.25, 1.5 }, .size = .{ 4.5, 4.5, 4.5 }, .yaw = 0.1 },
+    .{ .pos = .{ -2, 0.75, 3.0 }, .size = .{ 1.5, 1.5, 1.5 }, .yaw = 0.9 },
+    .{ .pos = .{ 0.5, 0.5, -5.0 }, .size = .{ 1, 1, 1 }, .yaw = 0.3 },
+    .{ .pos = .{ -5.5, 1.0, 0.5 }, .size = .{ 2, 2, 2 }, .yaw = 0.7 },
+    .{ .pos = .{ 1.0, 0.6, 4.5 }, .size = .{ 1.2, 1.2, 1.2 }, .yaw = 1.2 },
+    .{ .pos = .{ 3.5, 0.9, -0.5 }, .size = .{ 1.8, 1.8, 1.8 }, .yaw = 0.15 },
+    .{ .pos = .{ -4.5, 2.0, -4.0 }, .size = .{ 4, 4, 4 }, .yaw = 0.45 },
+    .{ .pos = .{ 5.5, 0.5, 4.5 }, .size = .{ 1, 1, 1 }, .yaw = 0.6 },
+    .{ .pos = .{ -1.0, 0.4, 6.0 }, .size = .{ 0.8, 0.8, 0.8 }, .yaw = 0.25 },
+    .{ .pos = .{ 6.0, 0.75, -3.0 }, .size = .{ 1.5, 1.5, 1.5 }, .yaw = 0.85 },
 };
-
-// Whole-room bounds for the caster frame (generous).
-const bounds_min: [3]f32 = .{ -7, 0, -7 };
-const bounds_max: [3]f32 = .{ 7, 6, 7 };
 
 fn mat(color: rl.Color, shader: rl.Shader) rl.Material {
     var m = rl.LoadMaterialDefault();
@@ -91,16 +85,19 @@ fn run() void {
     const lit = lit_shader.load();
     if (lit.id == 0) @panic("shadow-boxes: shader load failed");
     defer rl.UnloadShader(lit);
+    // Dark room with the baseline's faint cool moonlight as fill; the
+    // directional carries no real light, the spot is the caster.
     const cfg: lit_shader.Config = .{
-        .dir = .{ -0.6, 1.0, -0.6 }, // overwritten per frame by the sweep
-        .light_color = .{ 1.9, 1.6, 1.2, 1.0 }, // bright warm sweep
-        .ambient = .{ 0.018, 0.02, 0.025, 1.0 }, // near-black room
+        .dir = .{ 0.25, 1.0, 0.35 },
+        .light_color = .{ 0.05, 0.055, 0.06, 1.0 },
+        .ambient = .{ 0.045, 0.05, 0.06, 1.0 },
     };
     lit_shader.setConfig(lit, cfg);
     const locs = lit_shader.shadowLocs(lit);
-    const light_dir_loc = rl.GetShaderLocation(lit, "lightDir");
 
-    const shadow_settings = render_shadow.Settings{};
+    // Bias for a perspective spot map (NDc scales hyperbolically): the
+    // base the old demo proved, slope-scaled in the compare.
+    const shadow_settings: render_shadow.Settings = .{ .bias = 0.0009 };
     var pass: ?render_shadow.Pass = null;
     var shadows_enabled = render_shadow.knobEnabled();
     if (shadows_enabled) {
@@ -129,9 +126,15 @@ fn run() void {
     var ground_mesh = rl.GenMeshPlane(30, 30, 1, 1);
     rl.UploadMesh(&ground_mesh, false);
 
-    var ground_mat = mat(.{ .r = 90, .g = 92, .b = 98, .a = 255 }, lit);
+    // Baseline-parity note: the old hand-rolled shader ignored material
+    // colors (lit went straight to the framebuffer), so its pool read
+    // white. The engine shader multiplies albedo, so the ground carries
+    // a bright material color to land the same look.
+    var ground_mat = mat(.{ .r = 236, .g = 238, .b = 242, .a = 255 }, lit);
     var box_mats: [boxes.len]rl.Material = undefined;
-    for (boxes, 0..) |b, i| box_mats[i] = mat(b.color, lit);
+    // The old demo's shader ignored albedo too; warm-white boxes so the
+    // pool light, not the surface tint, dominates like before.
+    for (&box_mats) |*m| m.* = mat(.{ .r = 246, .g = 232, .b = 214, .a = 255 }, lit);
     if (!shadows_enabled) {
         const identity = rl.Matrix{ .m0 = 1, .m5 = 1, .m10 = 1, .m15 = 1 };
         lit_shader.setShadow(lit, locs, identity, 0.0, false);
@@ -160,18 +163,30 @@ fn run() void {
         orbit.zoom(rl.GetMouseWheelMove());
         cam.position = v3of(orbit.position());
 
-        // The light sweeps the room like the old spotlight demo: the
-        // light sits at `sp` (above the room), and the engine wants the
-        // vector TOWARD it (the caster frames from that direction).
+        // The spotlight sweeps the room (old demo's path and cone).
         const t: f32 = @floatCast(rl.GetTime() * 0.55); // old demo sweep speed
-        const sp: [3]f32 = .{ 6.5 * @cos(t), 8.0, 6.5 * @sin(t) };
-        const to_light: [3]f32 = sp;
-        rl.SetShaderValue(lit, light_dir_loc, &to_light, rl.SHADER_UNIFORM_VEC3);
+        const sp: [3]f32 = .{ 6.5 * @cos(t), 7.0, 6.5 * @sin(t) };
+        const l = @sqrt(sp[0] * sp[0] + sp[1] * sp[1] + sp[2] * sp[2]);
+        lit_shader.setSpot(lit, .{
+            .pos = sp,
+            .dir = .{ -sp[0] / l, -sp[1] / l, -sp[2] / l }, // bulb -> center
+            .color = .{ 1.0, 0.9, 0.75, 1.7 },
+            // The baseline demo's effective edges. Its @cos took DEGREES
+            // (cos(18 rad) = 0.66, cos(21.8 rad) = -0.99), which made the
+            // cone never cut: a near-omni light with radial falloff. That
+            // accident is the approved look; wide values kept on purpose.
+            .range = 24.0,
+            .inner_cos = 0.6603,
+            .outer_cos = -0.9862,
+        });
 
         // PASS 1: depth from the light; the VP comes back captured from
         // the same matrices the depth raster uses.
         if (pass) |*p| {
-            const caster = render_shadow.Caster.fromBounds(to_light, bounds_min, bounds_max, shadow_settings);
+            // Map frustum wider than the aim axis covers most of the
+            // pool with real shadows; beyond it the compare sits outside
+            // the map region (shadowless there, like the baseline).
+            const caster = render_shadow.Caster.fromSpot(sp, .{ 0, 0, 0 }, 90.0, 24.0);
             const light_vp = p.begin(caster);
             ground_mat.shader = p.depth_shader;
             rl.DrawMesh(ground_mesh, ground_mat, toRl(rm.MatrixIdentity()));
@@ -184,6 +199,9 @@ fn run() void {
             ground_mat.shader = lit;
             for (&box_mats) |*m| m.shader = lit;
             lit_shader.setShadow(lit, locs, light_vp, shadow_settings.bias, true);
+            // setShadow resets the strength slot; the old demo's shadow
+            // tone (0.1 vs 1.0 lit) must survive the per-frame upload.
+            lit_shader.setShadowStrength(lit, locs, 0.1);
         }
 
         // PASS 2: scene from the camera.
@@ -198,9 +216,13 @@ fn run() void {
             rl.DrawMesh(box_sources[i], box_mats[i], toRl(model));
             stats.recordMesh(@intCast(box_sources[i].triangleCount));
         }
+        // Spotlight position marker: wire ball at the bulb, aim line to
+        // the target (the shader spot term must pool where this lands).
+        rl.DrawSphereWires(v3of(sp), 0.25, 4, 10, rl.MAGENTA);
+        rl.DrawLine3D(v3of(sp), .{ .x = 0, .y = 0, .z = 0 }, rl.MAGENTA);
         rl.EndMode3D();
 
-        rl.DrawText("fabula shadow-boxes: dark room + sweeping light + shadows", 10, 10, 18, rl.SKYBLUE);
+        rl.DrawText("fabula shadow-boxes: dark room + moving spotlight + shadows", 10, 10, 18, rl.SKYBLUE);
         if (envFlag("FABULA_SHADOWDBG") and pass != null) {
             const d = pass.?;
             const map = rl.Texture{ .id = d.depth_tex, .width = d.size, .height = d.size, .mipmaps = 1, .format = 0 };
