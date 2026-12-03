@@ -1187,6 +1187,12 @@ Agents read this first; the latest entry is the current truth.
     CharacterVirtual semantics worth keeping: on_steep_ground is the
     standing-on-too-steep state; walking up steep slopes is refused
     while standing/sliding on them is allowed.
+  - Follow-up (user: "capsule rotates too much when hit"): Jolt's
+    default angular damping is 0.05, so struck props tumble for many
+    seconds (~5-9 rad/s at t=4 s in the probe; friction keeps feeding
+    them). BodyDesc gained optional angular_damping (engine default
+    keeps Jolt's 0.05); the gallery capsule/cylinder get 1.0 and calm
+    in ~2 s in the same probe. Balls keep the default so they roll.
   - Gates: zig build test 210/210 (character suite included), fmt clean,
     ReleaseSafe native (FABULA_SHOT + XTEST walk/jump/push verified),
     scripts/wasm green — the per-ABI mirror asserts compile into the

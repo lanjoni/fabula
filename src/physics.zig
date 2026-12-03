@@ -111,6 +111,9 @@ pub const BodyDesc = struct {
     // default density (1000 kg/m^3), which makes real-scale geometry
     // far too heavy for gameplay push interactions.
     mass: f32 = 0,
+    // Angular damping: Jolt's default 0.05 lets nudged props spin for
+    // ~20 s, which reads as glitchy; gameplay props want ~1.
+    angular_damping: f32 = 0.05,
     // Rotation quaternion (x, y, z, w); upright when default.
     rot: [4]f32 = .{ 0, 0, 0, 1 },
 };
@@ -225,6 +228,7 @@ pub const World = struct {
         settings.object_layer = objectLayerFor(desc.motion);
         settings.friction = desc.friction;
         settings.restitution = desc.restitution;
+        settings.angular_damping = desc.angular_damping;
         settings.rotation = .{ desc.rot[0], desc.rot[1], desc.rot[2], desc.rot[3] };
         if (desc.mass > 0) {
             settings.override_mass_properties = .calc_inertia;

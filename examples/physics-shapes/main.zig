@@ -233,6 +233,7 @@ fn run() !void {
             .pos = .{ 3, 3, 2 },
             .restitution = 0.3,
             .mass = 8,
+            .angular_damping = 1.0,
         });
         try frame.scene.append(allocator, .{ .body = link.body, .kind = .capsule });
     }
@@ -242,6 +243,7 @@ fn run() !void {
             .pos = .{ -3, 4, 2 },
             .restitution = 0.3,
             .mass = 8,
+            .angular_damping = 1.0,
         });
         try frame.scene.append(allocator, .{ .body = link.body, .kind = .cylinder });
     }
@@ -253,7 +255,7 @@ fn run() !void {
         rot: [4]f32 = .{ 0, 0, 0, 1 },
         col: rl.Color = rl.GRAY,
     }{
-        .{ .he = .{ 3, 1, 0.3 }, .pos = .{ 5.6, 1.0, 4.2 } }, // north wall (low)
+        .{ .he = .{ 3, 1, 0.3 }, .pos = .{ 5.6, 1.0, 10 } }, // north wall (low, far)
         .{ .he = .{ 3, 0.25, 2.5 }, .pos = .{ 11.4, 0.80, -3.4 }, .rot = zRot(-20), .col = rl.BROWN },
         .{ .he = .{ 2, 0.25, 2.5 }, .pos = .{ 15.4, 1.75, 0.3 }, .rot = zRot(-60), .col = rl.BROWN },
     };
