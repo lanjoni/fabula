@@ -679,3 +679,19 @@ Agents read this first; the latest entry is the current truth.
   - Gates: tests green, native off-path still pixel-identical to the
     pre-shadow baseline, wasm bundles rebuilt, web (ANGLE GL hardware
     and SwiftShader) shadow-on vs off verified.
+- examples/shadowmap migrated to the engine shadow modules (2026-12-02):
+  the hand-rolled depth FBO, raw GLES3 depth texture, PCF shader and
+  BeginMode3D VP capture are gone — render_shadow.Pass owns the pass
+  and lit_shader's fixed-slot shadow term owns the compare. What
+  carried over: the platform+cube+robot.glb scene, arrow-key light
+  control (travel direction inverted into the engine's to-light
+  convention), the robot texcoord VBO fixup (the engine's own depth
+  shader needs the same texcoords), engine camera, render/stats, and
+  the FABULA_SHADOWS=0 / FABULA_SHOT knobs.
+  Trade-off accepted by the migration: the raylib example's 9-tap PCF
+  and specular gradient do not carry over — the engine lit shader
+  compares single-tap with a slope-scaled 0.4 attenuation and no
+  specular; that is now the engine default lighting identity.
+  Verified: native screenshot (robot+cube shadows), FABULA_SHADOWS=0
+  differs, wasm bundle in headless Chromium (ANGLE hardware) with
+  console state lines and no new GL errors beyond the known ES2 noise.

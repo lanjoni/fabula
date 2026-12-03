@@ -107,11 +107,13 @@ emcc "$TMP/shadow-boxes.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" \
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
 
 "$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
-    --dep raylib_h --dep camera --dep render_stats --dep raymath \
+    --dep raylib_h --dep camera --dep render_stats --dep lit_shader --dep render_shadow \
     -Mroot=examples/shadowmap/main.zig \
     -Mraylib_h=src/raylib_h.zig -Mcamera=src/camera.zig \
     -Mrender_stats=src/render_stats.zig \
-    -Mraymath=src/raymath_h.zig \
+    --dep raylib_h -Mlit_shader=src/lit_shader.zig \
+    --dep raylib_h --dep raymath -Mrender_shadow=src/render_shadow.zig \
+    --dep raylib_h -Mraymath=src/raymath_h.zig \
     -femit-bin="$TMP/shadowmap.o"
 
 emcc "$TMP/shadowmap.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" \

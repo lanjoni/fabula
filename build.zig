@@ -270,8 +270,8 @@ pub fn build(b: *std.Build) void {
     const run_shadow_boxes_step = b.step("run-shadow-boxes", "Run the native spotlight shadow demo");
     run_shadow_boxes_step.dependOn(&shadow_boxes_run.step);
 
-    // Official raylib shadowmap example port: directional light + ortho
-    // shadow map, PCF. Proves the web depth-texture shadow technique.
+    // Official raylib shadowmap example port, migrated to the engine
+    // shadow pass (render_shadow) and lit_shader's shadow term.
     const shadowmap_mod = b.createModule(.{
         .root_source_file = b.path("examples/shadowmap/main.zig"),
         .target = target,
@@ -280,7 +280,9 @@ pub fn build(b: *std.Build) void {
     shadowmap_mod.addImport("raylib_h", raylib_h_mod);
     shadowmap_mod.addImport("camera", camera_mod);
     shadowmap_mod.addImport("render_stats", render_stats_h_mod);
-    shadowmap_mod.addImport("raymath", raymath_h_mod);
+    shadowmap_mod.addImport("lit_shader", lit_shader_h_mod);
+    shadowmap_mod.addImport("render_shadow", render_shadow_h_mod);
+    shadowmap_mod.linkLibrary(raylib_lib);
     shadowmap_mod.linkLibrary(raylib_lib);
     addHostLibPath(shadowmap_mod, target);
     const shadowmap_exe = b.addExecutable(.{
