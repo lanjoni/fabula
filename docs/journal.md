@@ -1214,6 +1214,21 @@ Agents read this first; the latest entry is the current truth.
     pos; driving S shows x 5.0 y 0.80 -> 8.12/1.02 -> 11.65/2.31 ->
     over the top. Lesson: layout probes must drive the same
     camera-relative input the demo uses, not axis-aligned velocities.
+  - Follow-up (user: collision misaligned with the drawn ramp): ROOT
+    CAUSE found and fixed — ecs.toMat emitted ROW-major storage while
+    rlMultMatrixf consumes COLUMN-major, so every pushed body transform
+    applied the TRANSPOSED rotation (tilt inverted, translation fine).
+    Invisible forever: tumbling PRIMITIVE shapes are symmetric and have
+    no chirality; a tilted ramp is the first shape that exposes the
+    sign. Probe quantified both sides (raycast-down plane vs toMat-
+    transformed top-face corners): physics rose east, draw rose west,
+    6 cm apart. Fix: toMat emits true column-major; the toMat 90-degree
+    test now asserts the transformed basis explicitly (X->+Y; a
+    transposed slip maps X->-Y and fails) — the test previously passed
+    under BOTH conventions. Note: raymath Matrix is row-major and
+    rlMultMatrixf column-major; mixing them transposes. Third time this
+    convention trap surfaced (row-major hand-roll -> transposed light
+    VP; debugRow; now toMat).
   - Gates: zig build test 210/210 (character suite included), fmt clean,
     ReleaseSafe native (FABULA_SHOT + XTEST walk/jump/push verified),
     scripts/wasm green — the per-ABI mirror asserts compile into the
