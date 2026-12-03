@@ -75,10 +75,19 @@ const fs_gl33 =
     \\uniform mat4 lightVP;
     \\uniform float shadowEnabled;
     \\uniform float shadowBias;
+    \\uniform float gammaEnabled;
+    \\uniform float shadowStrength;
+    \\uniform float specEnabled;
+    \\uniform vec3 viewPos;
     \\void main() {
     \\    vec4 texelColor = texture(texture0, fragTexCoord);
     \\    if (texelColor.a < 0.01) discard;
-    \\    float ndl = max(dot(normalize(fragNormal), normalize(lightDir)), 0.0);
+    \\    vec3 nl = normalize(fragNormal);
+    \\    float ndl = max(dot(nl, normalize(lightDir)), 0.0);
+    \\    float spec = 0.0;
+    \\    if (specEnabled > 0.5) {
+    \\        spec = pow(max(0.0, dot(normalize(viewPos - fragPos), reflect(-normalize(lightDir), nl))), 16.0);
+    \\    }
     \\    float shadow = 1.0;
     \\    if (shadowEnabled > 0.5) {
     \\        vec4 lw = lightVP * vec4(fragPos, 1.0);
@@ -86,10 +95,10 @@ const fs_gl33 =
     \\        if (sc.x >= 0.0 && sc.x <= 1.0 && sc.y >= 0.0 && sc.y <= 1.0 && sc.z <= 1.0) {
     \\            float depth = texture(shadowMap, sc.xy).r;
     \\            float biasTerm = shadowBias * (1.0 + (1.0 - ndl) * 3.0);
-    \\            shadow = (sc.z - biasTerm <= depth) ? 1.0 : 0.4;
+    \\            shadow = (sc.z - biasTerm <= depth) ? 1.0 : shadowStrength;
     \\        }
     \\    }
-    \\    vec3 lit = ambient.rgb + lightColor.rgb * ndl * shadow;
+    \\    vec3 lit = ambient.rgb + lightColor.rgb * (ndl * shadow + spec);
     \\    for (int i = 0; i < 4; i++) {
     \\        vec3 L = pointPos[i] - fragPos;
     \\        float d = length(L);
@@ -99,6 +108,7 @@ const fs_gl33 =
     \\        lit += pointColor[i].rgb * pointColor[i].a * nl * atten;
     \\    }
     \\    finalColor = texelColor * colDiffuse * fragColor * vec4(lit, 1.0);
+    \\    if (gammaEnabled > 0.5) finalColor = pow(finalColor, vec4(1.0 / 2.2));
     \\}
 ;
 
@@ -144,10 +154,19 @@ const fs_es2 =
     \\uniform mat4 lightVP;
     \\uniform float shadowEnabled;
     \\uniform float shadowBias;
+    \\uniform float gammaEnabled;
+    \\uniform float shadowStrength;
+    \\uniform float specEnabled;
+    \\uniform vec3 viewPos;
     \\void main() {
     \\    vec4 texelColor = texture2D(texture0, fragTexCoord);
     \\    if (texelColor.a < 0.01) discard;
-    \\    float ndl = max(dot(normalize(fragNormal), normalize(lightDir)), 0.0);
+    \\    vec3 nl = normalize(fragNormal);
+    \\    float ndl = max(dot(nl, normalize(lightDir)), 0.0);
+    \\    float spec = 0.0;
+    \\    if (specEnabled > 0.5) {
+    \\        spec = pow(max(0.0, dot(normalize(viewPos - fragPos), reflect(-normalize(lightDir), nl))), 16.0);
+    \\    }
     \\    float shadow = 1.0;
     \\    if (shadowEnabled > 0.5) {
     \\        vec4 lw = lightVP * vec4(fragPos, 1.0);
@@ -155,10 +174,10 @@ const fs_es2 =
     \\        if (sc.x >= 0.0 && sc.x <= 1.0 && sc.y >= 0.0 && sc.y <= 1.0 && sc.z <= 1.0) {
     \\            float depth = texture2D(shadowMap, sc.xy).r;
     \\            float biasTerm = shadowBias * (1.0 + (1.0 - ndl) * 3.0);
-    \\            shadow = (sc.z - biasTerm <= depth) ? 1.0 : 0.4;
+    \\            shadow = (sc.z - biasTerm <= depth) ? 1.0 : shadowStrength;
     \\        }
     \\    }
-    \\    vec3 lit = ambient.rgb + lightColor.rgb * ndl * shadow;
+    \\    vec3 lit = ambient.rgb + lightColor.rgb * (ndl * shadow + spec);
     \\    for (int i = 0; i < 4; i++) {
     \\        vec3 L = pointPos[i] - fragPos;
     \\        float d = length(L);
@@ -168,6 +187,7 @@ const fs_es2 =
     \\        lit += pointColor[i].rgb * pointColor[i].a * nl * atten;
     \\    }
     \\    gl_FragColor = texelColor * colDiffuse * fragColor * vec4(lit, 1.0);
+    \\    if (gammaEnabled > 0.5) gl_FragColor = pow(gl_FragColor, vec4(1.0 / 2.2));
     \\}
 ;
 
@@ -202,6 +222,9 @@ pub const ShadowLocs = struct {
     vp: c_int,
     bias: c_int,
     sampler: c_int,
+    gamma: c_int,
+    strength: c_int,
+    view: c_int,
 };
 
 pub fn shadowLocs(shader: rl.Shader) ShadowLocs {
@@ -210,7 +233,18 @@ pub fn shadowLocs(shader: rl.Shader) ShadowLocs {
         .vp = rl.GetShaderLocation(shader, "lightVP"),
         .bias = rl.GetShaderLocation(shader, "shadowBias"),
         .sampler = rl.GetShaderLocation(shader, "shadowMap"),
+        .gamma = rl.GetShaderLocation(shader, "gammaEnabled"),
+        .strength = rl.GetShaderLocation(shader, "shadowStrength"),
+        .view = rl.GetShaderLocation(shader, "viewPos"),
     };
+}
+
+/// The raylib-example look: gamma-correct output (lifts and warms the
+/// midtones). Default off, so engine consumers keep byte-identical
+/// output; opt in per scene, like the shadow term.
+pub fn setGamma(shader: rl.Shader, locs: ShadowLocs, enabled: bool) void {
+    var on: f32 = if (enabled) 1.0 else 0.0;
+    rl.SetShaderValue(shader, locs.gamma, &on, rl.SHADER_UNIFORM_FLOAT);
 }
 
 pub fn setShadow(shader: rl.Shader, locs: ShadowLocs, light_vp: rl.Matrix, bias: f32, enabled: bool) void {
@@ -218,6 +252,21 @@ pub fn setShadow(shader: rl.Shader, locs: ShadowLocs, light_vp: rl.Matrix, bias:
     rl.SetShaderValue(shader, locs.enabled, &on, rl.SHADER_UNIFORM_FLOAT);
     rl.SetShaderValueMatrix(shader, locs.vp, light_vp);
     rl.SetShaderValue(shader, locs.bias, &bias, rl.SHADER_UNIFORM_FLOAT);
+    const default_strength: f32 = 0.4;
+    rl.SetShaderValue(shader, locs.strength, &default_strength, rl.SHADER_UNIFORM_FLOAT);
+}
+
+pub fn setShadowStrength(shader: rl.Shader, locs: ShadowLocs, strength: f32) void {
+    rl.SetShaderValue(shader, locs.strength, &strength, rl.SHADER_UNIFORM_FLOAT);
+}
+
+// Metal glints (the raylib example's specular term). The camera
+// position feeds it every frame while enabled.
+pub fn setSpecular(shader: rl.Shader, locs: ShadowLocs, view_pos: rl.Vector3) void {
+    var on: f32 = 1.0;
+    if (locs.view != -1) rl.SetShaderValue(shader, locs.view, &view_pos, rl.SHADER_UNIFORM_VEC3);
+    const spec_loc = rl.GetShaderLocation(shader, "specEnabled");
+    rl.SetShaderValue(shader, spec_loc, &on, rl.SHADER_UNIFORM_FLOAT);
 }
 
 pub fn setPoints(shader: rl.Shader, points: []const Point, range: f32) void {

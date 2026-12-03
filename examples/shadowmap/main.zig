@@ -132,6 +132,8 @@ fn run() void {
     };
     lit_shader.setConfig(lit, cfg);
     const locs = lit_shader.shadowLocs(lit);
+    lit_shader.setGamma(lit, locs, true); // the original's warm/bright tone
+    lit_shader.setShadowStrength(lit, locs, 0.25); // darker than default
     const light_dir_loc = rl.GetShaderLocation(lit, "lightDir");
 
     const shadow_settings = render_shadow.Settings{};
@@ -203,6 +205,7 @@ fn run() void {
         if (rl.IsKeyDown(rl.KEY_UP) and travel[2] < 0.6) travel[2] += key_speed * dt;
         if (rl.IsKeyDown(rl.KEY_DOWN) and travel[2] > -0.6) travel[2] -= key_speed * dt;
         travel = norm(travel);
+        lit_shader.setSpecular(lit, locs, cam.position); // camera-orbit glints
         orbit.yaw += 0.5 * dt; // raylib CAMERA_ORBITAL auto-orbit speed
         orbit.zoom(rl.GetMouseWheelMove());
         cam.position = v3of(orbit.position());

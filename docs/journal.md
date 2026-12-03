@@ -721,3 +721,16 @@ Agents read this first; the latest entry is the current truth.
   against the pre-migration build with injected XTEST key presses
   (python-xlib): same swing per second, same direction; baseline built
   from a git worktree at the pre-migration commit.
+- Tone parity round on the shadowmap example (user feedback: warmer
+  original, then too bright shadow tone wanted darker, then metal
+  missing). Three fixed-slot additions to lit_shader, matching the
+  shadow term's established pattern (always-present uniforms, no
+  recompiles, off by default so other consumers stay byte-identical —
+  verified vs prior screenshots):
+  - gammaEnabled: output pow(1/2.2), the raylib-example look; shadowmap
+    opts in.
+  - shadowStrength: shadow attenuation, default 0.4; shadowmap sets
+    0.25 ("a bit darker").
+  - specEnabled + viewPos: the example's specular term (metal glints on
+    the robot; kept unshadowed like the original, where glints survive
+    in shadow). Camera position uploads per frame while enabled.
