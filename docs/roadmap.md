@@ -102,8 +102,14 @@ scenes see zero behavior or frame-cost change until a scene opts in:
       init/world/120 steps, box settles on the floor). wasm ABI findings
       (em_alloc 16-byte alignment, Jolt stack size, wasm32 mirror drift)
       in docs/journal.md
-- Raycast, character controller
-- Determinism notes documented (fixed timestep)
+- [x] Raycast: `World.raycast(from, to)` -> body/pos/normal/fraction
+      (narrow-phase query, COM-relative world-space surface normal);
+      demo-verified with injected clicks (2026-12-03; `src/physics.zig`,
+      host `examples/physics-shapes`)
+- Character controller (blocked on the wasm32 CharacterSettings
+      mirror rework, see journal 2026-12-03)
+- [x] Determinism notes documented (fixed timestep; architecture.md
+      Game loop section, 2026-12-03)
 
 ## Phase 3 — Navigation (5–8 sessions)
 

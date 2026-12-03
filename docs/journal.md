@@ -1067,3 +1067,50 @@ Agents read this first; the latest entry is the current truth.
   amortized ~1 step per 130 uncapped frames. Caveat: uncapped makes
   the fixed 1/60 sim slow-motion (sim ~1.5 s at the 3000-frame exit),
   so this measures the render path, not worst-case contact load.
+- Phase 2 session 2 (2026-12-03) — engine raycast (the phys/raycast
+  seam) + determinism notes; cfuns stay deferred to the Janet layer
+  (same policy as camera).
+  - `src/physics.zig`: `World.raycast(from, to)` — narrow-phase
+    `NarrowPhaseQuery.castRay` (the locked query variant; queries run
+    outside the update loop, safe between steps) returning first hit as
+    `RaycastHit { body, pos, normal, fraction }` with pos =
+    from + dir*fraction. The normal needs the body: BodyLockRead over
+    the hit body, then Body::GetWorldSpaceSurfaceNormal math replicated
+    Zig-side (zjolt does not wrap that fn) — local point is
+    center-of-mass-relative (Body.position IS the COM world position)
+    rotated back by the body quaternion, shape normal rotated back to
+    world and normalized; quat helpers (Jolt convention x,y,z,w) live in
+    physics.zig. Tests: sphere-top first hit (fraction 0.3, pos, +Y
+    normal), floor hit past the sphere, upward miss.
+  - `examples/physics-shapes`: left-click now aims through the physics
+    world — GetScreenToWorldRay's ray (200 m) goes to World.raycast;
+    hit.pos becomes the launch target and a magenta wire marker is
+    drawn at the aim point; no-hit fallback unchanged (floor-plane
+    intersection, 30 m above horizon). Native printf per click proves
+    the chain end to end: box-top hit (normal +Y) and floor hit (y=0)
+    via python-xlib XTEST clicks. Screenshot shows the aim markers and
+    both spawned balls (97 bodies).
+  - i3/Xlib gotcha worth keeping: translate_coords(root) returned a
+    NEGATED position for the GLFW window (-800,-500 vs i3's rect
+    798,498); click-verification scripts should take window geometry
+    from `i3-msg -t get_tree`.
+  - Determinism notes documented in architecture.md (Game loop
+    section): single-threaded Jolt, fixed 1/60 + max-5 catch-up, excess
+    delta dropped, hidden-window skip, queries outside the step loop.
+  - `zig build test` flaked once into a silent exit-1 run during
+    development (no failure text); not reproducible in 20+ runs after.
+    Note: the build runner always prints a `failed command:` stderr
+    line in GREEN runs too (present on main) — it is noise; the real
+    failure signal is exit code 1 with
+    "error: the following build command failed".
+  - Gates: zig build test 209/209 (raycast suite included), fmt clean,
+    ReleaseSafe native + FABULA_SHOT verified, scripts/wasm green
+    (physics bundle ~1.5 MB, raycast rides in-bundle), headless
+    Chromium console pass over http:// (file:// CORS blocks the wasm
+    fetch — serve the bundle): raylib init + WebGL2 device + loop
+    frames with only the known cosmetic ES2 vertexAttribPointer noise;
+    chromium launched again this session (last session's SIGKILL
+    mystery gone). Web raycast mirror note: zphysics.zig's comptime
+    size/offset asserts for the RayCast/RRayCast/RayCastResult mirrors
+    run during the wasm bundle compile, so the wasm32 layout is proven
+    by building, and the same bundle ships the raycast.

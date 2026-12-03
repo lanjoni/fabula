@@ -103,6 +103,7 @@ const Frame = struct {
     frames: usize = 0,
     shot: ?Shot,
     exit: bool = false,
+    aim: ?[3]f32 = null,
 };
 
 var frame_state: ?*Frame = null;
@@ -275,19 +276,38 @@ fn frameStep() callconv(.c) void {
     if (!rl.IsWindowHidden()) f.accumulator += dt;
 
     // Left-click: shoot from the camera toward where the cursor
-    // points — the mouse ray intersected with the floor plane (y = 0);
-    // above the horizon aims 30 m along the ray. Orbiting is on
-    // right-drag.
+    // points. The engine raycast (phys/raycast seam) finds the target:
+    // the first body along the screen ray; when nothing is hit, the
+    // mouse ray intersected with the floor plane (y = 0), and above the
+    // horizon aims 30 m along the ray. Orbiting is on right-drag.
     if (rl.IsMouseButtonPressed(rl.MOUSE_BUTTON_LEFT)) {
         const ray = rl.GetScreenToWorldRay(rl.GetMousePosition(), f.cam);
         const from = [3]f32{ ray.position.x, ray.position.y, ray.position.z };
         const rdir = [3]f32{ ray.direction.x, ray.direction.y, ray.direction.z };
+        const to = [3]f32{ from[0] + rdir[0] * 200, from[1] + rdir[1] * 200, from[2] + rdir[2] * 200 };
         var target: [3]f32 = undefined;
-        if (rdir[1] < -0.001) {
-            const t = -from[1] / rdir[1];
-            target = .{ from[0] + rdir[0] * t, 0, from[2] + rdir[2] * t };
+        if (f.world.raycast(from, to)) |hit| {
+            target = hit.pos;
+            f.aim = hit.pos;
+            if (!is_web) _ = printf(
+                "aim hit: body %u pos (%.1f, %.1f, %.1f) normal (%.2f, %.2f, %.2f) fraction %.3f\n",
+                @as(u32, @intFromEnum(hit.body)),
+                hit.pos[0],
+                hit.pos[1],
+                hit.pos[2],
+                hit.normal[0],
+                hit.normal[1],
+                hit.normal[2],
+                hit.fraction,
+            );
         } else {
-            target = .{ from[0] + rdir[0] * 30, from[1] + rdir[1] * 30, from[2] + rdir[2] * 30 };
+            if (rdir[1] < -0.001) {
+                const t = -from[1] / rdir[1];
+                target = .{ from[0] + rdir[0] * t, 0, from[2] + rdir[2] * t };
+            } else {
+                target = .{ from[0] + rdir[0] * 30, from[1] + rdir[1] * 30, from[2] + rdir[2] * 30 };
+            }
+            f.aim = target;
         }
         var dir = [3]f32{ target[0] - from[0], target[1] - from[1], target[2] - from[2] };
         const len = @sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
@@ -333,6 +353,11 @@ fn frameStep() callconv(.c) void {
 
     rl.BeginMode3D(f.cam);
     rl.DrawGrid(40, 1.0);
+
+    // Aim marker: where the last left-click's raycast/fallback aimed.
+    if (f.aim) |p| {
+        rl.DrawSphereWires(v3(p), 0.35, 4, 8, rl.MAGENTA);
+    }
 
     // Each scene item draws from its synced ECS transform; a local
     // matrix (column-major, raylib layout) orients the primitives.
