@@ -145,6 +145,8 @@ fn run() void {
 
     var orbit = camera_mod.Orbit{};
     orbit.frame(.{ 0, 2, 0 }, 22.0);
+    orbit.pitch = 1.29; // top-down view for shadow inspection
+    orbit.yaw = 0.7;
     var cam = rl.Camera{
         .position = v3of(orbit.position()),
         .target = .{ .x = 0, .y = 2, .z = 0 },
@@ -183,10 +185,11 @@ fn run() void {
         // PASS 1: depth from the light; the VP comes back captured from
         // the same matrices the depth raster uses.
         if (pass) |*p| {
-            // Map frustum wider than the aim axis covers most of the
-            // pool with real shadows; beyond it the compare sits outside
-            // the map region (shadowless there, like the baseline).
-            const caster = render_shadow.Caster.fromSpot(sp, .{ 0, 0, 0 }, 90.0, 24.0);
+            // The approved pool is effectively omni, so the map raster
+            // aims straight down at the bulb's ground point with a wide
+            // frustum: the whole plane stays inside the compare's bounds
+            // and shadows survive behind the bulb too.
+            const caster = render_shadow.Caster.fromSpot(sp, .{ sp[0], 0, sp[2] }, 150.0, 24.0);
             const light_vp = p.begin(caster);
             ground_mat.shader = p.depth_shader;
             rl.DrawMesh(ground_mesh, ground_mat, toRl(rm.MatrixIdentity()));

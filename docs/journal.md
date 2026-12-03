@@ -839,3 +839,16 @@ Agents read this first; the latest entry is the current truth.
     lines). Headless still can't screenshot the canvas (environment
     noise, recorded before); visual native verification via
     FABULA_SHOT captures.
+- Follow-up (user-flagged, "shadows behind the bulb are cut off"):
+  with the near-omni pool, a 120 deg frustum aimed at the origin left
+  the ground strip behind the bulb outside the map (shadow compare
+  out of bounds -> shadowless, visible as a straight cut). The demo
+  now aims the raster camera STRAIGHT DOWN at the bulb's ground point
+  with 150 deg (fromSpot(sp, {sp.x,0,sp.z}, 150, 24)): the whole 30x30
+  plane stays inside the compare's bounds for any bulb position, and
+  the light uniforms are untouched, so the pool tone is unchanged.
+  Verified top-down (orbit.pitch=1.29 in the demo; the user asked for
+  the top camera) at frames 300/540/780: no straight cuts, shadows
+  taper to the plane edges, no acne at the fringes. Same single-map
+  idea to keep when a game scene needs full coverage: aim down, not
+  along the light axis, whenever the approved look is omni-ish.
