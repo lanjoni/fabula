@@ -71,11 +71,25 @@ const fs_gl33 =
     \\uniform vec3 pointPos[4];
     \\uniform vec4 pointColor[4];
     \\uniform float pointRange;
+    \\uniform sampler2D shadowMap;
+    \\uniform mat4 lightVP;
+    \\uniform float shadowEnabled;
+    \\uniform float shadowBias;
     \\void main() {
     \\    vec4 texelColor = texture(texture0, fragTexCoord);
     \\    if (texelColor.a < 0.01) discard;
     \\    float ndl = max(dot(normalize(fragNormal), normalize(lightDir)), 0.0);
-    \\    vec3 lit = ambient.rgb + lightColor.rgb * ndl;
+    \\    float shadow = 1.0;
+    \\    if (shadowEnabled > 0.5) {
+    \\        vec4 lw = lightVP * vec4(fragPos, 1.0);
+    \\        vec3 sc = lw.xyz / lw.w * 0.5 + 0.5;
+    \\        if (sc.x >= 0.0 && sc.x <= 1.0 && sc.y >= 0.0 && sc.y <= 1.0 && sc.z <= 1.0) {
+    \\            float depth = texture(shadowMap, sc.xy).r;
+    \\            float biasTerm = shadowBias * (1.0 + (1.0 - ndl) * 3.0);
+    \\            shadow = (sc.z - biasTerm <= depth) ? 1.0 : 0.4;
+    \\        }
+    \\    }
+    \\    vec3 lit = ambient.rgb + lightColor.rgb * ndl * shadow;
     \\    for (int i = 0; i < 4; i++) {
     \\        vec3 L = pointPos[i] - fragPos;
     \\        float d = length(L);
@@ -126,11 +140,25 @@ const fs_es2 =
     \\uniform vec3 pointPos[4];
     \\uniform vec4 pointColor[4];
     \\uniform float pointRange;
+    \\uniform sampler2D shadowMap;
+    \\uniform mat4 lightVP;
+    \\uniform float shadowEnabled;
+    \\uniform float shadowBias;
     \\void main() {
     \\    vec4 texelColor = texture2D(texture0, fragTexCoord);
     \\    if (texelColor.a < 0.01) discard;
     \\    float ndl = max(dot(normalize(fragNormal), normalize(lightDir)), 0.0);
-    \\    vec3 lit = ambient.rgb + lightColor.rgb * ndl;
+    \\    float shadow = 1.0;
+    \\    if (shadowEnabled > 0.5) {
+    \\        vec4 lw = lightVP * vec4(fragPos, 1.0);
+    \\        vec3 sc = lw.xyz / lw.w * 0.5 + 0.5;
+    \\        if (sc.x >= 0.0 && sc.x <= 1.0 && sc.y >= 0.0 && sc.y <= 1.0 && sc.z <= 1.0) {
+    \\            float depth = texture2D(shadowMap, sc.xy).r;
+    \\            float biasTerm = shadowBias * (1.0 + (1.0 - ndl) * 3.0);
+    \\            shadow = (sc.z - biasTerm <= depth) ? 1.0 : 0.4;
+    \\        }
+    \\    }
+    \\    vec3 lit = ambient.rgb + lightColor.rgb * ndl * shadow;
     \\    for (int i = 0; i < 4; i++) {
     \\        vec3 L = pointPos[i] - fragPos;
     \\        float d = length(L);
@@ -165,6 +193,33 @@ const zero_points_color = [4][4]f32{ .{ 0, 0, 0, 0 }, .{ 0, 0, 0, 0 }, .{ 0, 0, 
 
 // Per-frame light updates (e.g. moving lights) reuse the same locations.
 // range: world-space falloff distance, squared smooth falloff.
+// Fixed-slot shadow term: the uniforms above always exist (no shader
+// recompiles), the pass only writes shadowEnabled/lightVP/bias, and
+// shadowEnabled=0 evaluates to lit — identical output and frame cost to
+// the pre-shadow shader. The depth map itself is bound by render_shadow.
+pub const ShadowLocs = struct {
+    enabled: c_int,
+    vp: c_int,
+    bias: c_int,
+    sampler: c_int,
+};
+
+pub fn shadowLocs(shader: rl.Shader) ShadowLocs {
+    return .{
+        .enabled = rl.GetShaderLocation(shader, "shadowEnabled"),
+        .vp = rl.GetShaderLocation(shader, "lightVP"),
+        .bias = rl.GetShaderLocation(shader, "shadowBias"),
+        .sampler = rl.GetShaderLocation(shader, "shadowMap"),
+    };
+}
+
+pub fn setShadow(shader: rl.Shader, locs: ShadowLocs, light_vp: rl.Matrix, bias: f32, enabled: bool) void {
+    var on: f32 = if (enabled) 1.0 else 0.0;
+    rl.SetShaderValue(shader, locs.enabled, &on, rl.SHADER_UNIFORM_FLOAT);
+    rl.SetShaderValueMatrix(shader, locs.vp, light_vp);
+    rl.SetShaderValue(shader, locs.bias, &bias, rl.SHADER_UNIFORM_FLOAT);
+}
+
 pub fn setPoints(shader: rl.Shader, points: []const Point, range: f32) void {
     var pos: [4][3]f32 = zero_points_pos;
     var color: [4][4]f32 = zero_points_color;

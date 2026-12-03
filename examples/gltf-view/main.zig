@@ -9,6 +9,7 @@ const rl = @import("raylib_h");
 const lit_shader = @import("lit_shader");
 const render_stats = @import("render_stats");
 const lighting = @import("lighting");
+const render_shadow = @import("render_shadow");
 
 extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
 
@@ -172,8 +173,9 @@ fn run() !void {
     rl.SetTargetFPS(targetFps());
 
     // Light budget policy (architecture.md): one shadow-casting
-    // directional by default; ambient is free. Shadow-map rasterization
-    // lands with the engine render system; the budget is tracked now.
+    // directional by default; ambient is free. The budget's caster slot
+    // drives the render pass here (render_shadow): one directional +
+    // ambient scene cost, alpha-discard depth to keep foliage shadows.
     var rig = lighting.Rig{};
     if (rig.add(.{ .kind = .directional, .casts_shadow = true }).warning) |w| {
         if (!@import("builtin").cpu.arch.isWasm()) std.debug.print("light budget: {s}\n", .{@tagName(w)});
@@ -198,6 +200,18 @@ fn run() !void {
     }
     stats.setMeshes(@intCast(model.meshCount));
 
+    // Shadow pass: the rig's flagged caster runs it; FABULA_SHADOWS=0
+    // (or an FBO failure, which degrades gracefully) leaves shadowEnabled
+    // at 0 — identical output and frame cost to the shadowless shader.
+    const shadow_settings = render_shadow.Settings{};
+    var shadow_pass: ?render_shadow.Pass = null;
+    var shadows_enabled = render_shadow.knobEnabled();
+    if (shadows_enabled) {
+        shadow_pass = render_shadow.Pass.init(shadow_settings) catch null;
+        if (shadow_pass == null) shadows_enabled = false;
+    }
+    defer if (shadow_pass) |*p| p.deinit();
+
     // Frame the whole scene: merge per-mesh bounds, orbit around the center.
     var min = rl.Vector3{ .x = std.math.floatMax(f32), .y = std.math.floatMax(f32), .z = std.math.floatMax(f32) };
     var max = rl.Vector3{ .x = -std.math.floatMax(f32), .y = -std.math.floatMax(f32), .z = -std.math.floatMax(f32) };
@@ -216,6 +230,15 @@ fn run() !void {
         .z = (min.z + max.z) / 2.0,
     };
     const size = @max(@max(max.x - min.x, max.y - min.y), max.z - min.z);
+
+    // Static directional caster: one light frame for the whole scene.
+    const caster = render_shadow.Caster.fromBounds(lit_shader.default_config.dir, f3(min), f3(max), shadow_settings);
+    const shadow_locs = lit_shader.shadowLocs(lit);
+    if (!shadows_enabled) {
+        const identity = rl.Matrix{ .m0 = 1, .m5 = 1, .m10 = 1, .m15 = 1 };
+        lit_shader.setShadow(lit, shadow_locs, identity, 0.0, false);
+    }
+    var shadow_set = !shadows_enabled;
 
     var orbit = @import("camera").Orbit{};
     orbit.frame(f3(center), size);
@@ -245,12 +268,41 @@ fn run() !void {
 
         // glTF doubleSided materials are not tracked per-mesh in raylib;
         // mirrored leaf quads (CW winding) vanish under backface culling.
+        // The shadow pass keeps culling off too: those same quads must
+        // write depth for the canopy to self-shadow correctly.
         rlDisableBackfaceCulling();
+
+        // PASS 1: depth from the light, alpha-discard semantics kept.
+        // Draws are engine-internal, so render/stats keeps counting the
+        // scene pass only.
+        if (shadow_pass) |*pass| {
+            var swi: usize = 0;
+            while (swi < @as(usize, @intCast(model.materialCount))) : (swi += 1) {
+                model.materials[swi].shader = pass.depth_shader;
+            }
+            const light_vp = pass.begin(caster);
+            const pass_ident = rl.Matrix{ .m0 = 1, .m5 = 1, .m10 = 1, .m15 = 1 };
+            var psi: usize = 0;
+            while (psi < @as(usize, @intCast(model.meshCount))) : (psi += 1) {
+                rl.DrawMesh(model.meshes[psi], model.materials[@intCast(model.meshMaterial[psi])], pass_ident);
+            }
+            pass.end();
+            var rwi: usize = 0;
+            while (rwi < @as(usize, @intCast(model.materialCount))) : (rwi += 1) {
+                model.materials[rwi].shader = lit;
+            }
+            if (!shadow_set) {
+                lit_shader.setShadow(lit, shadow_locs, light_vp, shadow_settings.bias, true);
+                shadow_set = true;
+            }
+        }
+
         rl.BeginMode3D(camera);
         // DrawModel expands to one DrawMesh per mesh; expand it here to
         // feed render/stats per draw (the grid is debug geometry, not
         // counted).
         const ident = rl.Matrix{ .m0 = 1, .m5 = 1, .m10 = 1, .m15 = 1 };
+        if (shadow_pass) |*pass| pass.bindSampler(lit, shadow_locs.sampler);
         var smi: usize = 0;
         while (smi < @as(usize, @intCast(model.meshCount))) : (smi += 1) {
             const mat = model.materials[@intCast(model.meshMaterial[smi])];

@@ -586,3 +586,65 @@ Agents read this first; the latest entry is the current truth.
     Lesson: when comparing captures, both binaries must be at the same
     orbit phase — the auto-orbit makes lighting a function of capture
     time.
+- Phase 1 (2026-12-02) — shadow rendering closed: the de-risking spike
+  (option A) and engine adoption in one milestone, in
+  `src/render_shadow.zig` + a fixed-slot shadow term in
+  `src/lit_shader.zig`; host example gltf-view.
+  - `render_shadow.Pass`: depth-only FBO from the light, raw GLES3 depth
+    texture on BOTH platforms (DEPTH_COMPONENT24 is core on WebGL2 and
+    GL 3.3 — one path, no renderbuffer fallback dance), and a depth
+    shader that keeps the lit shader's alpha-discard (cutoff 0.01).
+    `Caster.fromBounds` frames an axis-aligned scene: light at
+    target + dir * 2.5*size (dir = TO-light vector, see polarity lesson),
+    square ortho with fovy = size * margin (2.0 covers the 0.87*size
+    half-diagonal), near/far tightened to l +- half via
+    rlSetMatrixProjection. The light VP is captured from the matrices
+    BeginMode3D installed, with the projection override applied first —
+    the shadowmap session's aspect lesson generalized to ortho.
+  - POLARITY gotcha worth keeping: lit_shader's `lightDir` is a to-light
+    vector (Phong-style, the tuned three.js comparison), so the light
+    camera sits at target + dir*dist and looks back along -dir. The
+    first iteration placed it at target - dir*dist; A/B diff showed the
+    pass shadowed exactly the LIT faces (lit-side normals point at the
+    map's camera, so the map's occluders were the backfaces of lit
+    geometry). The diff shape (whole lit regions dark = polarity flip)
+    is a fast diagnostic.
+  - Spike proof (the roadmap's one wrinkle): with the depth-pass cutoff
+    at 0.0 (no discard → transparent canopy texels write depth) the
+    diff vs the correct build clusters exactly across the canopies;
+    with cutoff 1.1 (everything discarded) the map empties and shadows
+    vanish. Transparent texels must discard in the shadow pass, and a
+    dappled canopy shadow on the grass is visible in the correct build.
+  - Zero-cost off-path: FABULA_SHADOWS=0 skips the pass entirely and
+    leaves shadowEnabled = 0 in the fixed-slot uniforms (set once at
+    startup with an identity VP). Verified pixel-identical to the
+    pre-shadow baseline screenshot apart from the FPS-label rows
+    (python pixel diff: only rows 50-61 differ). ReleaseSafe uncapped
+    A/B on the iGPU: ~0.40 ms/frame both ways — oscillation noise is
+    bigger than the pass cost at this scene size.
+  - An FBO failure degrades to shadowless (shadow-boxes' web fallback
+    policy) instead of failing the app: Pass.init errors and the
+    example clears shadows_enabled.
+  - Wasm: same raw-GLES3 depth texture path on WebGL2; bundles rebuilt
+    (gltf-view bundle 4553 B html + 771402 B wasm, budget fine).
+    Headless verification notes: this chromium's window init FAILS
+    under --disable-gpu/--use-gl=swiftshader combos ("GLFW: Failed to
+    initialize Window") but works with --use-angle=swiftshader (WebGL
+    2.0 context, SwiftShader). The runtime knob is read via
+    getenv/Module.ENV, so the page bakes FABULA_SHADOWS=0 by injecting
+    Module.ENV (verified: baked page matches the native off screenshot
+    to AA noise) — that is the "baked at build time" web knob; minshell
+    leaves it unset (shadows on).
+  - Cosmetic/anomalous: one run (of ~10 identical) logged a single
+    "WebGL: INVALID_ENUM: texParameter" console warning; a byte-equal
+    rebuild did not reproduce it and the same four calls replayed in
+    plain JS are silent, so it reads as headless-environment timing
+    noise — no GL errors follow and rendering is correct. Worth
+    rechecking in the raylib-upgrade session if it reappears.
+  - Engine/protocol split kept: the per-light cast_shadows flag exists
+    engine-side (lighting.Rig.Light, default off per roadmap); no
+    render/light cfuns were added — script-visible light control waits
+    for the human's protocol sign-off (same policy as camera).
+  - Gates: zig build test 205/205 (2 new: caster framing, knob parse),
+    fmt clean, ReleaseSafe native, wasm bundles, web screenshots
+    verified (shadow-on matches native; baked off matches native off).
