@@ -246,8 +246,8 @@ pub fn build(b: *std.Build) void {
     const run_batch_view_step = b.step("run-batch-view", "Run the native batching demo");
     run_batch_view_step.dependOn(&batch_view_run.step);
 
-    // Phase 1 follow-up: real shadow mapping (dark room of boxes under a
-    // moving spotlight with one shadow map).
+    // Phase 1 follow-up: dark room of boxes under a sweeping light —
+    // migrated to the engine shadow pass (render_shadow + lit_shader).
     const shadow_boxes_mod = b.createModule(.{
         .root_source_file = b.path("examples/shadow-boxes/main.zig"),
         .target = target,
@@ -258,6 +258,8 @@ pub fn build(b: *std.Build) void {
     shadow_boxes_mod.addImport("render_stats", render_stats_h_mod);
     shadow_boxes_mod.addImport("em_alloc", em_alloc_h_mod);
     shadow_boxes_mod.addImport("raymath", raymath_h_mod);
+    shadow_boxes_mod.addImport("lit_shader", lit_shader_h_mod);
+    shadow_boxes_mod.addImport("render_shadow", render_shadow_h_mod);
     shadow_boxes_mod.linkLibrary(raylib_lib);
     addHostLibPath(shadow_boxes_mod, target);
     const shadow_boxes_exe = b.addExecutable(.{

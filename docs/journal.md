@@ -734,3 +734,27 @@ Agents read this first; the latest entry is the current truth.
   - specEnabled + viewPos: the example's specular term (metal glints on
     the robot; kept unshadowed like the original, where glints survive
     in shadow). Camera position uploads per frame while enabled.
+- examples/shadow-boxes migrated to the engine shadow primitives
+  (user challenge: wonky shadows even pre-PR). The hand-rolled
+  FBO + raw-GL spot shader is gone; render_shadow.Pass + lit_shader's
+  shadow term own it now. The spot cone became a sweeping directional
+  caster (the engine shader has no spot slot yet); light tuning per
+  user asks: ambient 0.018-0.025 (near black), warm light intensity
+  1.9/1.6/1.2, sweep speed restored to the old demo's 0.55 rad/s (the
+  0.25 start read as a slow global "brighter and brighter" drift).
+  Diagnostics earned (worth keeping):
+  - The CPU consistency probe MUST use the column-major acting element
+    (i,j) = stored m[j*4+i]; my transposed probe produced garbage that
+    sent the session down a stale-map goose chase. Probe results with
+    the correct math: raster projection = our ortho exactly
+    (m10=-0.071, m14=-2.5), box top sc.z 0.357 vs stored 0.3568
+    (self-consistent = lit), ground center sc.z 0.583 vs stored 0.376
+    (occluder = box) — shadows render correctly; at 51° elevation they
+    are short (0.8x box height) and often hidden behind the box stacks,
+    which made phases look shadowless.
+  - printf under output redirection is block-buffered; debug probes
+    during headless runs need stdbuf -o0 or stderr.
+  - scripts/wasm: -M module names are per-compilation global; declaring
+    -Mraymath once per build-obj (root and render_shadow share it via
+    --dep).
+  FABULA_SHADOWDBG depth-map overlay ported here from gltf-view.
