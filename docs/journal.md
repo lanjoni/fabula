@@ -758,3 +758,30 @@ Agents read this first; the latest entry is the current truth.
     -Mraymath once per build-obj (root and render_shadow share it via
     --dep).
   FABULA_SHADOWDBG depth-map overlay ported here from gltf-view.
+- Session revert point (user request, before starting a fresh context):
+  HEAD rewound to 40edda7e (shadow-boxes on the engine pass, directional
+  caster + sweeping light). The uncommitted spot-caster debugging spiral
+  was discarded; its committed state survives on branch
+  `spot-caster-wip` (d5fc5e6b: Caster.fromSpot perspective projection +
+  lit_shader spot term + specEnabled declaration + shadow-boxes spot
+  demo). Handoff for the next session on the spot work:
+  - TWO REAL BUGS were found and validated, NOT yet in main: (1)
+    `Pass.begin` must call rlEnableDepthTest() — the 2D path leaves
+    depth testing off between frames, so the depth pass rasterized
+    last-draw-wins garbage (probe: DEPTH_TEST=0 during pass 1) and the
+    map disagreed with the compare; (2) `Caster.fromSpot` far must
+    exceed the lit range generously (range*2) — at range*1.2 the map's
+    ground portion clipped (white hole in the map dump beyond far).
+  - The rest of the spiral was instrument noise: a CPU consistency
+    probe MUST use the column-major acting element (i,j) = m[j*4+i]
+    (the transposed variant produced garbage that faked a stale-map
+    diagnosis); debugRow had a buffer-size bug (128 floats into [16]);
+    printf under redirection is block-buffered (use stdbuf -o0).
+  - Visual target for shadow-boxes per the user: baseline
+    (pre-migration) look — near-black room, faint cool moonlight fill,
+    ONE warm spot pool with distance falloff + real shadows. The old
+    demo's shader wrote lit without material albedo; engine shader
+    multiplies albedo, so match with bright ground material.
+  - Open engine question from the spiral: whether ortho maps in
+    gltf-view/shadowmap are also intermittently depth-test-off (the
+    fix belongs in Pass.begin either way).
