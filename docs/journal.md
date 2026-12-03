@@ -1057,3 +1057,13 @@ Agents read this first; the latest entry is the current truth.
   from batch-view: never copy structs with owning pointers; and CHECK
   the screenshot pixels, not its byte diff — the empty-scene gate
   passed byte-diff by luck.
+- Bench addendum (user request): physics-shapes iGPU vs RTX 4080,
+  uncapped, native ReleaseSafe, 2x linear fit over 1000/3000-frame
+  FABULA_SHOT exits: iGPU 0.533/0.555 ms/frame (~1800 fps), RTX 4080
+  0.403/0.447 (~2300 fps); startup 0.14-0.25 s. Both sit near the
+  CPU-submission floor on par with the other demos (input-demo 0.31,
+  shadowmap 0.45, shadow-boxes 0.55, gltf-view 0.59, batch-view 0.88
+  on the same iGPU); the GPU delta is driver overhead, physics is
+  amortized ~1 step per 130 uncapped frames. Caveat: uncapped makes
+  the fixed 1/60 sim slow-motion (sim ~1.5 s at the 3000-frame exit),
+  so this measures the render path, not worst-case contact load.
