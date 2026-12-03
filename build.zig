@@ -152,6 +152,11 @@ pub fn build(b: *std.Build) void {
     _ = zrecast_dep.artifact("zrecast");
     test_step.dependOn(&zrecast_dep.builder.top_level_steps.get("test").?.step);
 
+    // Phase 3: the engine nav module compiles + its tests run with the
+    // engine suite (bakes a floor + wall level and paths around it).
+    engine_mod.addImport("zrecast", zrecast_dep.module("zrecast"));
+    engine_mod.linkLibrary(zrecast_dep.artifact("zrecast"));
+
     // Phase 0 renderer gate: raylib renders a triangle in a native window.
     const raylib_lib = addRaylib(b, target, optimize);
     const camera_mod = b.createModule(.{
@@ -354,4 +359,63 @@ pub fn build(b: *std.Build) void {
     const physics_shapes_run = b.addRunArtifact(physics_shapes_exe);
     const run_physics_shapes_step = b.step("run-physics-shapes", "Run the native Jolt shapes demo");
     run_physics_shapes_step.dependOn(&physics_shapes_run.step);
+
+    // Phase 3 milestone: navmesh bake + Detour path query — agents wander
+    // a level of static obstacles, paths routed around them.
+    const nav_mod = b.createModule(.{
+        .root_source_file = b.path("src/nav.zig"),
+    });
+    nav_mod.addImport("zrecast", zrecast_dep.module("zrecast"));
+    const nav_agents_mod = b.createModule(.{
+        .root_source_file = b.path("examples/nav-agents/main.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    nav_agents_mod.addImport("raylib_h", raylib_h_mod);
+    nav_agents_mod.addImport("camera", camera_mod);
+    nav_agents_mod.addImport("render_stats", render_stats_h_mod);
+    nav_agents_mod.addImport("nav", nav_mod);
+    nav_agents_mod.addImport("em_alloc", em_alloc_h_mod);
+    nav_agents_mod.linkLibrary(raylib_lib);
+    nav_agents_mod.linkLibrary(zrecast_dep.artifact("zrecast"));
+    addHostLibPath(nav_agents_mod, target);
+    const nav_agents_exe = b.addExecutable(.{
+        .name = "fabula-nav-agents",
+        .root_module = nav_agents_mod,
+    });
+    b.installArtifact(nav_agents_exe);
+
+    const nav_agents_run = b.addRunArtifact(nav_agents_exe);
+    const run_nav_agents_step = b.step("run-nav-agents", "Run the native navmesh agents demo");
+    run_nav_agents_step.dependOn(&nav_agents_run.step);
+
+    // Phase 3 milestone: nav + physics — the static soup is both the
+    // navmesh source and static Jolt bodies; dynamic crates are pushable
+    // bodies excluded from the bake; CharacterVirtual agents walk paths
+    // and shove crates (examples/nav-physics).
+    const nav_physics_mod = b.createModule(.{
+        .root_source_file = b.path("examples/nav-physics/main.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    nav_physics_mod.addImport("raylib_h", raylib_h_mod);
+    nav_physics_mod.addImport("camera", camera_mod);
+    nav_physics_mod.addImport("render_stats", render_stats_h_mod);
+    nav_physics_mod.addImport("nav", nav_mod);
+    nav_physics_mod.addImport("physics", physics_mod);
+    nav_physics_mod.addImport("em_alloc", em_alloc_h_mod);
+    nav_physics_mod.addImport("zjolt", zjolt_dep.module("root"));
+    nav_physics_mod.linkLibrary(raylib_lib);
+    nav_physics_mod.linkLibrary(zjolt_dep.artifact("joltc"));
+    nav_physics_mod.linkLibrary(zrecast_dep.artifact("zrecast"));
+    addHostLibPath(nav_physics_mod, target);
+    const nav_physics_exe = b.addExecutable(.{
+        .name = "fabula-nav-physics",
+        .root_module = nav_physics_mod,
+    });
+    b.installArtifact(nav_physics_exe);
+
+    const nav_physics_run = b.addRunArtifact(nav_physics_exe);
+    const run_nav_physics_step = b.step("run-nav-physics", "Run the native nav+physics pushables demo");
+    run_nav_physics_step.dependOn(&nav_physics_run.step);
 }

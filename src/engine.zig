@@ -13,6 +13,7 @@ pub const systems = @import("systems.zig");
 pub const render_batch = @import("render_batch.zig");
 pub const render_shadow = @import("render_shadow.zig");
 pub const physics = @import("physics.zig");
+pub const nav = @import("nav.zig");
 
 // Keep all engine-module decls (and their tests) compiled into the test
 // build even when unreferenced.

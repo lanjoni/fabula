@@ -115,14 +115,46 @@ scenes see zero behavior or frame-cost change until a scene opts in:
 - [x] Determinism notes documented (fixed timestep; architecture.md
       Game loop section, 2026-12-03)
 
-## Phase 3 — Navigation (5–8 sessions)
+## Phase 3 — Navigation — COMPLETE (2026-12-03, both deliverables in
+## two sessions; both agents-follow-path samples land here, the Janet
+## protocol surface lands in Phase 4 with the rest of the cfuns)
 
-- Navmesh bake from level meshes, Detour path query
-- `nav/find-path` in protocol, agent follows path sample
+User-shaped deliverables (2026-12-03): (1) a sample with agents moving
+and avoiding obstacles; (2) the same combined with physics — static
+geometry is baked as obstacles, dynamic bodies are not, so agents can
+push them.
+
+- [x] Navmesh bake from level meshes, Detour path query (2026-12-03,
+      session 1; `src/nav.zig` seam: `Nav.bake` from an indexed
+      triangle soup with agent dims (radius/2 cell size), buffer-based
+      `findPath` (nearest-poly -> corridor -> straight path, `.partial`
+      for unreachable goals) and `randomPoint`; tested — detour around a
+      wall, partial-in-island, off-mesh -> null, random-on-mesh; host
+      `examples/nav-agents`: one triangle soup feeds both bake and draw,
+      six agents wander by random-goal -> corners; native gate, wasm
+      bundle (245 KB, nav ffi minus tilecache/crowd/abi units) and
+      headless Chromium pass)
+      wasm bundle (245 KB, nav ffi minus tilecache/crowd/abi units) and
+      headless Chromium pass)
+- [x] Deliverable 2: physics + nav — static colliders baked as
+      obstacles, dynamic pushable bodies excluded from the mesh
+      (2026-12-03, session 2, same session as the milestone above per
+      user instruction; host `examples/nav-physics`: the level soup is
+      both the navmesh source and static Jolt bodies, dynamic crates
+      are pushable bodies never baked, agents are CharacterVirtual
+      characters driven along navmesh corners, chest-ray probe shoves
+      crates via `physics.World.applyImpulse`-family velocity-set;
+      FABULA_PROBE=1 pins a scripted lane: agent walked (-3,0)->(-9,0)
+      THROUGH a crate at (-6,0) pushing it to x=-10.03; native gate,
+      wasm bundle 1.72 MB (joltc + zrecast), headless Chromium pass)
 
 ## Phase 4 — Janet layer (6–10 sessions)
 
 - Janet environment boot, cfun bridge, error propagation
+- `(nav/find-path from to)` and `(nav/bake meshes)` cfuns — the engine
+  seam (`src/nav.zig`) is done and both Phase 3 samples follow path
+  corners; only the Janet surface is left (protocol.md: "array of
+  waypoints or nil"; precedent: ent/ exist Zig-side without cfuns)
 - NetREPL server in-process (TCP native, WebSocket web)
 - Script hot-reload; environment survives reload
 - Human day: write/tune the protocol doc before this phase starts

@@ -3,7 +3,9 @@
 # Outputs: zig-out/web/fabula-triangle.html (Phase 0 gate),
 # zig-out/web/fabula-gltf-view.html (glTF fixture, Phase 1),
 # zig-out/web/fabula-batch-view.html (batching demo, Phase 1),
-# zig-out/web/fabula-physics-shapes.html (Jolt shapes demo, Phase 2).
+# zig-out/web/fabula-physics-shapes.html (Jolt shapes demo, Phase 2),
+# zig-out/web/fabula-nav-agents.html (navmesh agents demo, Phase 3),
+# zig-out/web/fabula-nav-physics.html (nav + physics pushables, Phase 3).
 set -e
 cd "$(dirname "$0")/.."
 
@@ -200,6 +202,72 @@ pub const enable_debug_renderer = false;
 pub const enable_cross_platform_determinism = true;
 pub const enable_asserts = false;
 EOF
+# Recast/Detour + zrecast FFI (vendored zrecast). Source list mirrors
+# vendor/zrecast/build.zig minus the tilecache/crowd/steering/corridor
+# FFI units — the nav seam (src/nav.zig) touches bake/navmesh/query
+# only, and unused externs emit no undefined symbols. Compile-time
+# macros must match zrecast's defaults in ReleaseSafe: asserts off.
+ZRECAST=vendor/zrecast
+ZRECAST_LIBS=$ZRECAST/libs/recastnavigation
+if [ ! -f "$TMP/zrecast.a" ]; then
+    mkdir -p "$TMP/zrecast"
+    ZRECAST_FLAGS="-std=c++17 -Os -fno-exceptions -fno-rtti -fno-sanitize=undefined -w -DNDEBUG \
+        -I$ZRECAST_LIBS/Recast/Include -I$ZRECAST_LIBS/Detour/Include \
+        -I$ZRECAST_LIBS/DetourTileCache/Include -I$ZRECAST_LIBS/DetourCrowd/Include \
+        -I$ZRECAST/ffi"
+    ZRECAST_SRC=(
+        Recast/Source/Recast.cpp
+        Recast/Source/RecastAlloc.cpp
+        Recast/Source/RecastArea.cpp
+        Recast/Source/RecastAssert.cpp
+        Recast/Source/RecastContour.cpp
+        Recast/Source/RecastFilter.cpp
+        Recast/Source/RecastLayers.cpp
+        Recast/Source/RecastMesh.cpp
+        Recast/Source/RecastMeshDetail.cpp
+        Recast/Source/RecastRasterization.cpp
+        Recast/Source/RecastRegion.cpp
+        Detour/Source/DetourAlloc.cpp
+        Detour/Source/DetourAssert.cpp
+        Detour/Source/DetourCommon.cpp
+        Detour/Source/DetourNavMesh.cpp
+        Detour/Source/DetourNavMeshBuilder.cpp
+        Detour/Source/DetourNavMeshQuery.cpp
+        Detour/Source/DetourNode.cpp
+        ffi/zrecast_core.cpp
+        ffi/zrecast_bake.cpp
+        ffi/zrecast_navmesh.cpp
+        ffi/zrecast_query.cpp
+        ffi/zrecast_geom.cpp
+        ffi/zrecast_context.cpp
+        ffi/zrecast_pipeline.cpp
+        ffi/zrecast_stages.cpp
+        ffi/zrecast_layers.cpp
+    )
+    for rel in "${ZRECAST_SRC[@]}"; do
+        obj="$TMP/zrecast/$(echo "$rel" | tr / _ | sed 's/\.cpp$//').o"
+        if [ ! -f "$obj" ]; then
+            if [[ "$rel" == ffi/* ]]; then
+                src="$ZRECAST/$rel"
+            else
+                src="$ZRECAST_LIBS/$rel"
+            fi
+            emcc "$src" -c -o "$obj" $ZRECAST_FLAGS
+        fi
+    done
+    emar rcs "$TMP/zrecast.a" "$TMP"/zrecast/*.o
+fi
+
+# Zig options module zrecast's zrecast.zig reads (same defaults as
+# vendor/zrecast/build.zig in ReleaseSafe; version must match
+# vendor/zrecast/build.zig.zon).
+cat > "$TMP/zrecast_options.zig" <<'EOF'
+pub const shared = false;
+pub const enable_asserts = false;
+pub const sanitize_c = false;
+pub const package_version = "0.1.1";
+EOF
+
 if [ ! -f "$TMP/joltc.a" ]; then
     mkdir -p "$TMP/jolt"
     JOLT_FLAGS="-std=c++17 -Os -fno-exceptions -fno-access-control \
@@ -235,7 +303,7 @@ emcc "$TMP/triangle.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" "$TMP/
 
 "$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
     --dep raylib_h --dep camera --dep lit_shader --dep render_stats --dep lighting \
-    --dep render_shadow --dep raymath \
+    --dep render_shadow \
     -Mroot=examples/gltf-view/main.zig \
     -Mraylib_h=src/raylib_h.zig -Mcamera=src/camera.zig \
     --dep raylib_h -Mlit_shader=src/lit_shader.zig \
@@ -328,4 +396,50 @@ emcc "$TMP/physics-shapes.o" "$TMP/joltc.a" "$TMP/rcore.o" "$TMP/rshapes.o" \
     -sSTACK_SIZE=8388608 \
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE_NO_ASYNC
 
-echo "wasm ok: $OUT/fabula-triangle.html $OUT/fabula-gltf-view.html $OUT/fabula-batch-view.html $OUT/fabula-shadow-boxes.html $OUT/fabula-shadowmap.html $OUT/fabula-physics-shapes.html"
+# Phase 3: navmesh agents demo. The zig object carries the engine nav
+# seam (src/nav.zig -> zrecast); emcc links the zrecast archive. Bake
+# and draw run on the same frame loop as the physics demo (no ASYNCIFY).
+"$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
+    --dep raylib_h --dep camera --dep render_stats --dep em_alloc --dep nav \
+    -Mroot=examples/nav-agents/main.zig \
+    -Mraylib_h=src/raylib_h.zig -Mcamera=src/camera.zig \
+    -Mrender_stats=src/render_stats.zig -Mem_alloc=src/em_alloc.zig \
+    --dep zrecast -Mnav=src/nav.zig \
+    --dep zrecast --dep zrecast_options -Mzrecast=vendor/zrecast/src/zrecast.zig \
+    -Mzrecast_options="$TMP/zrecast_options.zig" \
+    -femit-bin="$TMP/nav-agents.o"
+
+emcc "$TMP/nav-agents.o" "$TMP/zrecast.a" "$TMP/rcore.o" "$TMP/rshapes.o" \
+    "$TMP/rtextures.o" "$TMP/rtext.o" "$TMP/rmodels.o" \
+    -o "$OUT/fabula-nav-agents.html" \
+    --shell-file "$R/minshell.html" \
+    -sDEFAULT_TO_CXX \
+    -sSTACK_SIZE=8388608 \
+    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE_NO_ASYNC
+
+# Phase 3 deliverable 2: nav + physics. The zig object carries BOTH
+# engine seams (src/physics.zig -> zjolt, src/nav.zig -> zrecast);
+# emcc links both archives.
+"$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
+    --dep raylib_h --dep camera --dep render_stats --dep em_alloc --dep nav --dep physics \
+    -Mroot=examples/nav-physics/main.zig \
+    -Mraylib_h=src/raylib_h.zig -Mcamera=src/camera.zig \
+    -Mrender_stats=src/render_stats.zig -Mem_alloc=src/em_alloc.zig \
+    --dep zrecast -Mnav=src/nav.zig \
+    --dep zrecast --dep zrecast_options -Mzrecast=vendor/zrecast/src/zrecast.zig \
+    -Mzrecast_options="$TMP/zrecast_options.zig" \
+    --dep zjolt -Mphysics=src/physics.zig \
+    --dep zphysics_options -Mzjolt=vendor/zjolt/src/zphysics.zig \
+    -Mzphysics_options="$TMP/zjolt_options.zig" \
+    -Ivendor/zjolt/libs/JoltC -I"$EMSDK/upstream/emscripten/cache/sysroot/include" \
+    -femit-bin="$TMP/nav-physics.o"
+
+emcc "$TMP/nav-physics.o" "$TMP/zrecast.a" "$TMP/joltc.a" "$TMP/rcore.o" "$TMP/rshapes.o" \
+    "$TMP/rtextures.o" "$TMP/rtext.o" "$TMP/rmodels.o" \
+    -o "$OUT/fabula-nav-physics.html" \
+    --shell-file "$R/minshell.html" \
+    -sDEFAULT_TO_CXX \
+    -sSTACK_SIZE=8388608 \
+    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE_NO_ASYNC
+
+echo "wasm ok: $OUT/fabula-triangle.html $OUT/fabula-gltf-view.html $OUT/fabula-batch-view.html $OUT/fabula-shadow-boxes.html $OUT/fabula-shadowmap.html $OUT/fabula-physics-shapes.html $OUT/fabula-nav-agents.html $OUT/fabula-nav-physics.html"
