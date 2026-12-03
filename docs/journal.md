@@ -1356,3 +1356,39 @@ Agents read this first; the latest entry is the current truth.
   level mesh import work (Phase 5). Vertex color now (190,110,255,
   alpha 165): purple reads clearly, grid lines show through. Gates:
   green check.
+
+- Phase 3 session 2 (2026-12-03) — nav + physics deliverable (user asked
+  to open the PR for deliverable 1 and continue with the next example in
+  the same session; PR feat/phase3-navmesh-path-query, second session
+  content committed on top).
+  - physics.World gained applyImpulse (activate + addImpulse — protocol
+    phys/apply-impulse shape) and linearVelocityOf; tested (4 kg crate
+    at rest + 4 N*s impulse -> 1 m/s).
+  - examples/nav-physics: the level soup is the navmesh source AND the
+    static Jolt bodies (floor slab + per-obstacle boxes); dynamic crates
+    (0.8 m, 4 kg) are pushable bodies NEVER in the bake; agents are
+    CharacterVirtual characters driven along navmesh corners at fixed
+    60 Hz steps (accumulator pattern per architecture.md). Path planning
+    goes THROUGH crate positions by design: dynamic props are not
+    obstacles, walking into one shoves it.
+  - Push mechanism: per character per fixed step, a chest-height
+    world.raycast (0.75 m reach) probes ahead along the walk direction;
+    a crate hit gets setLinearVelocity(along dir, 1.6) with +0.4 y —
+    velocity-set chosen over per-step impulses which accumulate
+    explosively (60 Hz * delta-v), and it is idempotent per contact.
+    Verified with FABULA_PROBE=1 (scripted lane): agent 0 walks
+    (-3,0) -> (-9,0) through a crate at (-6,0) pushing it to x=-10.03;
+    FABULA_STATS prints agent + crate positions.
+  - Session bug (mine): the fixed-step loop was dead in the first run —
+    f.accumulator += dt was missing from frameStep, so nothing stepped
+    and the probe showed a frozen agent; diagnosed via
+    ground/goal/path_len fields in the stats print.
+  - Wasm: nav-physics bundle links joltc.a + zrecast.a (1.72 MB wasm,
+    budget fine); the zig build-obj needs the JoltC + emsdk sysroot
+    -I flags when it imports zjolt for wasm32-freestanding (same as the
+    physics-shapes bundle) — without them zphysics.zig's @cImport fails
+    with "libc headers not available".
+  - Gates: green check (test 43/43 + ReleaseSafe native + wasm),
+    headless Chromium console pass (WebGL2 init, PLATFORM: WEB
+    Initialized successfully, no uncaught aborts / GL errors),
+    FABULA_SHOT verified. Real-browser visual check pending as usual.

@@ -135,8 +135,17 @@ push them.
 - [ ] `nav/find-path` in protocol, agent follows path sample — engine
       seam landed above; the Janet cfuns join the protocol surface in
       Phase 4 (precedent: ent/ exist Zig-side without cfuns)
-- [ ] Deliverable 2: physics + nav — static colliders baked as
+- [x] Deliverable 2: physics + nav — static colliders baked as
       obstacles, dynamic pushable bodies excluded from the mesh
+      (2026-12-03, session 2, same session as the milestone above per
+      user instruction; host `examples/nav-physics`: the level soup is
+      both the navmesh source and static Jolt bodies, dynamic crates
+      are pushable bodies never baked, agents are CharacterVirtual
+      characters driven along navmesh corners, chest-ray probe shoves
+      crates via `physics.World.applyImpulse`-family velocity-set;
+      FABULA_PROBE=1 pins a scripted lane: agent walked (-3,0)->(-9,0)
+      THROUGH a crate at (-6,0) pushing it to x=-10.03; native gate,
+      wasm bundle 1.72 MB (joltc + zrecast), headless Chromium pass)
 
 ## Phase 4 — Janet layer (6–10 sessions)
 

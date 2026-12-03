@@ -342,6 +342,16 @@ pub const World = struct {
         self.body_iface.setLinearVelocity(body, vel);
     }
 
+    // Shove a body (character pushing a crate); activates the body first.
+    pub fn applyImpulse(self: *World, body: zphy.BodyId, impulse: [3]f32) void {
+        self.body_iface.activate(body);
+        self.body_iface.addImpulse(body, impulse);
+    }
+
+    pub fn linearVelocityOf(self: *const World, body: zphy.BodyId) [3]f32 {
+        return self.body_iface.getLinearVelocity(body);
+    }
+
     pub const RaycastHit = struct {
         body: zphy.BodyId,
         pos: [3]f32,
@@ -553,6 +563,42 @@ test "drop a box onto a floor" {
     world.removeBody(box.body);
     try testing.expectEqual(@as(usize, 1), world.linkCount());
     try testing.expectEqual(@as(u32, 1), world.physics.getNumBodies());
+}
+
+test "applyImpulse adds velocity to a resting body" {
+    try init(testing.allocator);
+    defer deinit();
+
+    var store = ecs.Store.init(testing.allocator);
+    defer store.deinit();
+
+    const world = try World.create(testing.allocator, 1024);
+    defer world.destroy();
+    world.setGravity(.{ 0, -9.81, 0 });
+
+    const origin = try store.intern("test");
+    _ = try world.spawnLinked(&store, origin, .{
+        .shape = .{ .box = .{ 10, 0.5, 10 } },
+        .pos = .{ 0, -0.5, 0 },
+        .motion = .static,
+        .friction = 0.2,
+    });
+    const crate = try world.spawnLinked(&store, origin, .{
+        .shape = .{ .box = .{ 0.4, 0.4, 0.4 } },
+        .pos = .{ 0, 0.4, 0 },
+        .restitution = 0,
+        .mass = 4,
+    });
+    var i: usize = 0;
+    while (i < 120) : (i += 1) try world.step(1.0 / 60.0);
+    const v0 = world.linearVelocityOf(crate.body);
+    try testing.expectApproxEqAbs(@as(f32, 0.0), v0[0], 0.05);
+
+    // 4 kg crate: a 4 N*s shove adds 1 m/s along the impulse.
+    world.applyImpulse(crate.body, .{ 4, 0, 0 });
+    const v = world.linearVelocityOf(crate.body);
+    try testing.expectApproxEqAbs(@as(f32, 1.0), v[0], 0.05);
+    try testing.expectApproxEqAbs(@as(f32, 0.0), v[1], 0.05);
 }
 
 test "character lands, walks and jumps on a floor" {

@@ -4,7 +4,8 @@
 # zig-out/web/fabula-gltf-view.html (glTF fixture, Phase 1),
 # zig-out/web/fabula-batch-view.html (batching demo, Phase 1),
 # zig-out/web/fabula-physics-shapes.html (Jolt shapes demo, Phase 2),
-# zig-out/web/fabula-nav-agents.html (navmesh agents demo, Phase 3).
+# zig-out/web/fabula-nav-agents.html (navmesh agents demo, Phase 3),
+# zig-out/web/fabula-nav-physics.html (nav + physics pushables, Phase 3).
 set -e
 cd "$(dirname "$0")/.."
 
@@ -416,4 +417,29 @@ emcc "$TMP/nav-agents.o" "$TMP/zrecast.a" "$TMP/rcore.o" "$TMP/rshapes.o" \
     -sSTACK_SIZE=8388608 \
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE_NO_ASYNC
 
-echo "wasm ok: $OUT/fabula-triangle.html $OUT/fabula-gltf-view.html $OUT/fabula-batch-view.html $OUT/fabula-shadow-boxes.html $OUT/fabula-shadowmap.html $OUT/fabula-physics-shapes.html $OUT/fabula-nav-agents.html"
+# Phase 3 deliverable 2: nav + physics. The zig object carries BOTH
+# engine seams (src/physics.zig -> zjolt, src/nav.zig -> zrecast);
+# emcc links both archives.
+"$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
+    --dep raylib_h --dep camera --dep render_stats --dep em_alloc --dep nav --dep physics \
+    -Mroot=examples/nav-physics/main.zig \
+    -Mraylib_h=src/raylib_h.zig -Mcamera=src/camera.zig \
+    -Mrender_stats=src/render_stats.zig -Mem_alloc=src/em_alloc.zig \
+    --dep zrecast -Mnav=src/nav.zig \
+    --dep zrecast --dep zrecast_options -Mzrecast=vendor/zrecast/src/zrecast.zig \
+    -Mzrecast_options="$TMP/zrecast_options.zig" \
+    --dep zjolt -Mphysics=src/physics.zig \
+    --dep zphysics_options -Mzjolt=vendor/zjolt/src/zphysics.zig \
+    -Mzphysics_options="$TMP/zjolt_options.zig" \
+    -Ivendor/zjolt/libs/JoltC -I"$EMSDK/upstream/emscripten/cache/sysroot/include" \
+    -femit-bin="$TMP/nav-physics.o"
+
+emcc "$TMP/nav-physics.o" "$TMP/zrecast.a" "$TMP/joltc.a" "$TMP/rcore.o" "$TMP/rshapes.o" \
+    "$TMP/rtextures.o" "$TMP/rtext.o" "$TMP/rmodels.o" \
+    -o "$OUT/fabula-nav-physics.html" \
+    --shell-file "$R/minshell.html" \
+    -sDEFAULT_TO_CXX \
+    -sSTACK_SIZE=8388608 \
+    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE_NO_ASYNC
+
+echo "wasm ok: $OUT/fabula-triangle.html $OUT/fabula-gltf-view.html $OUT/fabula-batch-view.html $OUT/fabula-shadow-boxes.html $OUT/fabula-shadowmap.html $OUT/fabula-physics-shapes.html $OUT/fabula-nav-agents.html $OUT/fabula-nav-physics.html"
