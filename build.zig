@@ -378,7 +378,7 @@ pub fn build(b: *std.Build) void {
     // Dev tool: regenerates the fbl editor stubs (scripts/lib/fbl/) from
     // the engine's bound cfuns. Native only; needs cwd = repo root.
     const gen_stubs_mod = b.createModule(.{
-        .root_source_file = b.path("examples/gen-fbl-stubs/main.zig"),
+        .root_source_file = b.path("tools/gen-fbl-stubs/main.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{.{ .name = "engine", .module = engine_mod }},
