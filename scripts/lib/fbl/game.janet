@@ -2,3 +2,21 @@
 # tools/gen-fbl-stubs.janet (zig build gen-stubs). Do not edit by hand:
 # changes are overwritten. A running engine binds the real cfuns to
 # these names at boot; the surface is docs/protocol.md.
+(def frame
+  "(fbl.game/frame)
+
+Current engine frame counter."
+  nil)
+
+(def quit
+  "(fbl.game/quit)
+
+Ask the host to stop the game loop (takes effect after the current frame)."
+  nil)
+
+(def set-update!
+  "(fbl.game/set-update! fn)
+
+Install the per-frame hook. fn runs every frame with {:frame n :delta dt} (dt = raw frame delta; scene delta factors do not apply to this hook). Called before the active scenes' updates."
+  nil)
+

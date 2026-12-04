@@ -319,29 +319,6 @@ pub fn build(b: *std.Build) void {
     const run_shadowmap_step = b.step("run-shadowmap", "Run the native directional shadowmap demo");
     run_shadowmap_step.dependOn(&shadowmap_run.step);
 
-    // Phase 1 milestone: input as engine system. Native only — web
-    // examples do not boot the Janet engine yet (docs/journal.md).
-    const input_demo_mod = b.createModule(.{
-        .root_source_file = b.path("examples/input-demo/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "engine", .module = engine_mod },
-            .{ .name = "raylib_h", .module = raylib_h_mod },
-        },
-    });
-    input_demo_mod.linkLibrary(raylib_lib);
-    addHostLibPath(input_demo_mod, target);
-    const input_demo_exe = b.addExecutable(.{
-        .name = "fabula-input-demo",
-        .root_module = input_demo_mod,
-    });
-    b.installArtifact(input_demo_exe);
-
-    const input_demo_run = b.addRunArtifact(input_demo_exe);
-    const run_input_demo_step = b.step("run-input-demo", "Run the native input demo");
-    run_input_demo_step.dependOn(&input_demo_run.step);
-
     // Phase 4 session 1: the shared host harness links raylib while the
     // engine module itself stays raylib-free (CI-regression guard from
     // the Phase 4 reset). An example's Zig is one host.run call.
@@ -356,6 +333,27 @@ pub fn build(b: *std.Build) void {
     });
     host_mod.linkLibrary(raylib_lib);
     addHostLibPath(host_mod, target);
+
+    // Phase 4 session 2: input-demo is a pure Janet script over the
+    // shared host harness — one host.run call in Zig.
+    const input_demo_mod = b.createModule(.{
+        .root_source_file = b.path("examples/input-demo/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "host", .module = host_mod },
+        },
+    });
+    const input_demo_exe = b.addExecutable(.{
+        .name = "fabula-input-demo",
+        .root_module = input_demo_mod,
+    });
+    b.installArtifact(input_demo_exe);
+
+    const input_demo_run = b.addRunArtifact(input_demo_exe);
+    const run_input_demo_step = b.step("run-input-demo", "Run the native input demo");
+    run_input_demo_step.dependOn(&input_demo_run.step);
+
     const hello_main_mod = b.createModule(.{
         .root_source_file = b.path("examples/hello-main/main.zig"),
         .target = target,

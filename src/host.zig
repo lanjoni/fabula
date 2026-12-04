@@ -1,8 +1,11 @@
 // Shared host harness (docs/protocol.md "Host harness"): the only Zig a
 // game writes is one host.run call. Owns window + present, device feeds
-// (keys/buttons/axes -> fbl.input), the engine boot and the FABULA_*
-// debug knobs (FABULA_SHOT, FABULA_MAXFPS). Scene updates, physics steps
-// and script drawing hooks land with the engine loop sessions.
+// (keys/buttons/axes -> fbl.input, pointer deltas -> the harness orbit
+// camera until the fbl.camera cfuns land), the engine boot, the
+// per-frame engine loop (game hook -> scene updates -> deferred
+// transitions -> input post-update) and the FABULA_* debug knobs
+// (FABULA_SHOT, FABULA_MAXFPS). Physics steps and :mesh auto-draw
+// arrive with their sessions.
 const std = @import("std");
 const eng = @import("engine");
 const rl = @import("raylib_h");
@@ -27,6 +30,9 @@ pub const Opts = struct {
     width: c_int = 960,
     height: c_int = 600,
     clear_color: rl.Color = rl.SKYBLUE,
+    // Harness orbit camera default; scripts re-point it when the
+    // fbl.camera cfuns land.
+    camera_dist: f32 = 20,
 };
 
 // FABULA_MAXFPS=<n> overrides the 60 fps cap; 0 uncaps (raylib target 0).
@@ -46,6 +52,14 @@ fn shotArgs() ?Shot {
     const comma = std.mem.indexOfScalar(u8, text, ',') orelse return null;
     const frames = std.fmt.parseInt(usize, text[0..comma], 10) catch return null;
     return .{ .frames = frames, .path = text[comma + 1 ..] };
+}
+
+fn toV3(v: eng.camera.Vec3) rl.Vector3 {
+    return .{ .x = v[0], .y = v[1], .z = v[2] };
+}
+
+fn toColor(c: [4]u8) rl.Color {
+    return .{ .r = c[0], .g = c[1], .b = c[2], .a = c[3] };
 }
 
 pub fn run(opts: Opts) !void {
@@ -69,6 +83,8 @@ pub fn run(opts: Opts) !void {
     defer rl.CloseWindow();
     rl.SetTargetFPS(targetFps());
 
+    var orbit = eng.camera.Orbit{ .dist = opts.camera_dist };
+
     // Device adapter state: held key/button codes and axis values, read
     // fresh every frame below.
     var held_keys: [384]u32 = undefined;
@@ -78,7 +94,7 @@ pub fn run(opts: Opts) !void {
     var axes: [16]f32 = .{0} ** 16;
 
     var frames: usize = 0;
-    while (!rl.WindowShouldClose()) {
+    while (!rl.WindowShouldClose() and !e.shouldQuit()) {
         key_count = 0;
         for (0..held_keys.len) |code| {
             if (rl.IsKeyDown(@intCast(code))) {
@@ -108,20 +124,72 @@ pub fn run(opts: Opts) !void {
             .axes = &axes,
         });
 
+        // Pointer deltas feed the harness orbit camera (fbl.camera
+        // cfuns land later; the feed is already harness-owned per the
+        // protocol's device-feed contract).
+        if (rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT)) {
+            const d = rl.GetMouseDelta();
+            orbit.rotate(d.x, d.y);
+        }
+        orbit.zoom(rl.GetMouseWheelMove());
+
+        // Engine loop: game hook -> scene updates + deferred
+        // transitions. Script errors fail the frame, not the engine.
+        try e.runFrame(@floatCast(rl.GetFrameTime()));
+
+        // Protocol: just-pressed flags clear at end of frame, after the
+        // update callbacks.
+        e.input.endFrame();
+
         e.render.beginFrame();
 
         rl.BeginDrawing();
         defer rl.EndDrawing();
         rl.ClearBackground(opts.clear_color);
 
-        // Engine auto-draw of :mesh entities and fbl.draw batches arrive
-        // with later sessions; nothing renders yet.
+        const cam = rl.Camera{
+            .position = toV3(orbit.position()),
+            .target = toV3(orbit.target),
+            .up = .{ .x = 0, .y = 1, .z = 0 },
+            .fovy = 50.0,
+            .projection = rl.CAMERA_PERSPECTIVE,
+        };
+        rl.BeginMode3D(cam);
+        for (e.draw.items.items) |item| {
+            const col = toColor(item.color);
+            switch (item.kind) {
+                .cube => rl.DrawCube(toV3(item.pos), item.params[0] * 2, item.params[1] * 2, item.params[2] * 2, col),
+                .cube_wires => rl.DrawCubeWires(toV3(item.pos), item.params[0] * 2, item.params[1] * 2, item.params[2] * 2, col),
+                .sphere => rl.DrawSphere(toV3(item.pos), item.params[0], col),
+                .sphere_wires => rl.DrawSphereWires(toV3(item.pos), item.params[0], 16, 16, col),
+                .capsule => rl.DrawCapsule(
+                    .{ .x = item.pos[0], .y = item.pos[1] - item.params[0], .z = item.pos[2] },
+                    .{ .x = item.pos[0], .y = item.pos[1] + item.params[0], .z = item.pos[2] },
+                    item.params[1],
+                    8,
+                    8,
+                    col,
+                ),
+                .cylinder => rl.DrawCylinder(toV3(item.pos), item.params[1], item.params[1], item.params[0] * 2, 16, col),
+                .plane => rl.DrawPlane(toV3(item.pos), .{ .x = item.params[0] * 2, .y = item.params[1] * 2 }, col),
+                .grid => rl.DrawGrid(@intFromFloat(item.params[0]), item.params[1]),
+                .text => {}, // 2D overlay pass below
+            }
+        }
+        // Engine auto-draw of :mesh entities arrives with the ent/render
+        // session; the queue flushes before it (overlay batch per the
+        // protocol's call-sequence ordering).
+        rl.EndMode3D();
 
+        // 2D overlay pass: text queued from scripts.
+        for (e.draw.items.items) |item| {
+            if (item.kind == .text) {
+                rl.DrawText(item.text.ptr, @intFromFloat(item.params[0]), @intFromFloat(item.params[1]), @intFromFloat(item.params[2]), toColor(item.color));
+            }
+        }
+
+        e.draw.clear();
         e.render.endFrame(@intCast(@max(0, rl.GetFPS())));
-
-        // Protocol: just-pressed flags clear at end of frame, after the
-        // update callbacks.
-        e.input.endFrame();
 
         frames += 1;
         if (shot) |s| {

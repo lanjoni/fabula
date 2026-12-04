@@ -1,0 +1,233 @@
+const std = @import("std");
+const fbl = @import("fbl.zig");
+const jz = @import("jz.zig");
+const j = @import("janet_h.zig");
+const draw = @import("draw.zig");
+
+// The fbl.draw/ cfuns (docs/protocol.md draw/): immediate-mode
+// primitives queued from Janet, flushed by the host harness at present
+// and cleared automatically each frame. Geometry arguments are tuples
+// of numbers ([x y z] positions, [r g b] / [r g b a] colors 0-255).
+
+var registered: ?*draw.Queue = null;
+
+pub fn register(env: [*c]j.JanetTable, q: *draw.Queue) fbl.Error!void {
+    registered = q;
+    const mod = try fbl.module(env, "draw");
+    j.janet_def(mod, "cube!", j.janet_wrap_cfunction(jz.cfun("cube!", cube)), "(fbl.draw/cube! pos he color)\n\nQueue a solid cube: pos [x y z], he [hx hy hz] half-extents, color [r g b] or [r g b a] 0-255.");
+    j.janet_def(mod, "cube-wires!", j.janet_wrap_cfunction(jz.cfun("cube-wires!", cubeWires)), "(fbl.draw/cube-wires! pos he color)\n\nQueue a wire cube. Same argument shapes as fbl.draw/cube!.");
+    j.janet_def(mod, "sphere!", j.janet_wrap_cfunction(jz.cfun("sphere!", sphere)), "(fbl.draw/sphere! pos radius color)\n\nQueue a solid sphere.");
+    j.janet_def(mod, "sphere-wires!", j.janet_wrap_cfunction(jz.cfun("sphere-wires!", sphereWires)), "(fbl.draw/sphere-wires! pos radius color)\n\nQueue a wire sphere.");
+    j.janet_def(mod, "capsule!", j.janet_wrap_cfunction(jz.cfun("capsule!", capsule)), "(fbl.draw/capsule! pos half-height radius color)\n\nQueue a solid capsule.");
+    j.janet_def(mod, "cylinder!", j.janet_wrap_cfunction(jz.cfun("cylinder!", cylinder)), "(fbl.draw/cylinder! pos half-height radius color)\n\nQueue a solid cylinder.");
+    j.janet_def(mod, "plane!", j.janet_wrap_cfunction(jz.cfun("plane!", plane)), "(fbl.draw/plane! pos [hx hz] color)\n\nQueue a solid ground plane.");
+    j.janet_def(mod, "grid!", j.janet_wrap_cfunction(jz.cfun("grid!", grid)), "(fbl.draw/grid! rows spacing)\n\nQueue the debug grid rows x rows.");
+    j.janet_def(mod, "text!", j.janet_wrap_cfunction(jz.cfun("text!", text)), "(fbl.draw/text! string x y size color)\n\nQueue 2D text at x y (screen pixels), font size in points.");
+    // Re-merge so the merged prefix bindings see the cfuns just bound.
+    try fbl.merge(env, "draw");
+}
+
+pub fn clearRegistered(q: *draw.Queue) void {
+    if (registered == q) registered = null;
+}
+
+var msg_buf: [256]u8 = undefined;
+
+fn seqLen(v: j.Janet) ?i32 {
+    if (j.janet_checktype(v, j.JANET_TUPLE) != 0 or j.janet_checktype(v, j.JANET_ARRAY) != 0)
+        return j.janet_length(v);
+    return null;
+}
+
+// The panic helpers return noreturn, but the format may need a buffer
+// sized to the name; a fixed buffer with a static fallback keeps every
+// call site small.
+fn numberAt(v: j.Janet, i: i32, name: []const u8, what: []const u8) f32 {
+    const item = j.janet_get(v, j.janet_wrap_integer(i));
+    if (j.janet_checktype(item, j.JANET_NUMBER) == 0) {
+        fbl.panicFmt(&msg_buf, "fbl.draw/{s}: {s} entries must be numbers", .{ name, what });
+    }
+    return @floatCast(j.janet_unwrap_number(item));
+}
+
+fn readVec3(v: j.Janet, name: []const u8, what: []const u8) [3]f32 {
+    const n = seqLen(v) orelse {
+        fbl.panicFmt(&msg_buf, "fbl.draw/{s}: {s} must be a number tuple", .{ name, what });
+    };
+    if (n != 3) {
+        fbl.panicFmt(&msg_buf, "fbl.draw/{s}: {s} must have 3 numbers", .{ name, what });
+    }
+    return .{
+        numberAt(v, 0, name, what),
+        numberAt(v, 1, name, what),
+        numberAt(v, 2, name, what),
+    };
+}
+
+fn readScalar(v: j.Janet, name: []const u8, what: []const u8) f32 {
+    if (j.janet_checktype(v, j.JANET_NUMBER) == 0) {
+        fbl.panicFmt(&msg_buf, "fbl.draw/{s}: {s} must be a number", .{ name, what });
+    }
+    return @floatCast(j.janet_unwrap_number(v));
+}
+
+fn readColor(v: j.Janet, name: []const u8) [4]u8 {
+    const n = seqLen(v) orelse {
+        fbl.panicFmt(&msg_buf, "fbl.draw/{s}: color must be [r g b] or [r g b a]", .{name});
+    };
+    if (n != 3 and n != 4) {
+        fbl.panicFmt(&msg_buf, "fbl.draw/{s}: color must have 3 or 4 numbers", .{name});
+    }
+    var c: [4]u8 = .{ 255, 255, 255, 255 };
+    for (0..@intCast(n)) |i| {
+        const raw = numberAt(v, @intCast(i), name, "color");
+        if (!(raw >= 0 and raw <= 255)) {
+            fbl.panicFmt(&msg_buf, "fbl.draw/{s}: color entries must be in 0-255", .{name});
+        }
+        c[i] = @intFromFloat(raw);
+    }
+    return c;
+}
+
+fn push(item: draw.Item) j.Janet {
+    if (registered.?.items.append(fbl.allocator, item)) |_| {
+        return j.janet_wrap_nil();
+    } else |_| {
+        j.janet_panic("fbl.draw: out of memory queueing a draw");
+    }
+}
+
+fn cube(pos: j.Janet, he: j.Janet, color: j.Janet) j.Janet {
+    return push(.{
+        .kind = .cube,
+        .pos = readVec3(pos, "cube!", "pos"),
+        .params = readVec3(he, "cube!", "he"),
+        .color = readColor(color, "cube!"),
+    });
+}
+
+fn cubeWires(pos: j.Janet, he: j.Janet, color: j.Janet) j.Janet {
+    return push(.{
+        .kind = .cube_wires,
+        .pos = readVec3(pos, "cube-wires!", "pos"),
+        .params = readVec3(he, "cube-wires!", "he"),
+        .color = readColor(color, "cube-wires!"),
+    });
+}
+
+fn sphere(pos: j.Janet, radius: j.Janet, color: j.Janet) j.Janet {
+    return push(.{
+        .kind = .sphere,
+        .pos = readVec3(pos, "sphere!", "pos"),
+        .params = .{ readScalar(radius, "sphere!", "radius"), 0, 0 },
+        .color = readColor(color, "sphere!"),
+    });
+}
+
+fn sphereWires(pos: j.Janet, radius: j.Janet, color: j.Janet) j.Janet {
+    return push(.{
+        .kind = .sphere_wires,
+        .pos = readVec3(pos, "sphere-wires!", "pos"),
+        .params = .{ readScalar(radius, "sphere-wires!", "radius"), 0, 0 },
+        .color = readColor(color, "sphere-wires!"),
+    });
+}
+
+fn capsule(pos: j.Janet, half_height: j.Janet, radius: j.Janet, color: j.Janet) j.Janet {
+    return push(.{
+        .kind = .capsule,
+        .pos = readVec3(pos, "capsule!", "pos"),
+        .params = .{
+            readScalar(half_height, "capsule!", "half-height"),
+            readScalar(radius, "capsule!", "radius"),
+            0,
+        },
+        .color = readColor(color, "capsule!"),
+    });
+}
+
+fn cylinder(pos: j.Janet, half_height: j.Janet, radius: j.Janet, color: j.Janet) j.Janet {
+    return push(.{
+        .kind = .cylinder,
+        .pos = readVec3(pos, "cylinder!", "pos"),
+        .params = .{
+            readScalar(half_height, "cylinder!", "half-height"),
+            readScalar(radius, "cylinder!", "radius"),
+            0,
+        },
+        .color = readColor(color, "cylinder!"),
+    });
+}
+
+fn plane(pos: j.Janet, hx_hz: j.Janet, color: j.Janet) j.Janet {
+    const n = seqLen(hx_hz) orelse {
+        fbl.panicFmt(&msg_buf, "fbl.draw/plane!: [hx hz] must be a number tuple", .{});
+    };
+    if (n != 2) {
+        fbl.panicFmt(&msg_buf, "fbl.draw/plane!: [hx hz] must have 2 numbers", .{});
+    }
+    return push(.{
+        .kind = .plane,
+        .pos = readVec3(pos, "plane!", "pos"),
+        .params = .{
+            numberAt(hx_hz, 0, "plane!", "hx hz"),
+            numberAt(hx_hz, 1, "plane!", "hx hz"),
+            0,
+        },
+        .color = readColor(color, "plane!"),
+    });
+}
+
+fn grid(rows: j.Janet, spacing: j.Janet) j.Janet {
+    return push(.{
+        .kind = .grid,
+        .params = .{
+            readScalar(rows, "grid!", "rows"),
+            readScalar(spacing, "grid!", "spacing"),
+            0,
+        },
+    });
+}
+
+fn text(msg: j.Janet, x: j.Janet, y: j.Janet, size: j.Janet, color: j.Janet) j.Janet {
+    const s = j.janet_to_string(msg);
+    const head = j.janet_string_head(s);
+    const bytes = s[0..@intCast(head.*.length)];
+    // The queue owns text bytes: copy out of the janet GC heap onto the
+    // host allocator with a trailing NUL for DrawText.
+    const copied = fbl.allocator.dupeZ(u8, bytes) catch
+        j.janet_panic("fbl.draw: out of memory queueing a draw");
+    return push(.{
+        .kind = .text,
+        .params = .{
+            readScalar(x, "text!", "x"),
+            readScalar(y, "text!", "y"),
+            readScalar(size, "text!", "size"),
+        },
+        .color = readColor(color, "text!"),
+        .text = copied,
+    });
+}
+
+test "draw cfuns queue geometry and text" {
+    const engine = try @import("engine.zig").Engine.boot(.{});
+    defer engine.shutdown();
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/cube! [0 0 0] [1 1 1])"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/cube! [0 0 0] [1 1 1] [300 0 0])"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/sphere! [0 0 0] :r [10 20 30])"));
+
+    _ = try engine.eval("(fbl.draw/cube! [1 2 3] [1 1 1] [255 0 0 128])");
+    _ = try engine.eval("(fbl.draw/grid! 12 1)");
+    _ = try engine.eval("(fbl.draw/text! \"hi\" 10 20 24 [0 255 0])");
+    const items = engine.draw.items.items;
+    try std.testing.expectEqual(@as(usize, 3), items.len);
+    try std.testing.expectEqual(draw.Kind.cube, items[0].kind);
+    try std.testing.expectEqual(@as(f32, 2), items[0].pos[1]);
+    try std.testing.expectEqual(@as(u8, 128), items[0].color[3]);
+    try std.testing.expectEqual(draw.Kind.grid, items[1].kind);
+    try std.testing.expectEqual(draw.Kind.text, items[2].kind);
+    try std.testing.expectEqualStrings("hi", items[2].text);
+
+    engine.draw.clear();
+    try std.testing.expectEqual(@as(usize, 0), engine.draw.len());
+}
