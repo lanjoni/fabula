@@ -1574,3 +1574,10 @@ Agents read this first; the latest entry is the current truth.
   example (examples/hello-main/scripts/main.janet), not the top-level
   scripts/ tree — scripts/ holds only engine-owned files (fbl stubs in
   scripts/lib/fbl/, build shell scripts). WASM preloads updated.
+- Editor-resolution note (2026-12-03, user question): in-engine scripts
+  resolve fbl.<ns> via the boot-time merged bindings, so no import is
+  strictly required at runtime — but game mains import the stubs
+  ((import fbl/input :as fbl.input)) so editors statically resolve the
+  names against scripts/lib/fbl/ with the generated docstrings. The
+  import is free at runtime (module cache). hello-main demonstrates it;
+  scripting.md records the convention.

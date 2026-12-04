@@ -64,6 +64,11 @@ find raw key codes in gameplay code, move them to the input config.
 
 ## Modules — organizing game scripts
 
+Game scripts import the fbl namespaces for the editor even though the
+engine binds them at boot (`(import fbl/input :as fbl.input)` resolves
+to scripts/lib/fbl/input.janet with the generated docstrings; the
+module cache makes it free at runtime).
+
 `scripts/main.janet` is the only file the engine evaluates by default;
 it imports everything else. Imported scripts are plain Janet modules
 (the game's script root is `host.run(.{ .scripts = ... })` data, not a
