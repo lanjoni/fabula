@@ -178,9 +178,16 @@ Restart plan (session boundaries flex). NEXT SESSION starts at 2.
    met: hello-main boots, script errors eval-fail cleanly.
    - Keep the engine module raylib-free so the test suite stays light
      (CI-regression guard from the reset).
-2. Engine loop + fbl.scene (map register!, deferred switch/push/pop,
-   delta factor) + fbl.input + fbl.draw; input-demo becomes a pure
-   Janet script over the harness.
+2. [x] Engine loop + fbl.scene (map register!, deferred switch/push/pop,
+   delta factor) + fbl.input + fbl.draw (2026-12-03; details in
+   docs/journal.md): engine runFrame (game hook -> scene updates ->
+   deferred transition), input-demo ported to a pure Janet script whose
+   whole Zig side is one host.run call (wasm bundle verified by a
+   headless Chromium canvas screenshot matching native). Gate met:
+   register! validates missing/cyclic deps, transitions deferred,
+   delta factors scale a single scene's :update, XTEST-injected W walks
+   the sphere through the whole chain (key -> poll -> action query ->
+   script update -> draw queue -> present).
 3. fbl.ent + fbl.render spawn (+ gltf-view port).
 4. fbl.phys + fbl.nav (physics-shapes + nav-agents ports, script-drawn
    via fbl.draw).

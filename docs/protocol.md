@@ -260,12 +260,13 @@ mapping table lives in game scripts, not in the engine.
 No deliverable in the current roadmap. If it ever happens: selection,
 gizmos, grid/plane snap, tile stamping, undo/redo as fbl.editor/ cfuns.
 
-Status: all Phase 4 code before the reset was deleted; the reset
-protocol decisions below now have a first implementation — session 1
-landed the editor stubs (scripts/lib/fbl/), the shared host harness
-(`host.run`) and the fbl bridge with real cfuns for fbl.input and
-fbl.render (details in docs/journal.md). Remaining implementation order
-after here: engine loop + fbl.scene (+ fbl.input port, fbl.draw),
-fbl.ent + fbl.render spawn, fbl.phys + fbl.nav, fbl.camera + lights,
-netrepl, hot-reload, web netrepl. Debug harness
-flags (`FABULA_*`) stay out of the protocol — example-host concerns.
+Status: session 1 landed the editor stubs (scripts/lib/fbl/), the
+shared host harness (`host.run`) and the fbl bridge with real cfuns for
+fbl.input and fbl.render; session 2 landed the engine loop (fbl.game
+hook + frame counter + quit), fbl.scene lifecycle (map register!,
+depending validation, deferred switch!, push!, pop!, per-scene delta
+factors) and the fbl.draw immediate-mode queue flushed by the harness.
+Remaining implementation order after here: fbl.ent + fbl.render spawn,
+fbl.phys + fbl.nav, fbl.camera + lights, netrepl, hot-reload, web
+netrepl. Debug harness flags (`FABULA_*`) stay out of the protocol —
+example-host concerns.

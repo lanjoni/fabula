@@ -2,3 +2,57 @@
 # tools/gen-fbl-stubs.janet (zig build gen-stubs). Do not edit by hand:
 # changes are overwritten. A running engine binds the real cfuns to
 # these names at boot; the surface is docs/protocol.md.
+(def capsule!
+  "(fbl.draw/capsule! pos half-height radius color)
+
+Queue a solid capsule."
+  nil)
+
+(def cube!
+  "(fbl.draw/cube! pos he color)
+
+Queue a solid cube: pos [x y z], he [hx hy hz] half-extents, color [r g b] or [r g b a] 0-255."
+  nil)
+
+(def cube-wires!
+  "(fbl.draw/cube-wires! pos he color)
+
+Queue a wire cube. Same argument shapes as fbl.draw/cube!."
+  nil)
+
+(def cylinder!
+  "(fbl.draw/cylinder! pos half-height radius color)
+
+Queue a solid cylinder."
+  nil)
+
+(def grid!
+  "(fbl.draw/grid! rows spacing)
+
+Queue the debug grid rows x rows."
+  nil)
+
+(def plane!
+  "(fbl.draw/plane! pos [hx hz] color)
+
+Queue a solid ground plane."
+  nil)
+
+(def sphere!
+  "(fbl.draw/sphere! pos radius color)
+
+Queue a solid sphere."
+  nil)
+
+(def sphere-wires!
+  "(fbl.draw/sphere-wires! pos radius color)
+
+Queue a wire sphere."
+  nil)
+
+(def text!
+  "(fbl.draw/text! string x y size color)
+
+Queue 2D text at x y (screen pixels), font size in points."
+  nil)
+

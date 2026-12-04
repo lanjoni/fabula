@@ -451,9 +451,10 @@ if [ ! -f "$TMP/janet.o" ]; then
 fi
 
 # Harness gate: the shared src/host.zig harness + engine module (janet
-# externs; the hello bundle links no physics/nav/raylib C beyond the
-# windowing core). Scripts are preloaded so boot + fbl stub imports run
-# from the emscripten virtual FS.
+# externs; the harness bundles link no physics/nav archives, just the
+# raylib windowing core + rmodels for the fbl.draw primitives).
+# Scripts are preloaded so boot + fbl stub imports run from the
+# emscripten virtual FS.
 "$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
     --dep host --dep engine \
     -Mroot=examples/hello-main/main.zig \
@@ -464,11 +465,31 @@ fi
     -femit-bin="$TMP/hello-main.o"
 
 emcc "$TMP/hello-main.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \
-    "$TMP/rtextures.o" "$TMP/rtext.o" \
+    "$TMP/rtextures.o" "$TMP/rtext.o" "$TMP/rmodels.o" \
     -o "$OUT/fabula-hello-main.html" \
     --shell-file "$R/minshell.html" \
     --preload-file scripts/lib@/scripts/lib \
     --preload-file examples/hello-main/scripts@/examples/hello-main/scripts \
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
 
-echo "wasm ok: $OUT/fabula-triangle.html $OUT/fabula-gltf-view.html $OUT/fabula-batch-view.html $OUT/fabula-shadow-boxes.html $OUT/fabula-shadowmap.html $OUT/fabula-physics-shapes.html $OUT/fabula-nav-agents.html $OUT/fabula-nav-physics.html $OUT/fabula-hello-main.html"
+# Phase 4 session 2: input-demo as a pure Janet script over the harness.
+# Same link set as hello-main + rmodels (the script draws primitives),
+# still no physics/nav archives (CI-regression guard).
+"$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
+    --dep host --dep engine \
+    -Mroot=examples/input-demo/main.zig \
+    --dep engine --dep raylib_h \
+    -Mhost=src/host.zig \
+    -Mengine=src/engine.zig \
+    -Mraylib_h=src/raylib_h.zig \
+    -femit-bin="$TMP/input-demo.o"
+
+emcc "$TMP/input-demo.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \
+    "$TMP/rtextures.o" "$TMP/rtext.o" "$TMP/rmodels.o" \
+    -o "$OUT/fabula-input-demo.html" \
+    --shell-file "$R/minshell.html" \
+    --preload-file scripts/lib@/scripts/lib \
+    --preload-file examples/input-demo/scripts@/examples/input-demo/scripts \
+    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
+
+echo "wasm ok: $OUT/fabula-triangle.html $OUT/fabula-gltf-view.html $OUT/fabula-batch-view.html $OUT/fabula-shadow-boxes.html $OUT/fabula-shadowmap.html $OUT/fabula-physics-shapes.html $OUT/fabula-nav-agents.html $OUT/fabula-nav-physics.html $OUT/fabula-hello-main.html $OUT/fabula-input-demo.html"

@@ -11,6 +11,11 @@ pub const input = @import("input.zig");
 pub const input_api = @import("input_api.zig");
 pub const render_stats = @import("render_stats.zig");
 pub const render_stats_api = @import("render_stats_api.zig");
+pub const scene_graph = @import("scene_graph.zig");
+pub const scene_api = @import("scene_api.zig");
+pub const draw = @import("draw.zig");
+pub const draw_api = @import("draw_api.zig");
+pub const game_api = @import("game_api.zig");
 pub const lighting = @import("lighting.zig");
 pub const camera = @import("camera.zig");
 pub const systems = @import("systems.zig");
@@ -38,6 +43,9 @@ pub const Engine = struct {
     // Owned by the engine; cfuns reach them through *_api.
     input: *input.State,
     render: *render_stats.State,
+    scene: *scene_api.State,
+    draw: *draw.Queue,
+    game: *game_api.State,
 
     pub fn boot(opts: BootOpts) Error!Engine {
         if (c.janet_init() != 0) return error.JanetInitFailed;
@@ -47,12 +55,21 @@ pub const Engine = struct {
         st.* = input.State.init(fbl.allocator);
         const rs = fbl.allocator.create(render_stats.State) catch return error.OutOfMemory;
         rs.* = .{};
+        const sc = fbl.allocator.create(scene_api.State) catch return error.OutOfMemory;
+        sc.* = scene_api.State.init(fbl.allocator);
+        const dq = fbl.allocator.create(draw.Queue) catch return error.OutOfMemory;
+        dq.* = draw.Queue.init(fbl.allocator);
+        const gm = fbl.allocator.create(game_api.State) catch return error.OutOfMemory;
+        gm.* = game_api.State.init(fbl.allocator);
         // The fbl.<ns> stubs must be importable before the api modules
         // bind the real cfuns into them.
         try fbl.importAll(env, opts.fbl_lib);
         try input_api.register(env, st);
         try render_stats_api.register(env, rs);
-        return .{ .env = env, .input = st, .render = rs };
+        try scene_api.register(env, sc);
+        try draw_api.register(env, dq);
+        try game_api.register(env, gm);
+        return .{ .env = env, .input = st, .render = rs, .scene = sc, .draw = dq, .game = gm };
     }
 
     pub fn shutdown(self: Engine) void {
@@ -61,7 +78,30 @@ pub const Engine = struct {
         fbl.allocator.destroy(self.input);
         render_stats_api.clearRegistered(self.render);
         fbl.allocator.destroy(self.render);
+        scene_api.clearRegistered(self.scene);
+        self.scene.deinit();
+        fbl.allocator.destroy(self.scene);
+        draw_api.clearRegistered(self.draw);
+        self.draw.deinit();
+        fbl.allocator.destroy(self.draw);
+        game_api.clearRegistered(self.game);
+        self.game.deinit();
+        fbl.allocator.destroy(self.game);
         c.janet_deinit();
+    }
+
+    // Engine loop step (fixed-timestep physics lands with the phys
+    // session): the game hook ticks with the raw delta, then active
+    // scenes update with their delta factors and the deferred scene
+    // transition applies. Script errors surface as eval errors.
+    pub fn runFrame(self: Engine, dt_raw: f64) Error!void {
+        self.game.frame += 1;
+        try self.game.tick(self.game.frame, dt_raw);
+        try self.scene.step(self.game.frame, dt_raw);
+    }
+
+    pub fn shouldQuit(self: Engine) bool {
+        return self.game.shouldQuit();
     }
 
     pub fn eval(self: Engine, source: [:0]const u8) Error!c.Janet {

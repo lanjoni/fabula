@@ -53,6 +53,40 @@ pub fn module(env: [*c]j.JanetTable, comptime ns: []const u8) Error![*c]j.JanetT
     return j.janet_unwrap_table(v);
 }
 
+// {:map ...} literals are structs; table arguments work too.
+pub fn asStruct(v: j.Janet) ?j.JanetStruct {
+    if (j.janet_checktype(v, j.JANET_TABLE) != 0)
+        return j.janet_table_to_struct(j.janet_unwrap_table(v));
+    if (j.janet_checktype(v, j.JANET_STRUCT) != 0)
+        return j.janet_unwrap_struct(v);
+    return null;
+}
+
+// Keyword/symbol bytes without a leading ':' (Janet carries none
+// internally), or janet string bytes.
+pub fn valueName(v: j.Janet) ?[]const u8 {
+    var ptr: [*c]const u8 = null;
+    if (j.janet_checktype(v, j.JANET_KEYWORD) != 0) {
+        ptr = j.janet_unwrap_keyword(v);
+    } else if (j.janet_checktype(v, j.JANET_SYMBOL) != 0) {
+        ptr = j.janet_unwrap_symbol(v);
+    } else if (j.janet_checktype(v, j.JANET_STRING) != 0) {
+        ptr = j.janet_unwrap_string(v);
+    } else {
+        return null;
+    }
+    const head = j.janet_string_head(ptr);
+    return ptr[0..@intCast(head.*.length)];
+}
+
+// Formats and panics (the standard cfun rejection path); falls back to
+// a static message instead of failing the format.
+pub fn panicFmt(buf: []u8, comptime fmt: []const u8, args: anytype) noreturn {
+    const msg = std.fmt.bufPrintZ(buf, fmt, args) catch
+        "out of memory formatting error message";
+    j.janet_panic(msg.ptr);
+}
+
 fn doStringZ(env: [*c]j.JanetTable, src: [:0]const u8) Error!j.Janet {
     var out: j.Janet = undefined;
     if (j.janet_dostring(env, src.ptr, "fbl boot", &out) != 0) {

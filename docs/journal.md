@@ -1607,3 +1607,101 @@ Agents read this first; the latest entry is the current truth.
   was reduced to the plain-fn path; bufPrintZ failure must be handled at
   runtime, a catch @compileError fires whenever the compiler attempts
   comptime evaluation.
+
+- Phase 4 session 2 — engine loop + fbl.scene + fbl.draw (+ minimal
+  fbl.game) (2026-12-03). Restart plan item 2.
+  - `src/scene_graph.zig`: pure dep validation for register! batches
+    (batch entries may depend on each other and on registered scenes;
+    missing and cyclic :depends rejected). `src/scene_api.zig`: cfuns
+    register!/switch!/push!/pop!/set-delta-factor! plus the per-frame
+    `State.step` — updates run bottom-of-stack-first with each scene's
+    delta factor, then the deferred transition applies (:destroy for
+    deactivating scenes in stack order, :preload then :create for new
+    ones; later transition calls in the same frame replace the pending
+    one). Defs are kept alive by janet_gcroot; callbacks run OUTSIDE any
+    Janet frame, so invocation goes through janet_pcall (errors surface
+    as engine eval errors, never a crash — verified by a test where a
+    :update errors and the engine stays alive).
+  - `src/game_api.zig`: fbl.game/set-update! (rooted fn; raw delta, no
+    scene factors), frame, quit. `src/engine.zig` runFrame: game hook ->
+    scene step; frame counter exposed via fbl.game/frame. `src/draw.zig`
+    + `src/draw_api.zig`: fbl.draw/ queue (cube/cube-wires/sphere/
+    sphere-wires/capsule/cylinder/plane/grid/text cfuns via jz; [r g b]
+    or [r g b a] 0-255 colors REJECTED outside 0-255, not clamped).
+    Text copies out of the janet GC heap with a trailing NUL (the queue
+    owns text bytes; raylib's DrawText wants a C string).
+  - `src/host.zig` grew the engine loop: poll -> runFrame -> input
+    endFrame -> draw flush + present, plus the pointer-delta feed to a
+    harness orbit camera (left-drag rotate, wheel zoom; fbl.camera
+    cfuns land in session 5) and BeginMode3D/EndMode3D around the
+    queued primitives with text in a 2D overlay pass. fbl.game/quit
+    stops the loop.
+  - input-demo is now a PURE Janet script: examples/input-demo/main.zig
+    = one host.run call + the emscripten shim; scripts/main.janet owns
+    configure, scene register/switch, movement, grid toggle, firing
+    (wasd / right mouse / right trigger / G), and draws everything via
+    fbl.draw. Verified end-to-end: XTEST-injected W (window focused
+    first) moves the sphere through the full chain key -> poll ->
+    pressed? -> :update -> draw queue -> present (pixel bbox diff
+    native); a G tap disables exactly the grid (just-pressed one-shot);
+    wasm bundle renders the same scene in headless Chromium (canvas
+    screenshot matches native, "janet 1.43.1" + PLATFORM: WEB in console,
+    no errors; 2.5 MB, budget fine). Janet on web with script-drawn
+    primitives is the first of those.
+  - Lessons earned:
+    - janet_pcall(fun, argc, argv, out, null) is the safe way to call
+      Janet functions from Zig when no fiber is current; janet_call
+      longjmps on error and must not be used from the host loop.
+      janet_fiber-based pcall catches errors as JANET_SIGNAL_ERROR with
+      the value in `out` (log via fbl.logError, return EvalFailed).
+    - Root fresh per-frame Janet structs until the pcall has them on the
+      fiber stack (janet_gcroot/defer gcunroot — same class as the
+      render_stats intern-order lesson).
+    - [] in Janet is a tuple literal: `[/ x l]` puts the / FUNCTION in
+      the tuple (calls do not evaluate inside []); a wrong-arity tuple
+      then destructures a function into a variable — found because a
+      later (* f n) threw "could not find method :* for <function />".
+      Also array/set does not exist in Janet 1.43; mutate array slots
+      with put.
+    - Batch registries that borrow Janet-GC-owned name bytes must dupe
+      into the host allocator before the batch defer frees them —
+      freeing janet string bytes with the host allocator aborts
+      ("free(): invalid pointer"); caught by the lifecycle test.
+    - Host toolchain trap repeated: a bare system `zig fmt` (0.17.1)
+      rewrote @enumFromInt/@intFromEnum into @backingInt/@fromBackingInt
+      (invalid in the pinned 0.16.0 toolchain) across three engine
+      files. Only the pinned `tools/zig/zig fmt` may touch the repo.
+    - Headless console gates need: serve over http (file:// CORS),
+      --use-angle=swiftshader --enable-unsafe-swiftshader, and
+      --enable-logging=stderr --v=0 with --headless — page console
+      lines then appear as INFO:CONSOLE entries (this mode ALSO
+      captured a canvas screenshot, resolving the long-running
+      headless-noise saga for these bundles).
+    - hello-main wasm bundle needed rmodels.o once host.zig references
+      the draw primitives (DrawCube family live in rmodels.c, not
+      rshapes.c); the harness bundles still link no physics/nav
+      archives (CI-regression guard holds).
+  - Gates: zig build test 229/229 (10 new: scene graph + lifecycle +
+    error paths, draw queue + cfuns, game hook), fmt clean (pinned zig),
+    ReleaseSafe native, scripts/check green (tests + native + all 10
+    wasm bundles). Real-browser visual confirmation pending for the
+    human as usual.
+- Same-session follow-ups (from the session-2 bench request): uncapped
+  input-demo (pure Janet) measures 0.325 ms/frame (~3075 fps), startup
+  ~0.13 s (journal linear-fit method, rep of 2; old Zig baseline:
+  0.309 ms/frame) — the scene :update pcall + draw-queue marshaling
+  costs ~0.02 ms/frame over the hand-rolled Zig loop. The bench also
+  surfaced a missing piece: the old example drew the FPS label itself,
+  the pure-Janet port dropped it and host.run never had one — the
+  harness now draws an "FPS: n" readout top-right (top-right so script
+  HUD text in the top-left corner convention never collides), restoring
+  the journal's every-example-readout convention for all harness games.
+- Same-session follow-up 2 (user review): the harness FPS label was
+  wrong as an always-on fixture — "this is a game engine ... needs to
+  be malleable." Fixed to the protocol split: the harness imposes NO
+  HUD; the readout is an opt-in dev knob (FABULA_FPS=1) and games draw
+  their own HUD via fbl.draw/text! from fbl.render/stats (input-demo
+  now shows a script-owned "FPS n" under its hint text, demonstrating
+  that path). Note: a script cannot stack a second scene in the same
+  frame as a switch! (one pending op — later calls replace), so the
+  demo's HUD lives in the world scene's :update.

@@ -2,3 +2,33 @@
 # tools/gen-fbl-stubs.janet (zig build gen-stubs). Do not edit by hand:
 # changes are overwritten. A running engine binds the real cfuns to
 # these names at boot; the surface is docs/protocol.md.
+(def pop!
+  "(fbl.scene/pop!)
+
+Remove the top scene of the stack, running its :destroy. Deferred to end of frame. Errors when the stack is empty."
+  nil)
+
+(def push!
+  "(fbl.scene/push! key)
+
+Stack the given scene on top without disturbing those below. Deferred to end of frame (:preload then :create)."
+  nil)
+
+(def register!
+  "(fbl.scene/register! {:key1 def1 :key2 def2 ...})
+
+Register scenes (map form only). Each def is a table/struct with optional :preload, :create, :update, :destroy functions (:update takes {:frame n :delta dt}; the others take nothing) and :depends, an array of scene keys. Missing and cyclic depends across the registered set are rejected. Duplicate scene keys throw."
+  nil)
+
+(def set-delta-factor!
+  "(fbl.scene/set-delta-factor! key factor)
+
+Time-scale one scene's :update delta (slow-mo, pause with 0) without touching other scenes or physics. Immediate."
+  nil)
+
+(def switch!
+  "(fbl.scene/switch! key)
+
+Replace the whole scene stack with the given scene. Deferred to end of frame: deactivating scenes run :destroy, the new scene runs :preload then :create. Later transition calls in the same frame replace the pending one."
+  nil)
+

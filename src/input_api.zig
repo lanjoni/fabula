@@ -42,7 +42,7 @@ pub fn clearRegistered(s: *input.State) void {
 fn cfunConfigure(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     j.janet_fixarity(argc, 1);
     const st = registered orelse j.janet_panic("input state not initialized");
-    const cfg = asStruct(argv[0]) orelse
+    const cfg = fbl.asStruct(argv[0]) orelse
         j.janet_panic("fbl.input/configure expects a table or struct");
 
     var keys = std.ArrayListUnmanaged(input.KeyBind).empty;
@@ -89,7 +89,7 @@ fn readMap(
 ) !void {
     const field = j.janet_struct_get(cfg, j.janet_ckeywordv(field_name));
     if (j.janet_checktype(field, j.JANET_NIL) != 0) return;
-    const entries = asStruct(field) orelse
+    const entries = fbl.asStruct(field) orelse
         j.janet_panicf("fbl.input/configure: :%s must be a table or struct", field_name);
     if (entries == null) return;
     // Struct/table KV arrays contain empty slots; walk with janet_next.
@@ -111,33 +111,9 @@ fn readMap(
 
 const ConfigKey = enum { key, button, axis };
 
-// {:map ...} literals are structs; table arguments work too.
-fn asStruct(v: j.Janet) ?j.JanetStruct {
-    if (j.janet_checktype(v, j.JANET_TABLE) != 0)
-        return j.janet_table_to_struct(j.janet_unwrap_table(v));
-    if (j.janet_checktype(v, j.JANET_STRUCT) != 0)
-        return j.janet_unwrap_struct(v);
-    return null;
-}
-
 fn actionFor(st: *input.State, v: j.Janet) !input.Action {
-    const name = readName(v) orelse j.janet_panic("fbl.input/configure: action values must be keywords or symbols");
+    const name = fbl.valueName(v) orelse j.janet_panic("fbl.input/configure: action values must be keywords or symbols");
     return st.action(name) catch error.OutOfMemory;
-}
-
-// Keyword/symbol bytes; stored data has no leading ':' (normalized in
-// input.State.action).
-fn readName(v: j.Janet) ?[]const u8 {
-    var ptr: [*c]const u8 = null;
-    if (j.janet_checktype(v, j.JANET_KEYWORD) != 0) {
-        ptr = j.janet_unwrap_keyword(v);
-    } else if (j.janet_checktype(v, j.JANET_SYMBOL) != 0) {
-        ptr = j.janet_unwrap_symbol(v);
-    } else {
-        return null;
-    }
-    const head = j.janet_string_head(ptr);
-    return ptr[0..@intCast(head.*.length)];
 }
 
 fn codeOf(v: j.Janet) ?u32 {
@@ -148,7 +124,7 @@ fn codeOf(v: j.Janet) ?u32 {
 }
 
 fn actionArg(st: *input.State, v: j.Janet, fname: [*:0]const u8) input.Action {
-    const name = readName(v) orelse j.janet_panicf("fbl.input/%s expects an action keyword", fname);
+    const name = fbl.valueName(v) orelse j.janet_panicf("fbl.input/%s expects an action keyword", fname);
     if (st.lookup(name)) |a| return a;
     var buf: [128]u8 = undefined;
     const msg = std.fmt.bufPrintZ(&buf, "{s}: unknown action :{s}", .{ fname, name }) catch
