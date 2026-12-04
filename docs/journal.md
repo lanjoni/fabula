@@ -1800,3 +1800,53 @@ Agents read this first; the latest entry is the current truth.
     guard holds), zig fmt clean (pinned zig), scripts/check green
     (tests + ReleaseSafe native + all 10 wasm bundles), native
     screenshots verified for the port + both harness demos.
+
+- Session 3 bench addendum (user request): same-day worktree A/B vs the
+  old Zig gltf-view (worktree at 4984dcb2, ReleaseSafe, uncapped,
+  linear fit over 1000/3000-frame exits, 2 reps, iGPU Mesa RPL-S).
+    config                    OLD Zig            NEW Janet port
+    shadows on                0.820/0.767 ms     0.604/0.594 ms (~1670 fps)
+    shadows off               0.653/0.640 ms     0.461/0.463 ms (~2160 fps)
+    startup (short-run)       ~0.15 s            ~0.14 s
+  The port is genuinely faster on the same day — not the cross-day
+  driver drift suspected earlier (today's OLD binary itself measures
+  ~15% slower than the Dec 02 journal row). Split of the gap: ~0.13
+  ms/frame is the old viewer's per-frame DrawGrid(20) debug grid
+  (measured by adding the same grid to the Janet script locally:
+  0.604 -> 0.73 ms, matching OLD); the remaining ~0.08 ms is the old
+  example's per-frame label work and matrix path, unexplained beyond
+  noise. Conclusion: the Janet scene :update + draw-queue marshaling
+  costs nothing measurable; the script layer is not the bottleneck.
+  Old worktree removed after the run.
+
+- Session 3 warnings follow-up (user report, Firefox console on the wasm
+  gltf-view): pairs of "WebGL warning: vertexAttribIPointer: 'index'
+  (4294967295) must be < MAX_VERTEX_ATTRIBS" + "enableVertexAttribArray:
+  -1 is not a valid index". Confirmed the known Phase 1 ES2 cosmetic
+  class and pinned the exact mechanism in the vendored raylib:
+  - `rlgl.h` rlDrawRenderBatchActive, non-VAO web path (~3070): binds
+    position/texcoord/normal/color from currentShaderLocs with NO -1
+    guard (guards exist in rmodels.c DrawMesh for normal/color; the
+    batch path checks none). Runs only when vertexCounter > 0, so
+    empty flushes are silent.
+  - raylib's default shader (~4997) declares position/texcoord/color
+    but NOT vertexNormal -> defaultShaderLocs[NORMAL] = -1. Every
+    non-empty batch flush under the default shader (HUD text quads,
+    script fbl.draw primitives) passes -1 into both
+    glVertexAttribPointer and glEnableVertexAttribArray -> the paired
+    warnings. That is the whole engine-side surface: our lit and
+    shadow-depth shaders declare position+texcoord (+normal/color on
+    lit), so entity draws are clean; DrawMesh is guarded.
+  - Mechanism proven independent of the engine: a minimal page calling
+    gl.vertexAttribPointer(0xFFFFFFFF,...) + gl.enableVertexAttribArray(-1)
+    reproduces the byte-identical warning pair (Firefox validates
+    pointer calls through its vertexAttrib[I]Pointer helper, hence the
+    "IPointer" name despite raylib calling glVertexAttribPointer).
+  - Why the headless-Chromium gate never showed it: Chrome does not
+    emit these console warnings. Firefox also logs "VAO extension not
+    found" on init -> the non-VAO path is web-only by construction;
+    desktop stays quiet via the VAO path.
+  - Harmless (invalid-value calls ignored, rendering correct); fix
+    belongs to the scheduled raylib-upgrade session: add loc != -1
+    guards to the batch no-VAO binding block, same shape as the
+    recorded robot.glb texcoord-enable fix.
