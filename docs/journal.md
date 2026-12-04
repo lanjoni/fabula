@@ -1581,3 +1581,9 @@ Agents read this first; the latest entry is the current truth.
   names against scripts/lib/fbl/ with the generated docstrings. The
   import is free at runtime (module cache). hello-main demonstrates it;
   scripting.md records the convention.
+- Stub generator simplified (2026-12-03, user review): dropped the
+  'planned' fn lists — the tool lists only namespaces, and emits only
+  what the engine actually binds (non-nil binding values, so old
+  placeholder members do not feed back in). Unbound namespaces generate
+  header-only files; protocol.md stays the planned surface, and stubs
+  never advertise non-working fns to the editor.
