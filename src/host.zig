@@ -188,6 +188,14 @@ pub fn run(opts: Opts) !void {
             }
         }
 
+        // FPS readout, top-right so script HUD text (top-left corner
+        // convention) never collides (journal follow-up: every example
+        // shows one).
+        var fps_buf: [16]u8 = undefined;
+        const fps_label = std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{rl.GetFPS()}) catch "FPS";
+        const fps_w = rl.MeasureText(fps_label.ptr, 18);
+        rl.DrawText(fps_label.ptr, opts.width - fps_w - 10, 10, 18, rl.DARKGREEN);
+
         e.draw.clear();
         e.render.endFrame(@intCast(@max(0, rl.GetFPS())));
 

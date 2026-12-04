@@ -1686,3 +1686,13 @@ Agents read this first; the latest entry is the current truth.
     ReleaseSafe native, scripts/check green (tests + native + all 10
     wasm bundles). Real-browser visual confirmation pending for the
     human as usual.
+- Same-session follow-ups (from the session-2 bench request): uncapped
+  input-demo (pure Janet) measures 0.325 ms/frame (~3075 fps), startup
+  ~0.13 s (journal linear-fit method, rep of 2; old Zig baseline:
+  0.309 ms/frame) — the scene :update pcall + draw-queue marshaling
+  costs ~0.02 ms/frame over the hand-rolled Zig loop. The bench also
+  surfaced a missing piece: the old example drew the FPS label itself,
+  the pure-Janet port dropped it and host.run never had one — the
+  harness now draws an "FPS: n" readout top-right (top-right so script
+  HUD text in the top-left corner convention never collides), restoring
+  the journal's every-example-readout convention for all harness games.
