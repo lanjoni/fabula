@@ -188,7 +188,13 @@ Restart plan (session boundaries flex). NEXT SESSION starts at 2.
    delta factors scale a single scene's :update, XTEST-injected W walks
    the sphere through the whole chain (key -> poll -> action query ->
    script update -> draw queue -> present).
-3. fbl.ent + fbl.render spawn (+ gltf-view port).
+3. [x] fbl.ent + fbl.render spawn (+ gltf-view port) (2026-12-03;
+   details in docs/journal.md): data-first entities over the ECS store
+   (engine-managed :mesh/:pos/:rot/:scale keys + script-private data
+   bag), gltf/glb asset cfuns with the node data parsed engine-side
+   (pure, testable) and the GPU half behind a host loader hook, harness
+   auto-draw of :mesh entities under the lit shader + default shadow
+   rig + camera auto-framing, and gltf-view as a pure Janet script.
 4. fbl.phys + fbl.nav (physics-shapes + nav-agents ports, script-drawn
    via fbl.draw).
 5. fbl.camera + lights (nav-physics port).

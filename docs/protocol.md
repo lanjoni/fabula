@@ -177,7 +177,10 @@ steps characters — scripts only set velocities:
     `{:name :extras :pos :rot :scale}` — names + custom properties as
     data for the feles-tales-style adapter pattern (glb scene ->
     entities). The full level/ mapping lands with Phase 5.
-  - GPU resources are freed by origin teardown (architecture.md).
+  - GPU resources free when the last entity referencing the mesh is
+    destroyed (engine-side refcount; shutdown releases stragglers) —
+    the implementable reading of the origin-teardown guarantee for
+    shared assets
 - Lights (budget policy: one shadow-casting directional by default,
   ~4 point/spot max):
   - `(fbl.render/light-add! props)` -> id — props: `:kind
@@ -262,11 +265,16 @@ gizmos, grid/plane snap, tile stamping, undo/redo as fbl.editor/ cfuns.
 
 Status: session 1 landed the editor stubs (scripts/lib/fbl/), the
 shared host harness (`host.run`) and the fbl bridge with real cfuns for
-fbl.input and fbl.render; session 2 landed the engine loop (fbl.game
-hook + frame counter + quit), fbl.scene lifecycle (map register!,
-depending validation, deferred switch!, push!, pop!, per-scene delta
-factors) and the fbl.draw immediate-mode queue flushed by the harness.
-Remaining implementation order after here: fbl.ent + fbl.render spawn,
-fbl.phys + fbl.nav, fbl.camera + lights, netrepl, hot-reload, web
-netrepl. Debug harness flags (`FABULA_*`) stay out of the protocol —
-example-host concerns.
+fbl.input and fbl.render/session; session 2 landed the engine loop
+(fbl.game hook + frame counter + quit), fbl.scene lifecycle (map
+register!, depending validation, deferred switch!, push!, pop!,
+per-scene delta factors) and the fbl.draw immediate-mode queue flushed
+by the harness; session 3 landed fbl.ent (data-first entities over the
+ECS store, engine-managed transform/mesh keys, mutable data bag,
+origin teardown) and the fbl.render asset cfuns (load-gltf +
+gltf-nodes; GPU half behind a host loader hook), plus harness auto-draw
+of :mesh entities (lit shader + default shadow rig) and the gltf-view
+port as a pure Janet script.
+Remaining implementation order after here: fbl.phys + fbl.nav,
+fbl.camera + lights, netrepl, hot-reload, web netrepl. Debug harness
+flags (`FABULA_*`) stay out of the protocol — example-host concerns.

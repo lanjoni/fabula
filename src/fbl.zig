@@ -87,7 +87,37 @@ pub fn panicFmt(buf: []u8, comptime fmt: []const u8, args: anytype) noreturn {
     j.janet_panic(msg.ptr);
 }
 
-fn doStringZ(env: [*c]j.JanetTable, src: [:0]const u8) Error!j.Janet {
+// Reads a whole file through libc stdio: fopen/fread exist natively
+// (glibc) and on the wasm build (emscripten's virtual FS maps them).
+// Same host seam as getenv/fputs above; std.fs is not linkable on
+// wasm32-freestanding.
+extern fn fopen(path: [*:0]const u8, mode: [*:0]const u8) ?*anyopaque;
+extern fn fread(ptr: [*]u8, size: usize, n: usize, stream: *anyopaque) usize;
+extern fn fseek(stream: *anyopaque, offset: c_long, whence: c_int) c_int;
+extern fn ftell(stream: *anyopaque) c_long;
+extern fn fclose(stream: *anyopaque) c_int;
+const seek_end = 2;
+const seek_start = 0;
+
+pub const ReadFileError = error{ FileOpenFailed, OutOfMemory };
+
+pub fn readFile(alloc: std.mem.Allocator, path: []const u8) ReadFileError![]u8 {
+    var pbuf: [1024]u8 = undefined;
+    const z = std.fmt.bufPrintZ(&pbuf, "{s}", .{path}) catch return error.OutOfMemory;
+    const f = fopen(z.ptr, "rb") orelse return error.FileOpenFailed;
+    defer _ = fclose(f);
+    if (fseek(f, 0, seek_end) != 0) return error.FileOpenFailed;
+    const size: usize = @intCast(ftell(f));
+    _ = fseek(f, 0, seek_start);
+    // Bounded by the 1 KB path stack frame above; oversized hosts fail
+    // the open instead of feeding the game a truncated name.
+    const buf = alloc.alloc(u8, size) catch return error.OutOfMemory;
+    const got = fread(buf.ptr, 1, size, f);
+    if (got != size) return error.FileOpenFailed;
+    return buf;
+}
+
+pub fn doStringZ(env: [*c]j.JanetTable, src: [:0]const u8) Error!j.Janet {
     var out: j.Janet = undefined;
     if (j.janet_dostring(env, src.ptr, "fbl boot", &out) != 0) {
         logError(src, out);

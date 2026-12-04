@@ -303,23 +303,39 @@ emcc "$TMP/triangle.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" "$TMP/
     --shell-file "$R/minshell.html" \
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
 
+# Phase 4: Janet (amalgamated) as a C object. The engine zig objects reference
+# its externs; emcc links it into bundles that boot the scripting layer.
+if [ ! -f "$TMP/janet.o" ]; then
+    emcc vendor/janet/janet.c -c -o "$TMP/janet.o" -Os -Ivendor/janet
+fi
+
+# Phase 4 session 3: gltf-view as a pure Janet script over the shared
+# host harness. Same link set as hello-main + rmodels (the fixture
+# glTF needs rmodels/cgltf), with the lit shader + shadow pass riding
+# along in the harness modules. Scripts and the fixture are preloaded
+# into the emscripten virtual FS.
 "$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
-    --dep raylib_h --dep camera --dep lit_shader --dep render_stats --dep lighting \
-    --dep render_shadow \
+    --dep host --dep engine \
     -Mroot=examples/gltf-view/main.zig \
-    -Mraylib_h=src/raylib_h.zig -Mcamera=src/camera.zig \
-    --dep raylib_h -Mlit_shader=src/lit_shader.zig \
-    -Mrender_stats=src/render_stats.zig \
-    -Mlighting=src/lighting.zig \
-    --dep raylib_h --dep raymath -Mrender_shadow=src/render_shadow.zig \
-    --dep raylib_h -Mraymath=src/raymath_h.zig \
+    --dep engine --dep raylib_h --dep raymath \
+    -Mhost=src/host.zig \
+    --dep raylib_h --dep raymath \
+    -Mengine=src/engine.zig \
+    -Mraylib_h=src/raylib_h.zig \
+    -Mraymath=src/raymath_h.zig \
     -femit-bin="$TMP/gltf-view.o"
 
-emcc "$TMP/gltf-view.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" \
-    "$TMP/rtext.o" "$TMP/rmodels.o" \
+# -sSTACK_SIZE=8388608: the gltf_nodes JSON walk + janet eval recursion
+# under ASYNCIFY overflows the 64 KB default (same class as the physics
+# bundles' 8 MB; memory growth makes it free).
+emcc "$TMP/gltf-view.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \
+    "$TMP/rtextures.o" "$TMP/rtext.o" "$TMP/rmodels.o" \
     -o "$OUT/fabula-gltf-view.html" \
     --shell-file "$R/minshell.html" \
+    --preload-file scripts/lib@/scripts/lib \
+    --preload-file examples/gltf-view/scripts@/examples/gltf-view/scripts \
     --preload-file assets/test/croctile/waterfallGuide18.gltf@/waterfallGuide18.gltf \
+    -sSTACK_SIZE=8388608 \
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
 
 "$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
@@ -444,12 +460,6 @@ emcc "$TMP/nav-physics.o" "$TMP/zrecast.a" "$TMP/joltc.a" "$TMP/rcore.o" "$TMP/r
     -sSTACK_SIZE=8388608 \
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE_NO_ASYNC
 
-# Phase 4: Janet (amalgamated) as a C object. The engine zig objects reference
-# its externs; emcc links it into bundles that boot the scripting layer.
-if [ ! -f "$TMP/janet.o" ]; then
-    emcc vendor/janet/janet.c -c -o "$TMP/janet.o" -Os -Ivendor/janet
-fi
-
 # Harness gate: the shared src/host.zig harness + engine module (janet
 # externs; the harness bundles link no physics/nav archives, just the
 # raylib windowing core + rmodels for the fbl.draw primitives).
@@ -458,10 +468,12 @@ fi
 "$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
     --dep host --dep engine \
     -Mroot=examples/hello-main/main.zig \
-    --dep engine --dep raylib_h \
+    --dep engine --dep raylib_h --dep raymath \
     -Mhost=src/host.zig \
+    --dep raylib_h --dep raymath \
     -Mengine=src/engine.zig \
     -Mraylib_h=src/raylib_h.zig \
+    -Mraymath=src/raymath_h.zig \
     -femit-bin="$TMP/hello-main.o"
 
 emcc "$TMP/hello-main.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \
@@ -478,10 +490,12 @@ emcc "$TMP/hello-main.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \
 "$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
     --dep host --dep engine \
     -Mroot=examples/input-demo/main.zig \
-    --dep engine --dep raylib_h \
+    --dep engine --dep raylib_h --dep raymath \
     -Mhost=src/host.zig \
+    --dep raylib_h --dep raymath \
     -Mengine=src/engine.zig \
     -Mraylib_h=src/raylib_h.zig \
+    -Mraymath=src/raymath_h.zig \
     -femit-bin="$TMP/input-demo.o"
 
 emcc "$TMP/input-demo.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \

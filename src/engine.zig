@@ -2,9 +2,9 @@ const std = @import("std");
 // Generated with `zig translate-c vendor/janet/janet.h` (pinned janet 1.43.1).
 const j = @import("janet_h.zig");
 const c = j;
-const fbl = @import("fbl.zig");
 
 pub const ecs = @import("ecs.zig");
+pub const fbl = @import("fbl.zig");
 pub const janet = @import("janet_h.zig");
 pub const jz = @import("jz.zig");
 pub const input = @import("input.zig");
@@ -13,10 +13,14 @@ pub const render_stats = @import("render_stats.zig");
 pub const render_stats_api = @import("render_stats_api.zig");
 pub const scene_graph = @import("scene_graph.zig");
 pub const scene_api = @import("scene_api.zig");
+pub const render_assets = @import("render_assets.zig");
+pub const render_assets_api = @import("render_assets_api.zig");
+pub const ent_api = @import("ent_api.zig");
 pub const draw = @import("draw.zig");
 pub const draw_api = @import("draw_api.zig");
 pub const game_api = @import("game_api.zig");
 pub const lighting = @import("lighting.zig");
+pub const lit_shader = @import("lit_shader.zig");
 pub const camera = @import("camera.zig");
 pub const systems = @import("systems.zig");
 pub const render_batch = @import("render_batch.zig");
@@ -46,6 +50,8 @@ pub const Engine = struct {
     scene: *scene_api.State,
     draw: *draw.Queue,
     game: *game_api.State,
+    ent: *ent_api.State,
+    assets: *render_assets.State,
 
     pub fn boot(opts: BootOpts) Error!Engine {
         if (c.janet_init() != 0) return error.JanetInitFailed;
@@ -61,6 +67,11 @@ pub const Engine = struct {
         dq.* = draw.Queue.init(fbl.allocator);
         const gm = fbl.allocator.create(game_api.State) catch return error.OutOfMemory;
         gm.* = game_api.State.init(fbl.allocator);
+        // Assets before entities: new! wires mesh handles into the store.
+        const ra = fbl.allocator.create(render_assets.State) catch return error.OutOfMemory;
+        ra.* = render_assets.State.init(fbl.allocator);
+        const en = fbl.allocator.create(ent_api.State) catch return error.OutOfMemory;
+        en.* = ent_api.State.init(fbl.allocator, ra);
         // The fbl.<ns> stubs must be importable before the api modules
         // bind the real cfuns into them.
         try fbl.importAll(env, opts.fbl_lib);
@@ -69,7 +80,9 @@ pub const Engine = struct {
         try scene_api.register(env, sc);
         try draw_api.register(env, dq);
         try game_api.register(env, gm);
-        return .{ .env = env, .input = st, .render = rs, .scene = sc, .draw = dq, .game = gm };
+        try ent_api.register(env, en);
+        try render_assets_api.register(env, ra);
+        return .{ .env = env, .input = st, .render = rs, .scene = sc, .draw = dq, .game = gm, .ent = en, .assets = ra };
     }
 
     pub fn shutdown(self: Engine) void {
@@ -87,6 +100,14 @@ pub const Engine = struct {
         game_api.clearRegistered(self.game);
         self.game.deinit();
         fbl.allocator.destroy(self.game);
+        // Entities release mesh handles first; remaining assets free via
+        // the loader's unload hook (host-side raylib models).
+        ent_api.clearRegistered(self.ent);
+        self.ent.deinit();
+        fbl.allocator.destroy(self.ent);
+        render_assets_api.clearRegistered(self.assets);
+        self.assets.deinit();
+        fbl.allocator.destroy(self.assets);
         c.janet_deinit();
     }
 

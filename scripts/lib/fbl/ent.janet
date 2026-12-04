@@ -2,3 +2,53 @@
 # tools/gen-fbl-stubs.janet (zig build gen-stubs). Do not edit by hand:
 # changes are overwritten. A running engine binds the real cfuns to
 # these names at boot; the surface is docs/protocol.md.
+(def data
+  "(fbl.ent/data id)
+
+The per-entity mutable table (FSM state, timers, counters). Engine-owned; seeded from the spawn props' script keys. Keep immutable values inside and swap whole values \xE2\x80\x94 no per-frame allocation. Unknown ids throw."
+  nil)
+
+(def destroy!
+  "(fbl.ent/destroy! id)
+
+Destroy one entity. Mesh references release; GPU resources free when a handle's last user goes."
+  nil)
+
+(def get-pos
+  "(fbl.ent/get-pos id) -> [x y z]"
+  nil)
+
+(def get-rot
+  "(fbl.ent/get-rot id) -> [x y z w]"
+  nil)
+
+(def get-scale
+  "(fbl.ent/get-scale id) -> [x y z]"
+  nil)
+
+(def new!
+  "(fbl.ent/new! origin props)
+
+Spawn an entity with the given origin (keyword/symbol/string) and props table/struct -> the entity id. Engine-managed prop keys: :mesh (a mesh handle from fbl.render/load-gltf), :pos [x y z], :rot [x y z w], :scale [x y z]. Any other keys become the entity's private data (see fbl.ent/data)."
+  nil)
+
+(def remove-by-origin!
+  "(fbl.ent/remove-by-origin! origin)
+
+Bulk teardown of every entity with the given origin -> count removed. One call reloads a level or clears a group."
+  nil)
+
+(def set-pos!
+  "(fbl.ent/set-pos! id [x y z])"
+  nil)
+
+(def set-rot!
+  "(fbl.ent/set-rot! id [x y z w])
+
+Rotation quaternion."
+  nil)
+
+(def set-scale!
+  "(fbl.ent/set-scale! id [x y z])"
+  nil)
+

@@ -212,32 +212,6 @@ pub fn build(b: *std.Build) void {
     const run_triangle_step = b.step("run-triangle", "Run the native triangle gate app");
     run_triangle_step.dependOn(&triangle_run.step);
 
-    // Phase 1 milestone: glTF mesh loading, validated against the Crocotile
-    // fixture. Camera/input exercised via raylib's orbital camera.
-    const gltf_view_mod = b.createModule(.{
-        .root_source_file = b.path("examples/gltf-view/main.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    gltf_view_mod.addImport("raylib_h", raylib_h_mod);
-    gltf_view_mod.addImport("camera", camera_mod);
-    gltf_view_mod.addImport("lit_shader", lit_shader_h_mod);
-    gltf_view_mod.addImport("render_stats", render_stats_h_mod);
-    gltf_view_mod.addImport("lighting", lighting_h_mod);
-    gltf_view_mod.addImport("render_shadow", render_shadow_h_mod);
-    gltf_view_mod.addImport("raymath", raymath_h_mod);
-    gltf_view_mod.linkLibrary(raylib_lib);
-    addHostLibPath(gltf_view_mod, target);
-    const gltf_view_exe = b.addExecutable(.{
-        .name = "fabula-gltf-view",
-        .root_module = gltf_view_mod,
-    });
-    b.installArtifact(gltf_view_exe);
-
-    const gltf_view_run = b.addRunArtifact(gltf_view_exe);
-    const run_gltf_view_step = b.step("run-gltf-view", "Run the native glTF viewer");
-    run_gltf_view_step.dependOn(&gltf_view_run.step);
-
     // Phase 1 milestone: static geometry batching — a 528-object level
     // baked into one mesh per material via render_batch.
     const render_batch_h_mod = b.createModule(.{
@@ -333,6 +307,25 @@ pub fn build(b: *std.Build) void {
     });
     host_mod.linkLibrary(raylib_lib);
     addHostLibPath(host_mod, target);
+
+    // Phase 4 session 3: gltf-view is a pure Janet script over the
+    // shared host harness (mesh auto-draw + lit shader + shadow rig);
+    // its Zig side is one host.run call.
+    const gltf_view_mod = b.createModule(.{
+        .root_source_file = b.path("examples/gltf-view/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "host", .module = host_mod }},
+    });
+    const gltf_view_exe = b.addExecutable(.{
+        .name = "fabula-gltf-view",
+        .root_module = gltf_view_mod,
+    });
+    b.installArtifact(gltf_view_exe);
+
+    const gltf_view_run = b.addRunArtifact(gltf_view_exe);
+    const run_gltf_view_step = b.step("run-gltf-view", "Run the native glTF viewer");
+    run_gltf_view_step.dependOn(&gltf_view_run.step);
 
     // Phase 4 session 2: input-demo is a pure Janet script over the
     // shared host harness — one host.run call in Zig.
