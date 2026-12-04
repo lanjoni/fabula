@@ -98,9 +98,18 @@ pub const Engine = struct {
 
     // Hosts extend the env with game cfuns in their setup hook; members
     // of a dotted name bind as one symbol (the game's own tree, no fbl.*).
-    // func is a plain Zig fn marshaled via jz.cfun (params extracted,
-    // arity fixed, return wrapped); engine internals bind raw cfuns with
-    // janet_def directly.
+    // func is a plain Zig fn marshaled via jz.cfun; engine internals bind
+    // raw cfuns with janet_def directly.
+    //
+    // jz.cfun limits (see src/jz.zig):
+    //   params:  []const u8 (any value as bytes), f64, i32, bool;
+    //            compound data ([x y z], tables) needs j.Janet passthrough
+    //   returns: void (nil), bool, i32, f64; structs/strings need j.Janet
+    //   arity:   fixed to the param count (no optional/variadic/kwargs)
+    //   errors:  no error returns — panic with janet_panic or return data;
+    //            janet_panic longjmps past pending defers
+    //   slices:  extracted bytes are janet-GC-owned; copy if kept past
+    //            the call
     pub fn define(self: Engine, comptime name: [:0]const u8, comptime func: anytype, doc: [:0]const u8) void {
         j.janet_def(self.env, name, j.janet_wrap_cfunction(jz.cfun(name, func)), doc);
     }
