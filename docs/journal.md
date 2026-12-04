@@ -1558,3 +1558,14 @@ Agents read this first; the latest entry is the current truth.
   .scripts = "scripts/hello". scripting.md module section and protocol
   thin-main sample updated; the reset decisions in roadmap keep their
   original wording as history.
+
+- fbl editor stubs go generated (2026-12-03, user request): a dev tool
+  regenerates scripts/lib/fbl/*.janet from the running engine — bound
+  cfuns emit with their janet_def docstrings (real multi-line literals
+  for editor rendering); unbound protocol members stay bare nil defs,
+  listed per namespace in tools/gen-fbl-stubs.janet 'planned' (dropped
+  automatically as cfuns land). zig build gen-stubs runs it
+  (examples/gen-fbl-stubs, native only); output is idempotent — re-run
+  after api sessions and commit the diff. Janet gotchas hit: each only
+  supports :in (kv loops are eachp, or loop with :pairs + :when
+  modifiers); destructuring a keyword yields its bytes.

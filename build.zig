@@ -375,6 +375,24 @@ pub fn build(b: *std.Build) void {
     const run_hello_main_step = b.step("run-hello-main", "Run the harness gate (Janet boot + fbl bridge)");
     run_hello_main_step.dependOn(&hello_main_run.step);
 
+    // Dev tool: regenerates the fbl editor stubs (scripts/lib/fbl/) from
+    // the engine's bound cfuns. Native only; needs cwd = repo root.
+    const gen_stubs_mod = b.createModule(.{
+        .root_source_file = b.path("examples/gen-fbl-stubs/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "engine", .module = engine_mod }},
+    });
+    const gen_stubs_exe = b.addExecutable(.{
+        .name = "fabula-gen-stubs",
+        .root_module = gen_stubs_mod,
+    });
+    b.installArtifact(gen_stubs_exe);
+
+    const gen_stubs_run = b.addRunArtifact(gen_stubs_exe);
+    const gen_stubs_step = b.step("gen-stubs", "Regenerate the fbl editor stubs from the engine cfuns");
+    gen_stubs_step.dependOn(&gen_stubs_run.step);
+
     // Phase 2 milestone: Jolt Hello World port on the engine physics seam
     // — pyramid of boxes + shape drops, native and wasm.
     const physics_mod = b.createModule(.{
