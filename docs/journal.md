@@ -1705,3 +1705,98 @@ Agents read this first; the latest entry is the current truth.
   that path). Note: a script cannot stack a second scene in the same
   frame as a switch! (one pending op — later calls replace), so the
   demo's HUD lives in the world scene's :update.
+
+- Phase 4 session 3 — fbl.ent + fbl.render spawn + gltf-view port
+  (2026-12-03). Restart plan item 3.
+  - `src/ent_api.zig`: the fbl.ent cfuns over the ecs.Store (engine
+    struct now owns `ent` + `assets` states). Props are copied into an
+    ENGINE-OWNED mutable Janet table (the data bag returned by
+    `fbl.ent/data`; rooted per entity). Engine-managed keys
+    (`:mesh/:pos/:rot/:scale`) are read at spawn (transform seeds +
+    mesh handle) and STRIPPED from the bag — transforms live in the
+    store, so the bag never holds stale transforms. destroy! and
+    remove-by-origin! release the entity's mesh refs. Meshes are a
+    sidecar map entity id -> handle; the GPU half frees through the
+    asset store's refcount.
+  - `src/gltf_nodes.zig` (pure): glTF scene-graph reader for
+    gltf-nodes — raylib's LoadModel flattens the hierarchy, so the
+    level adapter needs its own parse. Hand-rolled recursive JSON
+    parser (std.json deliberately avoided for the wasm32-freestanding
+    target; allocation via the caller arena, depth-capped 64, escapes +
+    surrogate pairs decoded, GLB JSON-chunk decode). Scope: top-level
+    nodes in file order, name/translation/rotation/scale/extras only.
+    Tests: escape/surrogate decoding, the Crocotile fixture (33 nodes /
+    32 with extras), robot.glb (GLB path), malformed inputs.
+  - `src/render_assets.zig` + `src/render_assets_api.zig`: pure asset
+    store behind `fbl.render/load-gltf` + `gltf-nodes`. Handles are
+    engine integers; each entry holds the parsed node doc + refcount.
+    GPU loading is a host loader hook (load/unload), so the whole
+    cfuns chain is testable WITHOUT raylib — the engine suite runs
+    load-gltf against the real fixture. Refcount rule: entity spawns
+    retain; teardowns release; the unload hook fires when the last
+    reference goes (the implementable reading of "GPU resources freed
+    by origin teardown" for shared assets — protocol.md updated).
+    fbl.zig grew a libc stdio readFile seam (fopen/fread exist native
+    and in emcc's virtual FS; std.fs is not linkable on wasm32).
+  - Harness (`src/host.zig`): :mesh auto-draw (PushMatrix +
+    rlMultMatrixf with ecs.toMat + DrawMesh per mesh, meshes BEFORE
+    script primitives so the buffered primitive batch flushes after —
+    no flush seam needed), lit shader applied to loaded models
+    (FABULA_UNLIT honored), default shadow rig (caster frames the mesh
+    bounds once they exist, static thereafter; FABULA_SHADOWS=0 keeps
+    the zero-cost off path; FBO failure degrades to shadowless),
+    camera auto-framing to mesh bounds once (the fbl.camera session
+    takes ownership later), meshes counted into render/stats. The
+    GltfStore lives in the harness and backs the loader hook. Native
+    A/B pixels: lit vs unlit 68.5k px differ; shadows-on vs off 4.8k
+    px differ — both engine paths live in the harness.
+  - Gate: examples/gltf-view is now a pure Janet script — Zig side =
+    one host.run call + the emscripten shim. The script resolves the
+    fixture (native repo path vs wasm preload root) with a fiber probe
+    (load fails -> fiber status not :dead), spawns the level entity
+    `:level {:mesh handle}`, and the HUD proves the gltf-nodes surface
+    (nodes 33 / named 33 / extras 32 on the Crocotile fixture) plus a
+    script-owned render/stats readout. Native FABULA_SHOT verified
+    (full waterfall scene, lit, auto-framed); hello-main and
+    input-demo re-verified unchanged.
+  - Janet gotchas earned this session:
+    - `register!` does NOT activate a scene; the script must call
+      `(fbl.scene/switch!)` too (first run drew an empty sky).
+    - `protect` returns a 2-TUPLE in Janet 1.43 (:ok/:error struct
+      indexing fails with "expected integer key"); the script uses an
+      explicit fiber/status probe instead.
+    - `janet_panicf` has no `%.*s` — build messages with bufPrintZ.
+    - janet_h (translate-c) has no janet_tuple_put; fill tuples by
+      direct index on the janet_tuple_begin pointer.
+    - janet_put/janet_next/janet_gcroot take Janet values, not table
+      pointers (unwrap_table slips are compile errors, not runtime).
+    - Root a container the moment its constructor returns; puts can
+      allocate and sweep (repeated render_stats lesson). Bottom-up
+      conversion: child rooted at creation, unrooted after attaching
+      to an already-rooted parent.
+    - std hash map `deinit` sets self.* = undefined: the harness's
+      trailing `defer models.deinit` re-poisoned the map AFTER the
+      explicit reset, and engine-shutdown's release path read the
+      0xAA metadata ("incorrect alignment"). Rule: engine shutdown
+      runs hooks into host state after host defers — reset or null
+      the loader state explicitly, never leave a defer that undefines
+      it.
+  - Wasm: the engine module now compiles lit_shader + render_shadow
+    sources (host reaches them through eng re-exports), so harness
+    bundles declare `--dep raylib_h --dep raymath` on -Mengine (dep
+    lines attach to the NEXT -M; attaching to -Mhost broke all three
+    harness bundles). gltf-view bundle (fixture + scripts + janet +
+    rmodels): 3.38 MB wasm — ASYNCIFY instrument still on for this
+    bundle; -sSTACK_SIZE=8388608 REQUIRED (the gltf_nodes JSON walk +
+    janet recursion overflow the 64 KB default; same class as the
+    physics bundles). Headless console pass over http: WebGL2 init,
+    fixture loads (Model basic data + 33 meshes), 33 mesh uploads, no
+    uncaught RuntimeError; canvas screenshot capture stayed
+    environmentally flaky for ASYNCIFY bundles (long-running note) —
+    console pass + native screenshot carry the gate; real-browser
+    visual check pending for the human as usual.
+  - Gates: zig build test green (engine suite now includes the ent +
+    asset + gltf_nodes suites; stays raylib-free — CI-regression
+    guard holds), zig fmt clean (pinned zig), scripts/check green
+    (tests + ReleaseSafe native + all 10 wasm bundles), native
+    screenshots verified for the port + both harness demos.

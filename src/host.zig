@@ -3,17 +3,27 @@
 // (keys/buttons/axes -> fbl.input, pointer deltas -> the harness orbit
 // camera until the fbl.camera cfuns land), the engine boot, the
 // per-frame engine loop (game hook -> scene updates -> deferred
-// transitions -> input post-update) and the FABULA_* debug knobs
-// (FABULA_SHOT, FABULA_MAXFPS). Physics steps and :mesh auto-draw
-// arrive with their sessions.
+// transitions -> input post-update), the auto-draw of :mesh entities
+// under the engine lit shader (with the default one-caster shadow rig),
+// and the FABULA_* debug knobs (FABULA_SHOT, FABULA_MAXFPS, FABULA_FPS,
+// FABULA_SHADOWS=0, FABULA_UNLIT=1). Physics steps arrive with their
+// session.
 const std = @import("std");
 const eng = @import("engine");
 const rl = @import("raylib_h");
+const lit_shader = eng.lit_shader;
+const render_shadow = eng.render_shadow;
 
 extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
 // raylib holds the 2D batch until EndDrawing flushes; the FABULA_SHOT
 // gate needs the pixels on screen already.
 extern fn rlDrawRenderBatchActive() void;
+// rlgl state fns are compiled into raylib but not declared in raylib.h.
+extern fn rlDisableBackfaceCulling() void;
+extern fn rlEnableBackfaceCulling() void;
+extern fn rlPushMatrix() void;
+extern fn rlPopMatrix() void;
+extern fn rlMultMatrixf(matf: *const f32) void;
 
 pub const Opts = struct {
     title: [:0]const u8,
@@ -30,8 +40,8 @@ pub const Opts = struct {
     width: c_int = 960,
     height: c_int = 600,
     clear_color: rl.Color = rl.SKYBLUE,
-    // Harness orbit camera default; scripts re-point it when the
-    // fbl.camera cfuns land.
+    // Harness orbit camera start distance; auto-framed to entity mesh
+    // bounds once meshes exist (fbl.camera cfuns land in session 5).
     camera_dist: f32 = 20,
 };
 
@@ -59,6 +69,11 @@ fn fpsDebugEnabled() bool {
     return std.mem.eql(u8, std.mem.span(v), "1");
 }
 
+fn envFlag(name: [*:0]const u8) bool {
+    const v = getenv(name) orelse return false;
+    return std.mem.eql(u8, std.mem.span(v), "1");
+}
+
 fn toV3(v: eng.camera.Vec3) rl.Vector3 {
     return .{ .x = v[0], .y = v[1], .z = v[2] };
 }
@@ -67,11 +82,122 @@ fn toColor(c: [4]u8) rl.Color {
     return .{ .r = c[0], .g = c[1], .b = c[2], .a = c[3] };
 }
 
+// Host GLTF store backing the engine's render_assets loader hook: the
+// engine parses node data, the harness owns the raylib models plus the
+// lit-shader application. Models unload through the same hook when a
+// mesh handle's last entity reference releases.
+const GltfStore = struct {
+    lit: rl.Shader,
+    models: std.AutoHashMapUnmanaged(u32, rl.Model) = .empty,
+
+    fn load(ctx: *anyopaque, handle: u32, path: [:0]const u8) bool {
+        const self: *GltfStore = @ptrCast(@alignCast(ctx));
+        const model = rl.LoadModel(path.ptr);
+        if (!rl.IsModelValid(model)) return false;
+        var mi: usize = 0;
+        while (mi < @as(usize, @intCast(model.materialCount))) : (mi += 1) {
+            model.materials[mi].shader = self.lit;
+        }
+        self.models.put(fblAlloc(), handle, model) catch {
+            rl.UnloadModel(model);
+            return false;
+        };
+        return true;
+    }
+
+    fn unload(ctx: *anyopaque, handle: u32) void {
+        const self: *GltfStore = @ptrCast(@alignCast(ctx));
+        if (self.models.fetchRemove(handle)) |kv| rl.UnloadModel(kv.value);
+    }
+
+    fn setShader(self: *GltfStore, shader: rl.Shader) void {
+        var it = self.models.iterator();
+        while (it.next()) |kv| {
+            const model = kv.value_ptr.*;
+            var mi: usize = 0;
+            while (mi < @as(usize, @intCast(model.materialCount))) : (mi += 1) {
+                model.materials[mi].shader = shader;
+            }
+        }
+    }
+};
+
+// Engine allocations: the host-libc/fbl seam (see docs for the wasm
+// allocator story). Mirrors fbl.allocator via the engine import.
+fn fblAlloc() std.mem.Allocator {
+    return eng.fbl.allocator;
+}
+
+const ident_mat = rl.Matrix{ .m0 = 1, .m5 = 1, .m10 = 1, .m15 = 1 };
+
+// Draws every live entity carrying a mesh. Auto-drawn meshes render
+// first, script fbl.draw primitives after (overlay order); DrawMesh is
+// immediate while primitives batch, so no flush seam is needed.
+fn drawMeshEntities(
+    e: *eng.Engine,
+    store: *GltfStore,
+    stats: bool,
+    min: ?*[3]f32,
+    max: ?*[3]f32,
+) usize {
+    var drawn: usize = 0;
+    for (e.ent.store.entries.items) |entry| {
+        const handle = e.ent.meshes.get(@intCast(entry.id.id())) orelse continue;
+        const model = store.models.get(handle) orelse continue;
+        const m = eng.ecs.toMat(entry.transform);
+        rlPushMatrix();
+        rlMultMatrixf(@ptrCast(&m));
+        var smi: usize = 0;
+        while (smi < @as(usize, @intCast(model.meshCount))) : (smi += 1) {
+            const mesh = model.meshes[smi];
+            rl.DrawMesh(mesh, model.materials[@intCast(model.meshMaterial[smi])], ident_mat);
+            if (stats) e.render.recordMesh(@intCast(mesh.triangleCount));
+            drawn += 1;
+            if (min != null and max != null) {
+                const bb = rl.GetMeshBoundingBox(mesh);
+                var corner: [4][3]f32 = undefined;
+                corner[0] = .{ bb.min.x, bb.min.y, bb.min.z };
+                corner[1] = .{ bb.max.x, bb.min.y, bb.min.z };
+                corner[2] = .{ bb.min.x, bb.max.y, bb.min.z };
+                corner[3] = .{ bb.min.x, bb.min.y, bb.max.z };
+                for (corner) |ct| {
+                    const x = m[0] * ct[0] + m[4] * ct[1] + m[8] * ct[2] + m[12];
+                    const y = m[1] * ct[0] + m[5] * ct[1] + m[9] * ct[2] + m[13];
+                    const z = m[2] * ct[0] + m[6] * ct[1] + m[10] * ct[2] + m[14];
+                    min.?[0] = @min(min.?[0], x);
+                    min.?[1] = @min(min.?[1], y);
+                    min.?[2] = @min(min.?[2], z);
+                    max.?[0] = @max(max.?[0], x);
+                    max.?[1] = @max(max.?[1], y);
+                    max.?[2] = @max(max.?[2], z);
+                }
+            }
+        }
+        rlPopMatrix();
+    }
+    return drawn;
+}
+
 pub fn run(opts: Opts) !void {
     const shot = shotArgs();
 
     var e = try eng.Engine.boot(.{ .fbl_lib = opts.fbl_lib });
     defer e.shutdown();
+
+    // Window first: load-gltf runs from scripts and needs a live GL
+    // context behind the loader hook.
+    rl.InitWindow(opts.width, opts.height, opts.title.ptr);
+    defer rl.CloseWindow();
+    rl.SetTargetFPS(targetFps());
+
+    const lit = lit_shader.load();
+    if (lit.id == 0) return error.ShaderLoadFailed;
+    defer rl.UnloadShader(lit);
+    lit_shader.setConfig(lit, if (envFlag("FABULA_UNLIT")) lit_shader.unlit_config else lit_shader.default_config);
+
+    var store = GltfStore{ .lit = lit };
+    e.assets.setLoader(.{ .ctx = @ptrCast(&store), .load = GltfStore.load, .unload = GltfStore.unload });
+
     if (opts.setup) |setup| try setup(&e);
 
     // Imports resolve under the game's script root; main defaults there.
@@ -84,11 +210,27 @@ pub fn run(opts: Opts) !void {
     // surface here as an error — never as a crash.
     _ = try e.evalFile(main);
 
-    rl.InitWindow(opts.width, opts.height, opts.title.ptr);
-    defer rl.CloseWindow();
-    rl.SetTargetFPS(targetFps());
-
     var orbit = eng.camera.Orbit{ .dist = opts.camera_dist };
+    var did_frame = false;
+
+    // Shadow rig: the light budget's default one directional caster
+    // frames the entity mesh bounds once they exist (static scene
+    // assumption, matching the gltf-view session's caster rule).
+    // FABULA_SHADOWS=0 skips the pass entirely (identical output and
+    // frame cost to the shadowless shader). An FBO failure degrades to
+    // shadowless rendering instead of failing the game.
+    const shadow_on = render_shadow.knobEnabled();
+    const shadow_settings = render_shadow.Settings{};
+    const shadow_locs = lit_shader.shadowLocs(lit);
+    var shadow_pass: ?render_shadow.Pass = null;
+    var shadow_set = false;
+    var caster: render_shadow.Caster = undefined;
+    const identity = rl.Matrix{ .m0 = 1, .m5 = 1, .m10 = 1, .m15 = 1 };
+    lit_shader.setShadow(lit, shadow_locs, identity, 0.0, !shadow_on);
+
+    var bounds_min: [3]f32 = .{ 0, 0, 0 };
+    var bounds_max: [3]f32 = .{ 0, 0, 0 };
+    var have_bounds = false;
 
     // Device adapter state: held key/button codes and axis values, read
     // fresh every frame below.
@@ -146,11 +288,39 @@ pub fn run(opts: Opts) !void {
         // update callbacks.
         e.input.endFrame();
 
+        // Caster once mesh bounds exist.
+        if (shadow_on and shadow_pass == null and have_bounds) {
+            caster = render_shadow.Caster.fromBounds(lit_shader.default_config.dir, bounds_min, bounds_max, shadow_settings);
+            if (render_shadow.Pass.init(shadow_settings)) |p| {
+                shadow_pass = p;
+            } else |_| {}
+        }
+
         e.render.beginFrame();
 
         rl.BeginDrawing();
         defer rl.EndDrawing();
         rl.ClearBackground(opts.clear_color);
+
+        // glTF doubleSided materials are not tracked per-mesh in raylib;
+        // mirrored leaf quads (CW winding) vanish under backface culling.
+        // The shadow pass keeps culling off too: those same quads must
+        // write depth for the canopy to self-shadow correctly.
+        rlDisableBackfaceCulling();
+
+        // PASS 1: depth from the light. stats=false: the pass is
+        // engine-internal, render/stats counts the scene draw only.
+        if (shadow_pass) |*pass| {
+            store.setShader(pass.depth_shader);
+            const light_vp = pass.begin(caster);
+            _ = drawMeshEntities(&e, &store, false, null, null);
+            pass.end();
+            store.setShader(lit);
+            if (!shadow_set) {
+                lit_shader.setShadow(lit, shadow_locs, light_vp, shadow_settings.bias, true);
+                shadow_set = true;
+            }
+        }
 
         const cam = rl.Camera{
             .position = toV3(orbit.position()),
@@ -160,6 +330,13 @@ pub fn run(opts: Opts) !void {
             .projection = rl.CAMERA_PERSPECTIVE,
         };
         rl.BeginMode3D(cam);
+
+        // Engine auto-draw of :mesh entities (stats counted, bounds fed).
+        if (shadow_pass) |*pass| pass.bindSampler(lit, shadow_locs.sampler);
+        const drawn = drawMeshEntities(&e, &store, true, if (!did_frame) &bounds_min else null, if (!did_frame) &bounds_max else null);
+        if (drawn > 0 and !have_bounds) have_bounds = true;
+
+        // Script-drawn primitives: overlay after the meshes.
         for (e.draw.items.items) |item| {
             const col = toColor(item.color);
             switch (item.kind) {
@@ -181,10 +358,23 @@ pub fn run(opts: Opts) !void {
                 .text => {}, // 2D overlay pass below
             }
         }
-        // Engine auto-draw of :mesh entities arrives with the ent/render
-        // session; the queue flushes before it (overlay batch per the
-        // protocol's call-sequence ordering).
         rl.EndMode3D();
+        rlEnableBackfaceCulling();
+
+        // Camera framing: orbit around the mesh bounds once (the
+        // fbl.camera cfuns will own this from session 5).
+        if (drawn > 0 and !did_frame and have_bounds) {
+            const center: [3]f32 = .{
+                (bounds_min[0] + bounds_max[0]) / 2.0,
+                (bounds_min[1] + bounds_max[1]) / 2.0,
+                (bounds_min[2] + bounds_max[2]) / 2.0,
+            };
+            const size = @max(@max(bounds_max[0] - bounds_min[0], bounds_max[1] - bounds_min[1]), bounds_max[2] - bounds_min[2]);
+            orbit.frame(center, size);
+            did_frame = true;
+        }
+
+        e.render.setMeshes(@intCast(drawn));
 
         // 2D overlay pass: text queued from scripts.
         for (e.draw.items.items) |item| {
@@ -216,4 +406,11 @@ pub fn run(opts: Opts) !void {
             }
         }
     }
+
+    // Free the models while the window/GL context is still alive; the
+    // engine shutdown's release path then finds an empty store. Done
+    // explicitly, not in a defer: hash map deinit undefines the struct,
+    // and shutdown's release still reads it after this.
+    store.models.deinit(fblAlloc());
+    store.models = .empty;
 }

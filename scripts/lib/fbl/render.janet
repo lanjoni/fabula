@@ -2,6 +2,18 @@
 # tools/gen-fbl-stubs.janet (zig build gen-stubs). Do not edit by hand:
 # changes are overwritten. A running engine binds the real cfuns to
 # these names at boot; the surface is docs/protocol.md.
+(def gltf-nodes
+  "(fbl.render/gltf-nodes handle)
+
+Node tables for a loaded glTF: {:name :extras :pos :rot :scale} in file order (name/extras/pos/rot/scale are nil when the node omits them). extras is a table of the glTF node's custom properties (Crocotile objects export them)."
+  nil)
+
+(def load-gltf
+  "(fbl.render/load-gltf path)
+
+Load a glTF/GLB asset and return an opaque mesh handle. Node data (names, transforms, glTF extras) is available through fbl.render/gltf-nodes. GPU resources release when the last entity using the mesh is destroyed."
+  nil)
+
 (def stats
   "(fbl.render/stats)
 
