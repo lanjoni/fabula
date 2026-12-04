@@ -1587,3 +1587,12 @@ Agents read this first; the latest entry is the current truth.
   placeholder members do not feed back in). Unbound namespaces generate
   header-only files; protocol.md stays the planned surface, and stubs
   never advertise non-working fns to the editor.
+- Game cfuns surface (2026-12-03, user request): hosts extend the engine
+  with their own cfuns — host.run opts gained .setup (called after boot,
+  before the main script evals) and Engine.define(env member binding,
+  cfun, doc). Names of game cfuns are host-side data, one symbol per
+  dotted name (hello/log), deliberately outside the fbl.* tree.
+  hello-main demonstrates the full loop: Zig defines hello/log in
+  setup, the script calls it (fputs to host stdout, console.log on web).
+  Engine test covers define; the evalFile test now mirrors the host
+  contract by defining hello/log before running the script.

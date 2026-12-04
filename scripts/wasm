@@ -455,7 +455,7 @@ fi
 # windowing core). Scripts are preloaded so boot + fbl stub imports run
 # from the emscripten virtual FS.
 "$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
-    --dep host \
+    --dep host --dep engine \
     -Mroot=examples/hello-main/main.zig \
     --dep engine --dep raylib_h \
     -Mhost=src/host.zig \

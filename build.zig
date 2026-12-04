@@ -360,10 +360,10 @@ pub fn build(b: *std.Build) void {
         .root_source_file = b.path("examples/hello-main/main.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{
-            .name = "host",
-            .module = host_mod,
-        }},
+        .imports = &.{
+            .{ .name = "host", .module = host_mod },
+            .{ .name = "engine", .module = engine_mod },
+        },
     });
     const hello_main_exe = b.addExecutable(.{
         .name = "fabula-hello-main",

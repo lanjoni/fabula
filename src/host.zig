@@ -21,6 +21,9 @@ pub const Opts = struct {
     main: ?[]const u8 = null,
     // Engine-owned fbl.<ns> editor stubs (vendored engine files).
     fbl_lib: []const u8 = "scripts/lib",
+    // Host hook after boot, before the main script evals: registers game
+    // cfuns (Engine.define) against the game's own namespace.
+    setup: ?*const fn (*eng.Engine) anyerror!void = null,
     width: c_int = 960,
     height: c_int = 600,
     clear_color: rl.Color = rl.SKYBLUE,
@@ -48,8 +51,9 @@ fn shotArgs() ?Shot {
 pub fn run(opts: Opts) !void {
     const shot = shotArgs();
 
-    const e = try eng.Engine.boot(.{ .fbl_lib = opts.fbl_lib });
+    var e = try eng.Engine.boot(.{ .fbl_lib = opts.fbl_lib });
     defer e.shutdown();
+    if (opts.setup) |setup| try setup(&e);
 
     // Imports resolve under the game's script root; main defaults there.
     var pbuf: [512]u8 = undefined;

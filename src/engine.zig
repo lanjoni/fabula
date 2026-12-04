@@ -1,9 +1,11 @@
 const std = @import("std");
 // Generated with `zig translate-c vendor/janet/janet.h` (pinned janet 1.43.1).
-const c = @import("janet_h.zig");
+const j = @import("janet_h.zig");
+const c = j;
 const fbl = @import("fbl.zig");
 
 pub const ecs = @import("ecs.zig");
+pub const janet = @import("janet_h.zig");
 pub const input = @import("input.zig");
 pub const input_api = @import("input_api.zig");
 pub const render_stats = @import("render_stats.zig");
@@ -92,9 +94,35 @@ pub const Engine = struct {
     pub fn evalBoolean(self: Engine, source: [:0]const u8) Error!bool {
         return c.janet_truthy(try self.eval(source)) != 0;
     }
+
+    // Hosts extend the env with game cfuns in their setup hook; members
+    // of a dotted name bind as one symbol (the game's own tree, no fbl.*).
+    pub fn define(self: Engine, name: [:0]const u8, f: j.JanetCFunction, doc: [:0]const u8) void {
+        j.janet_def(self.env, name, j.janet_wrap_cfunction(f), doc);
+    }
 };
 
 pub const janet_version = c.JANET_VERSION;
+
+test "hosts define game cfuns through the setup hook surface" {
+    const engine = try Engine.boot(.{});
+    defer engine.shutdown();
+    engine.define("hello/double", &cfunDouble, "(hello/double n)\n\nDoubles a number.");
+    const r = try engine.eval("(hello/double 21)");
+    try std.testing.expectEqual(@as(c_int, 42), c.janet_unwrap_integer(r));
+}
+
+fn cfunDouble(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 1);
+    const n = j.janet_unwrap_number(argv[0]);
+    return j.janet_wrap_number(n * 2);
+}
+
+fn cfunSilent(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    _ = argc;
+    _ = argv;
+    return j.janet_wrap_nil();
+}
 
 test "boot evaluates expressions" {
     const engine = try Engine.boot(.{});
@@ -175,6 +203,9 @@ test "script errors propagate without crashing the engine" {
 test "evalFile runs the hello-main script through the fbl bridge" {
     const engine = try Engine.boot(.{});
     defer engine.shutdown();
+    // Game cfuns come from the host setup hook; mirror it so the script
+    // under test sees the same env the real host provides.
+    engine.define("hello/log", &cfunSilent, "(hello/log v)\n\nTest no-op.");
     _ = try engine.evalFile("examples/hello-main/scripts/main.janet");
     // The configured action resolves through fbl.input; no device feed
     // ran, so the action just reads false.

@@ -8,6 +8,9 @@
 (import fbl/input :as fbl.input)
 (import fbl/render :as fbl.render)
 
+# Game cfuns come from the host setup hook (examples/hello-main/main.zig).
+(hello/log "boot ok")
+
 # Bindings are data configured once through the protocol.
 (fbl.input/configure {:key->action {27 :quit 32 :shoot}})
 
