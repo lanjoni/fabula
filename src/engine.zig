@@ -6,6 +6,7 @@ const fbl = @import("fbl.zig");
 
 pub const ecs = @import("ecs.zig");
 pub const janet = @import("janet_h.zig");
+pub const jz = @import("jz.zig");
 pub const input = @import("input.zig");
 pub const input_api = @import("input_api.zig");
 pub const render_stats = @import("render_stats.zig");
@@ -97,8 +98,11 @@ pub const Engine = struct {
 
     // Hosts extend the env with game cfuns in their setup hook; members
     // of a dotted name bind as one symbol (the game's own tree, no fbl.*).
-    pub fn define(self: Engine, name: [:0]const u8, f: j.JanetCFunction, doc: [:0]const u8) void {
-        j.janet_def(self.env, name, j.janet_wrap_cfunction(f), doc);
+    // func is a plain Zig fn marshaled via jz.cfun (params extracted,
+    // arity fixed, return wrapped); engine internals bind raw cfuns with
+    // janet_def directly.
+    pub fn define(self: Engine, comptime name: [:0]const u8, comptime func: anytype, doc: [:0]const u8) void {
+        j.janet_def(self.env, name, j.janet_wrap_cfunction(jz.cfun(name, func)), doc);
     }
 };
 
@@ -107,21 +111,17 @@ pub const janet_version = c.JANET_VERSION;
 test "hosts define game cfuns through the setup hook surface" {
     const engine = try Engine.boot(.{});
     defer engine.shutdown();
-    engine.define("hello/double", &cfunDouble, "(hello/double n)\n\nDoubles a number.");
+    engine.define("hello/double", double, "(hello/double n)\n\nDoubles a number.");
     const r = try engine.eval("(hello/double 21)");
     try std.testing.expectEqual(@as(c_int, 42), c.janet_unwrap_integer(r));
 }
 
-fn cfunDouble(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
-    j.janet_fixarity(argc, 1);
-    const n = j.janet_unwrap_number(argv[0]);
-    return j.janet_wrap_number(n * 2);
+fn double(n: i32) i32 {
+    return n * 2;
 }
 
-fn cfunSilent(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
-    _ = argc;
-    _ = argv;
-    return j.janet_wrap_nil();
+fn silent(v: []const u8) void {
+    _ = v;
 }
 
 test "boot evaluates expressions" {
@@ -205,7 +205,7 @@ test "evalFile runs the hello-main script through the fbl bridge" {
     defer engine.shutdown();
     // Game cfuns come from the host setup hook; mirror it so the script
     // under test sees the same env the real host provides.
-    engine.define("hello/log", &cfunSilent, "(hello/log v)\n\nTest no-op.");
+    engine.define("hello/log", silent, "(hello/log v)\n\nTest no-op.");
     _ = try engine.evalFile("examples/hello-main/scripts/main.janet");
     // The configured action resolves through fbl.input; no device feed
     // ran, so the action just reads false.

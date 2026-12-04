@@ -1596,3 +1596,14 @@ Agents read this first; the latest entry is the current truth.
   setup, the script calls it (fputs to host stdout, console.log on web).
   Engine test covers define; the evalFile test now mirrors the host
   contract by defining hello/log before running the script.
+- cfun sugar (2026-12-03, user review of the raw Janet C ABI): src/jz.zig
+  comptime-marshals plain Zig fns into cfuns — parameters extracted
+  ([]const u8 via janet_to_string, f64/i32/bool checked, j.Janet raw),
+  arity fixed to the param count, returns wrapped (void/bool/i32/f64/
+  j.Janet). Engine.define takes any plain fn; hello-main's hello/log is
+  now `fn helloLog(v: []const u8) void { eng.jz.printZ(...); }` with no
+  ABI noise. Zig gotchas: callconv(.c) is not comparable via == in this
+  Zig (union CallingConvention; compare activeTag) — moot after define
+  was reduced to the plain-fn path; bufPrintZ failure must be handled at
+  runtime, a catch @compileError fires whenever the compiler attempts
+  comptime evaluation.
