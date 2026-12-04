@@ -1,34 +1,38 @@
 const std = @import("std");
 const input = @import("input.zig");
+const fbl = @import("fbl.zig");
 const j = @import("janet_h.zig");
 
-// The protocol input/ cfuns (docs/protocol.md). The engine owns one input
+// The fbl.input/ cfuns (docs/protocol.md). The engine owns one input
 // State per booted environment; cfuns reach it through this module handle.
 // Scripts only see the registered Janet functions.
 
 var registered: ?*input.State = null;
 
-pub fn register(env: [*c]j.JanetTable, s: *input.State) void {
+pub fn register(env: [*c]j.JanetTable, s: *input.State) fbl.Error!void {
     registered = s;
+    const mod = try fbl.module(env, "input");
     j.janet_def(
-        env,
-        "input/configure",
+        mod,
+        "configure",
         j.janet_wrap_cfunction(&cfunConfigure),
-        "(input/configure {:key->action {code :action} ... :button->action {...} :axis-index->action {...}})\n\n" ++
+        "(fbl.input/configure {:key->action {code :action} ... :button->action {...} :axis-index->action {...}})\n\n" ++
             "Install the action bindings. Actions are keywords. Game codes are raw device codes (raylib key/mouse-button numbers, gamepad axis indices). Gamepad button and axis maps must be configured together or the config is rejected; one code may not bind two actions. Re-configuring replaces all previous bindings.",
     );
     j.janet_def(
-        env,
-        "input/pressed?",
+        mod,
+        "pressed?",
         j.janet_wrap_cfunction(&cfunPressed),
-        "(input/pressed? action)\n\nTrue while any source of the action is currently held.",
+        "(fbl.input/pressed? action)\n\nTrue while any source of the action is currently held.",
     );
     j.janet_def(
-        env,
-        "input/just-pressed?",
+        mod,
+        "just-pressed?",
         j.janet_wrap_cfunction(&cfunJustPressed),
-        "(input/just-pressed? action)\n\nTrue on the frame the action first became held. Flags clear at the end of the frame.",
+        "(fbl.input/just-pressed? action)\n\nTrue on the frame the action first became held. Flags clear at the end of the frame.",
     );
+    // Re-merge so the merged prefix bindings see the cfuns just bound.
+    try fbl.merge(env, "input");
 }
 
 pub fn clearRegistered(s: *input.State) void {
@@ -39,14 +43,14 @@ fn cfunConfigure(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     j.janet_fixarity(argc, 1);
     const st = registered orelse j.janet_panic("input state not initialized");
     const cfg = asStruct(argv[0]) orelse
-        j.janet_panic("input/configure expects a table or struct");
+        j.janet_panic("fbl.input/configure expects a table or struct");
 
     var keys = std.ArrayListUnmanaged(input.KeyBind).empty;
     var buttons = std.ArrayListUnmanaged(input.ButtonBind).empty;
     var axes = std.ArrayListUnmanaged(input.AxisBind).empty;
-    defer keys.deinit(std.heap.c_allocator);
-    defer buttons.deinit(std.heap.c_allocator);
-    defer axes.deinit(std.heap.c_allocator);
+    defer keys.deinit(fbl.allocator);
+    defer buttons.deinit(fbl.allocator);
+    defer axes.deinit(fbl.allocator);
 
     readMap(cfg, "key->action", st, .key, &keys) catch |err| bindErr(err);
     readMap(cfg, "button->action", st, .button, &buttons) catch |err| bindErr(err);
@@ -86,7 +90,7 @@ fn readMap(
     const field = j.janet_struct_get(cfg, j.janet_ckeywordv(field_name));
     if (j.janet_checktype(field, j.JANET_NIL) != 0) return;
     const entries = asStruct(field) orelse
-        j.janet_panicf("input/configure: :%s must be a table or struct", field_name);
+        j.janet_panicf("fbl.input/configure: :%s must be a table or struct", field_name);
     if (entries == null) return;
     // Struct/table KV arrays contain empty slots; walk with janet_next.
     var key = j.janet_wrap_nil();
@@ -95,12 +99,12 @@ fn readMap(
         if (j.janet_checktype(key, j.JANET_NIL) != 0) break;
         const kv_key = key;
         const value = j.janet_get(j.janet_wrap_struct(entries), kv_key);
-        const code = codeOf(kv_key) orelse j.janet_panic("input/configure: binding keys must be numbers");
+        const code = codeOf(kv_key) orelse j.janet_panic("fbl.input/configure: binding keys must be numbers");
         const action = try actionFor(st, value);
         switch (kind) {
-            .key => try out.append(std.heap.c_allocator, .{ .key = code, .action = action }),
-            .button => try out.append(std.heap.c_allocator, .{ .button = code, .action = action }),
-            .axis => try out.append(std.heap.c_allocator, .{ .axis = code, .action = action }),
+            .key => try out.append(fbl.allocator, .{ .key = code, .action = action }),
+            .button => try out.append(fbl.allocator, .{ .button = code, .action = action }),
+            .axis => try out.append(fbl.allocator, .{ .axis = code, .action = action }),
         }
     }
 }
@@ -117,7 +121,7 @@ fn asStruct(v: j.Janet) ?j.JanetStruct {
 }
 
 fn actionFor(st: *input.State, v: j.Janet) !input.Action {
-    const name = readName(v) orelse j.janet_panic("input/configure: action values must be keywords or symbols");
+    const name = readName(v) orelse j.janet_panic("fbl.input/configure: action values must be keywords or symbols");
     return st.action(name) catch error.OutOfMemory;
 }
 
@@ -144,7 +148,7 @@ fn codeOf(v: j.Janet) ?u32 {
 }
 
 fn actionArg(st: *input.State, v: j.Janet, fname: [*:0]const u8) input.Action {
-    const name = readName(v) orelse j.janet_panicf("%s expects an action keyword", fname);
+    const name = readName(v) orelse j.janet_panicf("fbl.input/%s expects an action keyword", fname);
     if (st.lookup(name)) |a| return a;
     var buf: [128]u8 = undefined;
     const msg = std.fmt.bufPrintZ(&buf, "{s}: unknown action :{s}", .{ fname, name }) catch
@@ -155,13 +159,13 @@ fn actionArg(st: *input.State, v: j.Janet, fname: [*:0]const u8) input.Action {
 fn cfunPressed(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     j.janet_fixarity(argc, 1);
     const st = registered orelse j.janet_panic("input state not initialized");
-    const a = actionArg(st, argv[0], "input/pressed?");
+    const a = actionArg(st, argv[0], "pressed?");
     return j.janet_wrap_boolean(@intFromBool(st.held(a)));
 }
 
 fn cfunJustPressed(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     j.janet_fixarity(argc, 1);
     const st = registered orelse j.janet_panic("input state not initialized");
-    const a = actionArg(st, argv[0], "input/just-pressed?");
+    const a = actionArg(st, argv[0], "just-pressed?");
     return j.janet_wrap_boolean(@intFromBool(st.justPressed(a)));
 }

@@ -1392,3 +1392,218 @@ Agents read this first; the latest entry is the current truth.
     headless Chromium console pass (WebGL2 init, PLATFORM: WEB
     Initialized successfully, no uncaught aborts / GL errors),
     FABULA_SHOT verified. Real-browser visual check pending as usual.
+
+- Pre-Phase-4 prep session (2026-12-03, no engine code): the user
+  flagged the example scenes' Zig host boilerplate as a game-dev pain
+  point. Decision: fold the API cleanup INTO Phase 4 rather than a
+  detour before it — window/loop/camera/physics setup is exactly what
+  the Janet layer absorbs; Zig-side helpers would be thrown away.
+  Deliverables: Phase 4 session plan added to docs/roadmap.md (10
+  flex-boundary sessions, session 1 = the human protocol day), and
+  docs/protocol-gaps.md — a disposable evidence-backed gap list pulled
+  from the examples for that protocol tuning day (camera/ missing
+  entirely, no light cfuns, no asset/spawn surface in render/, phys/
+  body signature gaps + missing character controller, nav/bake format
+  unspecified, game/ loop ownership). Biggest open decision flagged for
+  the human: `ent/spawn` archetype semantics, since it gates both the
+  spawn surface and Phase 5's level/.
+
+- Phase 4 session 1 — human protocol tuning day (2026-12-03, no engine
+  code). The human answered every gap in docs/protocol-gaps.md
+  (### decision blocks), citing the feles-tales wrappers as the model.
+  Studied them before writing: rapier.builder (props-table -> engine
+  objects), scenes.entities/new! (origin-tagged entity maps) and
+  app.entities.player create! (glb data + inputs -> composed entity).
+  protocol.md rewritten with the signed-off surfaces: camera/ becomes
+  a namespace with modes (orbit/first-person/follow), ent/ becomes
+  data-first `(ent/new! origin props)` with a per-entity mutable data
+  table, phys/ moves to builder-style props tables + a character
+  sub-surface, nav/bake! takes mesh handles (high level, per decision)
+  and nav/random-point stays engine-side (must lie on the navmesh —
+  resolves the human's "pure math fn?" question), render/ grows
+  load-gltf + gltf-nodes + light add/remove/set cfuns, game/set-update!
+  is the single per-frame hook (raw delta; scene factors untouched),
+  `!` suffixes normalized per docs/scripting.md. Mesh physics shape
+  dropped (never exercised). Agent fills flagged for veto: mutable
+  data table as the entity state answer, bake from mesh handles.
+  docs/protocol-gaps.md is consumed; delete when Phase 4 port work
+  starts if nothing refers back to it. Gates not run this session —
+  docs only.
+- Post protocol-day follow-up (2026-12-03): entity state immutability
+  clarified — `(ent/data id)` returns one engine-owned mutable bag, but
+  values inside stay immutable (Janet structs/tuples, swap-whole like
+  an atom; the feles-tales `:data` atom behaved the same). Whole-table
+  copies rejected: deep-copy per read would GC-churn the update loop
+  against the no-per-frame-allocation policy. Noted in protocol.md
+  ent/data.
+- Protocol amendment (2026-12-03, user): :mesh body shape re-added to
+  phys/body-add! after being dropped earlier the same day. Rationale:
+  mesh-based terrain cannot be box-approximated, and Phase 5 Crocotile
+  import makes it likely; matches feles-tales static-trimesh!. Scope:
+  static-only (Jolt MeshShape); dynamic mesh props get a convex hull
+  shape instead; implemented only when the first mesh-terrain level
+  needs it, protocol entry carries that caveat.
+- Entity state direction (2026-12-03, user): focus on performance and
+  event reaction, not immutability. (ent/data id) stays a plain
+  mutable bag on the hot path (no copies, no per-frame allocation);
+  change-notifying hooks are intentionally open until gameplay proves
+  the need — the FSM end-of-frame transition pattern covers it for
+  now. protocol.md ent/data updated accordingly.
+- Post protocol-day (2026-12-03, user): two extra Phase 4 proof
+  examples planned beyond the ports — a combat example (entity
+  interaction: sensors/triggers or raycast hit tests, health in
+  ent/data, impulse knockback) and a score example (HUD). Known gaps
+  they will force: text/HUD rendering surface and sensor/trigger
+  overlap queries (feles-tales: sensor colliders +
+  intersect-sensor); both get a tuning round when the ports reach
+  them. Expecting more gaps to surface during translation is by
+  design — ports are the API review.
+- Phase 4 kick-off housekeeping (2026-12-03, user): tuning-day work
+  moved to branch phase4/janet-layer; docs/protocol-gaps.md deleted —
+  its decisions live in protocol.md, roadmap.md and journal.md. Extra
+  proof targets (combat, score/HUD) noted in roadmap.md; their gaps
+  (text/HUD surface, sensor/trigger overlap) get a mini tuning round
+  when the ports reach them. Session 2 (Janet boot + cfun bridge) is
+  next on this branch.
+- Phase 4 reset (2026-12-03, human call): the sessions 2–8
+  implementation was deleted; branch reset to the protocol docs
+  (e527fbd3). Reasons: examples accumulated host boilerplate the reset
+  removes, CI regressed (the engine test suite started compiling and
+  linking the full raylib lib; wasm bundles started carrying
+  jolt/zrecast/janet archives — timeouts on CI hardware), and the API
+  shape changed after the work had landed. Protocol.md now binds the
+  restart on three binding decisions, all verified against Janet
+  1.43 by probes:
+  - namespacing: cfuns live in real Janet modules fbl.<ns>; scripts
+    read fbl.scene/register! (Janet module refs are ONE member deep —
+    fbl.scene/register! works via import fbl.scene :as fbl.scene;
+    two-level paths and plain table bindings do NOT resolve — probed
+    with the engine boot).
+  - fbl.scene/register! map-only.
+  - thin main: scripts/main.janet is the boot entry; hosts shrink to
+    boot/runFrame/device/draw/present.
+  Restart plan is in docs/roadmap.md. Nothing implemented until the
+  human reviews the protocol.
+- Protocol follow-up (2026-12-04, human direction for the restart):
+  examples get MOST of their code in Janet and the bare-minimum Zig, and
+  everything repeated between examples is abstracted. Bound into
+  protocol.md: ONE shared host harness (window/present/device feeds/
+  dt/runFrame/entity-mesh draw/FABULA_* harness/wasm shim) whose call is
+  the whole Zig side of a game — and a new fbl.draw/ namespace
+  (immediate-mode primitives queued from Janet, flushed at present) so
+  scene visuals are script-owned too (physics-shapes/nav-agents drew
+  identical primitive loops in Zig before the reset). Roadmap restart
+  plan updated: session 1 builds the harness + fbl bridge.
+- Session hand-off (2026-12-04): restart plan sharpened for a fresh
+  session start (docs/roadmap.md NEXT SESSION marker). Session 1 =
+  harness + boot + fbl bridge + editor stubs; CI-regression guard
+  attached (engine module stays raylib-free so the test suite does not
+  link the full raylib lib again). scripting.md now records module
+  organization for game scripts (main.janet imports everything, module
+  singletons, hot-reload module-cache caveat).
+
+- Phase 4 session 1 — harness + Janet boot + fbl bridge (2026-12-03).
+  - src/fbl.zig: engine boot appends a `["scripts/lib/:all:.janet" :source nil]` entry
+    to module/paths (entries are [template kind checker] tuples — a bare
+    string breaks module/find's 3-slot destructure) and imports every
+    protocol namespace from the editor stubs in scripts/lib/fbl/. Two
+    Janet 1.43 mechanics learned en route: `import`'s return value is the
+    merge TARGET env, not the module — the module table comes from
+    `(require "fbl/<ns>")`; and import merges prefix bindings
+    (fbl.input/configure et al) as copies whose PROTOTYPE is the module's
+    binding at merge time, so an api module must merge() again after
+    janet-def'ing the real cfuns or scripts read stale stub values.
+  - input/render cfuns move under fbl.input/fbl.render per protocol:
+    janet_def goes into the module table with bare member keys
+    ("configure", "stats", ...), visible to scripts as
+    fbl.input/configure. input-demo updated to query through the bridge.
+  - Error propagation: Engine.eval/evalFile log the error value to
+    stderr via fputs (std.debug.print is not linkable on
+    wasm32-freestanding — it pulls std.Io.Threaded). evalFile slurps the
+    file through Janet so the same call works on web — and converts once
+    via janet_to_string because slurp returns a BUFFER (unwrapping it as
+    a string parsed garbage). Tests: top-level/compile/stub-call errors
+    eval-fail without crashing the engine; evalFile missing file and
+    hello-main both covered. Engine allocations go through a host-libc
+    allocator seam (fbl.allocator: std.heap.c_allocator native,
+    em_alloc malloc wasm32).
+  - Shared host harness (src/host.zig): `host.run(.{ .title, .main, ... })`
+    = engine boot + thin-main evalFile + window/present + device feed
+    (keys/buttons/gamepad axes -> input.poll) + stats publication +
+    FABULA_MAXFPS/FABULA_SHOT. The wasm entry shim (emscriptenMain ->
+    __main_argc_argv export) stays in the example root like triangle —
+    the shim needs the example's host.run opts.
+  - Gate: examples/hello-main is one host.run call (+ the shim);
+    scripts/hello/main.janet exercises fbl.input/configure +
+    fbl.render/stats. Native: boots, prints, screenshot pass; scripted
+    `(fbl.scene/register!)` stub error prints engine-side (file/line) and
+    fails the boot as a normal Zig error — engine never crashes.
+  - Wasm: janet.c compiled by emcc into the bundle (first web Janet boot —
+    closes the Phase 0 leftover). build.zig now builds janet as a static
+    lib out of engine_mod so the wasm path links the emcc object instead.
+    CI guard held: the hello bundle links no raylib lib/jolt/zrecast
+    archives (engine obj + windowing core + janet) — 2.2 MB wasm
+    (nav-physics is 1.72 MB; janet ~0.5 MB, budget fine). In-browser
+    (user): sky-blue canvas at rAF cap, PLATFORM: WEB initialized, no
+    uncaught aborts.
+  - Gates: zb test (all pass), ReleaseSafe native build, scripts/wasm all
+    bundles incl. fabula-hello-main.html.
+
+- Post session-1 follow-up (2026-12-03, user): no magic paths for game
+  scripts. host.run opts gained `.scripts` (game script root: installs
+  the `<scripts>/:all:.janet` module path template; main defaults to
+  `<scripts>/main.janet`) and `.fbl_lib` (engine-owned fbl.<ns> stubs,
+  default scripts/lib). Engine.boot takes BootOpts(.fbl_lib) instead of
+  the hardcoded boot-time template. hello-main passes only
+  .scripts = "scripts/hello". scripting.md module section and protocol
+  thin-main sample updated; the reset decisions in roadmap keep their
+  original wording as history.
+
+- fbl editor stubs go generated (2026-12-03, user request): a dev tool
+  regenerates scripts/lib/fbl/*.janet from the running engine — bound
+  cfuns emit with their janet_def docstrings (real multi-line literals
+  for editor rendering); unbound protocol members stay bare nil defs,
+  listed per namespace in tools/gen-fbl-stubs.janet 'planned' (dropped
+  automatically as cfuns land). zig build gen-stubs runs it
+  (tools/gen-fbl-stubs/main.zig, native only); output is idempotent — re-run
+  after api sessions and commit the diff. Janet gotchas hit: each only
+  supports :in (kv loops are eachp, or loop with :pairs + :when
+  modifiers); destructuring a keyword yields its bytes.
+
+- Layout fix (2026-12-03, user): example scripts live under the
+  example (examples/hello-main/scripts/main.janet), not the top-level
+  scripts/ tree — scripts/ holds only engine-owned files (fbl stubs in
+  scripts/lib/fbl/, build shell scripts). WASM preloads updated.
+- Editor-resolution note (2026-12-03, user question): in-engine scripts
+  resolve fbl.<ns> via the boot-time merged bindings, so no import is
+  strictly required at runtime — but game mains import the stubs
+  ((import fbl/input :as fbl.input)) so editors statically resolve the
+  names against scripts/lib/fbl/ with the generated docstrings. The
+  import is free at runtime (module cache). hello-main demonstrates it;
+  scripting.md records the convention.
+- Stub generator simplified (2026-12-03, user review): dropped the
+  'planned' fn lists — the tool lists only namespaces, and emits only
+  what the engine actually binds (non-nil binding values, so old
+  placeholder members do not feed back in). Unbound namespaces generate
+  header-only files; protocol.md stays the planned surface, and stubs
+  never advertise non-working fns to the editor.
+- Game cfuns surface (2026-12-03, user request): hosts extend the engine
+  with their own cfuns — host.run opts gained .setup (called after boot,
+  before the main script evals) and Engine.define(env member binding,
+  cfun, doc). Names of game cfuns are host-side data, one symbol per
+  dotted name (hello/log), deliberately outside the fbl.* tree.
+  hello-main demonstrates the full loop: Zig defines hello/log in
+  setup, the script calls it (fputs to host stdout, console.log on web).
+  Engine test covers define; the evalFile test now mirrors the host
+  contract by defining hello/log before running the script.
+- cfun sugar (2026-12-03, user review of the raw Janet C ABI): src/jz.zig
+  comptime-marshals plain Zig fns into cfuns — parameters extracted
+  ([]const u8 via janet_to_string, f64/i32/bool checked, j.Janet raw),
+  arity fixed to the param count, returns wrapped (void/bool/i32/f64/
+  j.Janet). Engine.define takes any plain fn; hello-main's hello/log is
+  now `fn helloLog(v: []const u8) void { eng.jz.printZ(...); }` with no
+  ABI noise. Zig gotchas: callconv(.c) is not comparable via == in this
+  Zig (union CallingConvention; compare activeTag) — moot after define
+  was reduced to the plain-fn path; bufPrintZ failure must be handled at
+  runtime, a catch @compileError fires whenever the compiler attempts
+  comptime evaluation.

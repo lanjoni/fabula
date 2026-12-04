@@ -8,6 +8,7 @@ if [ ! -x "$ZIG" ]; then
     exit 1
 fi
 
+"$ZIG" fmt build.zig src/ --check
 "$ZIG" build test
 "$ZIG" build -Doptimize=ReleaseSafe
 ./scripts/wasm

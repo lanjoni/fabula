@@ -55,9 +55,9 @@ Acceptance gates:
 
 Phase 1 status: complete (2026-12-02, sessions on this date). Open
 leftovers recorded in docs/journal.md belong to later phases: engine
-boot on wasm (no example boots Janet on web yet, Phase 2+/Janet layer)
-and the cosmetic WebGL `vertexAttribPointer` noise in raylib's ES2 batch
-path (raylib upgrade session).
+boot on wasm was closed by Phase 4 session 1 (fabula-hello-main boots
+Janet on web); the cosmetic WebGL `vertexAttribPointer` noise in raylib's ES2 batch
+path remains (raylib upgrade session).
 
 ### Shadow rendering — to happen in Phase 1
 
@@ -148,16 +148,52 @@ push them.
       THROUGH a crate at (-6,0) pushing it to x=-10.03; native gate,
       wasm bundle 1.72 MB (joltc + zrecast), headless Chromium pass)
 
-## Phase 4 — Janet layer (6–10 sessions)
+## Phase 4 — Janet layer (6–10 sessions) — RESET, restart below
 
-- Janet environment boot, cfun bridge, error propagation
-- `(nav/find-path from to)` and `(nav/bake meshes)` cfuns — the engine
-  seam (`src/nav.zig`) is done and both Phase 3 samples follow path
-  corners; only the Janet surface is left (protocol.md: "array of
-  waypoints or nil"; precedent: ent/ exist Zig-side without cfuns)
-- NetREPL server in-process (TCP native, WebSocket web)
-- Script hot-reload; environment survives reload
-- Human day: write/tune the protocol doc before this phase starts
+The first Phase 4 attempt (sessions 2–8: boot/cfun bridge, scenes,
+ent/render spawn, phys/nav, camera/lights, netrepl, hot-reload) was
+reset on the human's call: the examples carried too much boilerplate,
+CI regressed (engine tests started linking the full raylib lib; wasm
+bundles tripled by carrying jolt/zrecast/janet archives) and the API
+shape changed underneath the work (fbl.<ns>/fn namespacing, map-only
+register!, thin main). The signed-off protocol is the only deliverable
+that survived — docs/protocol.md now carries the reset decisions:
+
+- Every cfun is a member of a dotted module `fbl.<ns>` — scripts read
+  `fbl.scene/register!`, never bare engine names. Editor-facing stubs
+  ship under `scripts/lib/` (`fbl/<ns>.janet`); the engine imports
+  each namespace at boot and fills the tables with real cfuns.
+- `(fbl.scene/register! {:k1 def1 ...})` — map form only.
+- Thin main: the engine evaluates `scripts/main.janet` at boot; hosts
+  do boot / runFrame / device feed / protocol draw / present. Nothing
+  else per example.
+
+Restart plan (session boundaries flex). NEXT SESSION starts at 2.
+
+1. [x] Harness + Janet boot + fbl bridge (2026-12-03; details in
+   docs/journal.md): shared host harness (`host.run`), fbl.<ns> bridge
+   filling the scripts/lib/fbl/ editor stubs with real cfuns
+   (fbl.input, fbl.render live; errors propagate without crashing the
+   engine), hello-main gate native + wasm (first web Janet boot). Gate
+   met: hello-main boots, script errors eval-fail cleanly.
+   - Keep the engine module raylib-free so the test suite stays light
+     (CI-regression guard from the reset).
+2. Engine loop + fbl.scene (map register!, deferred switch/push/pop,
+   delta factor) + fbl.input + fbl.draw; input-demo becomes a pure
+   Janet script over the harness.
+3. fbl.ent + fbl.render spawn (+ gltf-view port).
+4. fbl.phys + fbl.nav (physics-shapes + nav-agents ports, script-drawn
+   via fbl.draw).
+5. fbl.camera + lights (nav-physics port).
+6. NetREPL (native, line protocol; round-trip test learned the hard
+   way in the prior attempt is in journal history).
+7. Hot-reload (game/reload! + mtime watch + module-cache drop for
+   imported scripts — scripting.md hot-reload note).
+8. Web netrepl (WebSocket bridge + browser verification).
+
+The earlier attempt's engine-side learnings stay in journal.md history
+(Janet keyword-call dispatch, fixed-timestep accumulator design, host
+wall-clock dt, wasm syscall/link details).
 
 ## Phase 5 — Crocotile integration (4–8 sessions)
 

@@ -1,8 +1,8 @@
 // Emscripten's dlmalloc owns the wasm linear-memory heap; a Zig
 // page_allocator side-tracks it via memory.grow and corrupts views
 // (bufferData "srcOffset + length too large" mid-upload on web), so
-// wasm example apps allocate through malloc. Native builds get malloc
-// via libc. Not for engine core: engine code owns its allocations.
+// wasm example apps and the engine's own state (fbl.allocator) allocate
+// through malloc. Native builds get malloc via libc.
 //
 // Alignment: dlmalloc's malloc/realloc only guarantee 8 bytes, but the
 // engine (zphysics rvec_align) demands 16 — every allocation therefore

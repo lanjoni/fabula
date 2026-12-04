@@ -108,12 +108,24 @@ pub fn build(b: *std.Build) void {
     const raymath_h_mod = b.createModule(.{
         .root_source_file = b.path("src/raymath_h.zig"),
     });
-    engine_mod.addIncludePath(b.path("vendor/janet"));
-    engine_mod.addCSourceFile(.{ .file = b.path("vendor/janet/janet.c"), .flags = &.{} });
-    // render_batch needs the raylib C declarations (no linking; only
-    // buffer math runs in tests). The examples link the raylib lib.
     engine_mod.addImport("raylib_h", raylib_h_mod);
     engine_mod.addImport("raymath", raymath_h_mod);
+
+    // Janet as a static lib out of the engine module: scripts/wasm links
+    // an emcc-compiled janet object onto the engine zig object for web
+    // bundles instead of carrying the janet.c source through zig.
+    const janet_lib = b.addLibrary(.{
+        .name = "janet",
+        .linkage = .static,
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    janet_lib.root_module.addIncludePath(b.path("vendor/janet"));
+    janet_lib.root_module.addCSourceFile(.{ .file = b.path("vendor/janet/janet.c"), .flags = &.{} });
+    engine_mod.linkLibrary(janet_lib);
 
     const exe = b.addExecutable(.{
         .name = "fabula",
@@ -329,6 +341,57 @@ pub fn build(b: *std.Build) void {
     const input_demo_run = b.addRunArtifact(input_demo_exe);
     const run_input_demo_step = b.step("run-input-demo", "Run the native input demo");
     run_input_demo_step.dependOn(&input_demo_run.step);
+
+    // Phase 4 session 1: the shared host harness links raylib while the
+    // engine module itself stays raylib-free (CI-regression guard from
+    // the Phase 4 reset). An example's Zig is one host.run call.
+    const host_mod = b.createModule(.{
+        .root_source_file = b.path("src/host.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "engine", .module = engine_mod },
+            .{ .name = "raylib_h", .module = raylib_h_mod },
+        },
+    });
+    host_mod.linkLibrary(raylib_lib);
+    addHostLibPath(host_mod, target);
+    const hello_main_mod = b.createModule(.{
+        .root_source_file = b.path("examples/hello-main/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "host", .module = host_mod },
+            .{ .name = "engine", .module = engine_mod },
+        },
+    });
+    const hello_main_exe = b.addExecutable(.{
+        .name = "fabula-hello-main",
+        .root_module = hello_main_mod,
+    });
+    b.installArtifact(hello_main_exe);
+
+    const hello_main_run = b.addRunArtifact(hello_main_exe);
+    const run_hello_main_step = b.step("run-hello-main", "Run the harness gate (Janet boot + fbl bridge)");
+    run_hello_main_step.dependOn(&hello_main_run.step);
+
+    // Dev tool: regenerates the fbl editor stubs (scripts/lib/fbl/) from
+    // the engine's bound cfuns. Native only; needs cwd = repo root.
+    const gen_stubs_mod = b.createModule(.{
+        .root_source_file = b.path("tools/gen-fbl-stubs/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "engine", .module = engine_mod }},
+    });
+    const gen_stubs_exe = b.addExecutable(.{
+        .name = "fabula-gen-stubs",
+        .root_module = gen_stubs_mod,
+    });
+    b.installArtifact(gen_stubs_exe);
+
+    const gen_stubs_run = b.addRunArtifact(gen_stubs_exe);
+    const gen_stubs_step = b.step("gen-stubs", "Regenerate the fbl editor stubs from the engine cfuns");
+    gen_stubs_step.dependOn(&gen_stubs_run.step);
 
     // Phase 2 milestone: Jolt Hello World port on the engine physics seam
     // — pyramid of boxes + shape drops, native and wasm.
