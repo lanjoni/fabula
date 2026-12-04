@@ -54,6 +54,11 @@ fn shotArgs() ?Shot {
     return .{ .frames = frames, .path = text[comma + 1 ..] };
 }
 
+fn fpsDebugEnabled() bool {
+    const v = getenv("FABULA_FPS") orelse return false;
+    return std.mem.eql(u8, std.mem.span(v), "1");
+}
+
 fn toV3(v: eng.camera.Vec3) rl.Vector3 {
     return .{ .x = v[0], .y = v[1], .z = v[2] };
 }
@@ -188,13 +193,16 @@ pub fn run(opts: Opts) !void {
             }
         }
 
-        // FPS readout, top-right so script HUD text (top-left corner
-        // convention) never collides (journal follow-up: every example
-        // shows one).
-        var fps_buf: [16]u8 = undefined;
-        const fps_label = std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{rl.GetFPS()}) catch "FPS";
-        const fps_w = rl.MeasureText(fps_label.ptr, 18);
-        rl.DrawText(fps_label.ptr, opts.width - fps_w - 10, 10, 18, rl.DARKGREEN);
+        // FPS readout is a dev aid, opt-in per run (FABULA_FPS=1):
+        // games own their HUD — scripts draw what they want via
+        // fbl.draw/text! + fbl.render/stats; the harness imposes
+        // nothing.
+        if (fpsDebugEnabled()) {
+            var fps_buf: [16]u8 = undefined;
+            const fps_label = std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{rl.GetFPS()}) catch "FPS";
+            const fps_w = rl.MeasureText(fps_label.ptr, 18);
+            rl.DrawText(fps_label.ptr, opts.width - fps_w - 10, 10, 18, rl.DARKGREEN);
+        }
 
         e.draw.clear();
         e.render.endFrame(@intCast(@max(0, rl.GetFPS())));

@@ -81,7 +81,13 @@
                         [0.15 0.5 0.15] [236 240 241])
   (each s shots
     (fbl.draw/cube! (get s "pos") [0.18 0.18 0.18] [231 76 60]))
-  (fbl.draw/text! "input-demo: wasd move | right-click fire | G grid" 12 12 18 [35 45 55]))
+  (fbl.draw/text! "input-demo: wasd move | right-click fire | G grid" 12 12 18 [35 45 55])
+
+  # Script-owned HUD: the engine exposes data (fbl.render/stats); the
+  # script decides whether, what and where to draw. A pause menu, score
+  # or debug readout is just code in a scene's :update.
+  (def s (fbl.render/stats))
+  (fbl.draw/text! (string "FPS " (s :fps)) 12 36 18 [35 45 55]))
 
 (fbl.scene/register! {:world {:update world-update}})
 

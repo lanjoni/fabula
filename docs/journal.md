@@ -1696,3 +1696,12 @@ Agents read this first; the latest entry is the current truth.
   harness now draws an "FPS: n" readout top-right (top-right so script
   HUD text in the top-left corner convention never collides), restoring
   the journal's every-example-readout convention for all harness games.
+- Same-session follow-up 2 (user review): the harness FPS label was
+  wrong as an always-on fixture — "this is a game engine ... needs to
+  be malleable." Fixed to the protocol split: the harness imposes NO
+  HUD; the readout is an opt-in dev knob (FABULA_FPS=1) and games draw
+  their own HUD via fbl.draw/text! from fbl.render/stats (input-demo
+  now shows a script-owned "FPS n" under its hint text, demonstrating
+  that path). Note: a script cannot stack a second scene in the same
+  frame as a switch! (one pending op — later calls replace), so the
+  demo's HUD lives in the world scene's :update.
