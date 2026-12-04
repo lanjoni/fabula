@@ -21,7 +21,6 @@ pub const allocator = if (builtin.target.cpu.arch == .wasm32)
 else
     std.heap.c_allocator;
 
-
 pub fn importAll(env: [*c]j.JanetTable, lib: []const u8) Error!void {
     // Prepend so the engine's stubs win over any system-wide janet
     // libpath. :all: keeps the fbl/<ns> directory prefix; nil checker =
