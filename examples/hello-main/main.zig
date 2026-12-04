@@ -6,7 +6,7 @@ pub fn main() void {
     // Script errors print engine-side before this error surfaces.
     // The game decides where its scripts live: imports and the default
     // main come from this root.
-    host.run(.{ .title = "fabula hello-main", .scripts = "scripts/hello" }) catch
+    host.run(.{ .title = "fabula hello-main", .scripts = "examples/hello-main/scripts" }) catch
         @panic("hello-main: boot failed");
 }
 

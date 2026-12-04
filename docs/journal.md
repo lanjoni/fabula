@@ -1569,3 +1569,8 @@ Agents read this first; the latest entry is the current truth.
   after api sessions and commit the diff. Janet gotchas hit: each only
   supports :in (kv loops are eachp, or loop with :pairs + :when
   modifiers); destructuring a keyword yields its bytes.
+
+- Layout fix (2026-12-03, user): example scripts live under the
+  example (examples/hello-main/scripts/main.janet), not the top-level
+  scripts/ tree — scripts/ holds only engine-owned files (fbl stubs in
+  scripts/lib/fbl/, build shell scripts). WASM preloads updated.

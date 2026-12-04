@@ -175,7 +175,7 @@ test "script errors propagate without crashing the engine" {
 test "evalFile runs the hello-main script through the fbl bridge" {
     const engine = try Engine.boot(.{});
     defer engine.shutdown();
-    _ = try engine.evalFile("scripts/hello/main.janet");
+    _ = try engine.evalFile("examples/hello-main/scripts/main.janet");
     // The configured action resolves through fbl.input; no device feed
     // ran, so the action just reads false.
     const quit = try engine.eval("(fbl.input/pressed? :quit)");

@@ -468,7 +468,7 @@ emcc "$TMP/hello-main.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \
     -o "$OUT/fabula-hello-main.html" \
     --shell-file "$R/minshell.html" \
     --preload-file scripts/lib@/scripts/lib \
-    --preload-file scripts/hello@/scripts/hello \
+    --preload-file examples/hello-main/scripts@/examples/hello-main/scripts \
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
 
 echo "wasm ok: $OUT/fabula-triangle.html $OUT/fabula-gltf-view.html $OUT/fabula-batch-view.html $OUT/fabula-shadow-boxes.html $OUT/fabula-shadowmap.html $OUT/fabula-physics-shapes.html $OUT/fabula-nav-agents.html $OUT/fabula-nav-physics.html $OUT/fabula-hello-main.html"
