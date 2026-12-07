@@ -140,28 +140,38 @@
   (def s (fbl.render/stats))
   (fbl.draw/text! (string "FPS " (s :fps) "  bodies " bodies) 12 36 17 col-hud))
 
+# Camera-relative movement basis, from the harness-published camera
+# pose: [forward-x forward-z right-x right-z] on the xz plane. Falls
+# back to forward -z when the camera sits on its look target.
+(defn camera-basis []
+  (def cam-pos (fbl.camera/pos))
+  (def cam-target (fbl.camera/target))
+  (def to-target-x (- (cam-target 0) (cam-pos 0)))
+  (def to-target-z (- (cam-target 2) (cam-pos 2)))
+  (def planar-len
+    (math/sqrt (+ (* to-target-x to-target-x)
+                  (* to-target-z to-target-z))))
+  (if (> planar-len 0.0001)
+    (let [forward-x (/ to-target-x planar-len)
+          forward-z (/ to-target-z planar-len)]
+      # Right is forward rotated -90 deg on the horizontal plane.
+      [forward-x forward-z (- forward-z) forward-x])
+    [0 -1 1 0]))
+
 (defn world-update [arg]
   (def dt (arg :delta))
   # Read poses AFTER the previous frame's physics sync.
   (def player-pos (fbl.ent/get-pos player-id))
 
-  # WASD camera-relative: forward = camera xz basis (fbl.camera pose,
-  # published by the harness each frame).
-  (def cp (fbl.camera/pos))
-  (def ct (fbl.camera/target))
-  (def cfx (- (ct 0) (cp 0)))
-  (def cfz (- (ct 2) (cp 2)))
-  (def cl (math/sqrt (+ (* cfx cfx) (* cfz cfz))))
-  (def [fx fz rx rz]
-    (if (> cl 0.0001)
-      [(/ cfx cl) (/ cfz cl) (- (/ cfz cl)) (/ cfx cl)]
-      [0 -1 1 0]))
-  (put facing 0 fx)
-  (put facing 2 fz)
+  # WASD camera-relative: the script derives the xz camera basis from
+  # fbl.camera/pos + target (published by the harness each frame).
+  (def [forward-x forward-z right-x right-z] (camera-basis))
+  (put facing 0 forward-x)
+  (put facing 2 forward-z)
   (def fwd (+ (if (fbl.input/pressed? :fwd) 1 0) (if (fbl.input/pressed? :back) -1 0)))
   (def strafe (+ (if (fbl.input/pressed? :right) 1 0) (if (fbl.input/pressed? :left) -1 0)))
-  (def dx (+ (* fx fwd) (* rx strafe)))
-  (def dz (+ (* fz fwd) (* rz strafe)))
+  (def dx (+ (* forward-x fwd) (* right-x strafe)))
+  (def dz (+ (* forward-z fwd) (* right-z strafe)))
   (def len (math/sqrt (+ (* dx dx) (* dz dz))))
   (var mv [0 0])
   (when (> len 0.0001)
