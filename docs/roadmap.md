@@ -195,8 +195,14 @@ Restart plan (session boundaries flex). NEXT SESSION starts at 2.
    (pure, testable) and the GPU half behind a host loader hook, harness
    auto-draw of :mesh entities under the lit shader + default shadow
    rig + camera auto-framing, and gltf-view as a pure Janet script.
-4. fbl.phys + fbl.nav (physics-shapes + nav-agents ports, script-drawn
-   via fbl.draw).
+4. [x] fbl.phys + fbl.nav (physics-shapes + nav-agents ports, script-drawn
+   via fbl.draw) (2026-12-03; details in docs/journal.md): phys ids are
+   entity ids with an ent-teardown hook freeing bodies/characters, the
+   engine runFrame carries the fixed-timestep physics step (1/60,
+   catch-up cap 5, dt 0 while hidden via the harness), and comptime
+   feature switches keep script-only wasm bundles jolt/zrecast-free.
+   Port gaps recorded for later sessions: draw rotation knob, line
+   primitive, camera follow/picking.
 5. fbl.camera + lights (nav-physics port).
 6. NetREPL (native, line protocol; round-trip test learned the hard
    way in the prior attempt is in journal history).
@@ -235,6 +241,8 @@ protocol it needs (selection, gizmos, undo) is the same one the game uses.
 - Hot path: edit level in Crocotile -> reload -> see changes via netrepl
   without restarting the game
 - Packaging; wasm binary budget check; docs update
+- Phase 6 packaging shape (sketched in docs/architecture.md):
+  engine-as-lib (build.zig.zon dependency) + game boilerplate template
 
 ## Later / optional
 

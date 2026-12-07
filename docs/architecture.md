@@ -51,6 +51,36 @@ so a future renderer swap stays contained.
   Jolt. Assets bundled via Emscripten file system. COOP/COEP only if
   SharedArrayBuffer/threads ever adopted. Web renderer is WebGL2
   (Emscripten); no WebGPU dependency.
+- Web frame path and bundle contracts are not per-example knowledge:
+  the harness (src/host.zig) owns the rAF main loop, and `scripts/wasm`
+  enforces the bundle contracts (asyncify, jolt/recast-free script-only
+  bundles, binary budget) via `scripts/web-guard` at the end of every
+  build. New game bundles are no-asyncify by default (the frame path
+  must not cross a JS boundary); opting into ASYNCIFY is an edit to the
+  contract list in scripts/web-guard, not a build flag flip.
+
+## Distribution (sketch, lands in Phase 6)
+
+Fabula ships as a lib + boilerplate template for downstream game repos.
+
+- **Engine lib** — the whole repo as a build.zig.zon package: the engine
+  module (src/engine.zig), the shared host harness (src/host.zig), the
+  fbl editor stubs (scripts/lib/), and the pinned vendored deps under
+  vendor/ (engine policy: vendored and pinned travels with the lib).
+  A game's build.zig imports the engine module from the dependency.
+- **Game boilerplate** — a template repo with the thin main (one
+  host.run call), scripts/main.janet under the game's script root, the
+  build.zig wiring, and the wasm build pair (scripts/wasm +
+  scripts/web-guard). Copying the boilerplate carries the bundle
+  contracts with it: templates don't re-host engine knowledge.
+- **Downstream CI** — `zig build test` + native build + scripts/wasm
+  (which ends with scripts/web-guard). The harness keeps the frame-path
+  and platform policy (rAF loop, skip-while-hidden, fixed timestep);
+  bypassing it means writing a custom loop, which the boilerplate has
+  no precedent for.
+- Deferred to the packaging session: version/bump policy for
+  consumers, asset packaging (wasm preload manifests), and a CI
+  template.
 
 ## Binary budget (CI-enforced)
 

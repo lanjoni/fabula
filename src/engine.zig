@@ -16,9 +16,12 @@ pub const scene_api = @import("scene_api.zig");
 pub const render_assets = @import("render_assets.zig");
 pub const render_assets_api = @import("render_assets_api.zig");
 pub const ent_api = @import("ent_api.zig");
+pub const phys_api = @import("phys_api.zig");
+pub const nav_api = @import("nav_api.zig");
 pub const draw = @import("draw.zig");
 pub const draw_api = @import("draw_api.zig");
 pub const game_api = @import("game_api.zig");
+pub const camera_api = @import("camera_api.zig");
 pub const lighting = @import("lighting.zig");
 pub const lit_shader = @import("lit_shader.zig");
 pub const camera = @import("camera.zig");
@@ -27,6 +30,10 @@ pub const render_batch = @import("render_batch.zig");
 pub const render_shadow = @import("render_shadow.zig");
 pub const physics = @import("physics.zig");
 pub const nav = @import("nav.zig");
+// Build feature switches (native build.zig sets both on; the wasm
+// script compiles script-only bundles with phys/nav off so those
+// bundles stay jolt/zrecast archive-free).
+const features = @import("features");
 
 // Keep all engine-module decls (and their tests) compiled into the test
 // build even when unreferenced.
@@ -34,7 +41,7 @@ test {
     std.testing.refAllDecls(@This());
 }
 
-pub const Error = error{ JanetInitFailed, EvalFailed, OutOfMemory };
+pub const Error = error{ JanetInitFailed, EvalFailed, OutOfMemory, PhysicsInitFailed };
 
 pub const BootOpts = struct {
     // Engine-owned editor stubs for the fbl.<ns> tree (vendored engine
@@ -50,12 +57,19 @@ pub const Engine = struct {
     scene: *scene_api.State,
     draw: *draw.Queue,
     game: *game_api.State,
+    cam: *camera_api.State,
     ent: *ent_api.State,
     assets: *render_assets.State,
+    // Set when the build's features module enables phys/nav; script-only
+    // wasm bundles compile with them off and stay jolt/zrecast-free.
+    phys: ?*phys_api.State = null,
+    nav: ?*nav_api.State = null,
 
     pub fn boot(opts: BootOpts) Error!Engine {
         if (c.janet_init() != 0) return error.JanetInitFailed;
         errdefer c.janet_deinit();
+        var out_phys: ?*phys_api.State = null;
+        var out_nav: ?*nav_api.State = null;
         const env = c.janet_core_env(null) orelse return error.JanetInitFailed;
         const st = fbl.allocator.create(input.State) catch return error.OutOfMemory;
         st.* = input.State.init(fbl.allocator);
@@ -67,6 +81,9 @@ pub const Engine = struct {
         dq.* = draw.Queue.init(fbl.allocator);
         const gm = fbl.allocator.create(game_api.State) catch return error.OutOfMemory;
         gm.* = game_api.State.init(fbl.allocator);
+        // Camera state: harness-published pos/target (camera cfuns).
+        const cm = fbl.allocator.create(camera_api.State) catch return error.OutOfMemory;
+        cm.* = .{};
         // Assets before entities: new! wires mesh handles into the store.
         const ra = fbl.allocator.create(render_assets.State) catch return error.OutOfMemory;
         ra.* = render_assets.State.init(fbl.allocator);
@@ -81,8 +98,30 @@ pub const Engine = struct {
         try draw_api.register(env, dq);
         try game_api.register(env, gm);
         try ent_api.register(env, en);
+        try camera_api.register(env, cm);
+        if (comptime features.phys) {
+            const ph = fbl.allocator.create(phys_api.State) catch return error.OutOfMemory;
+            ph.* = phys_api.State.init(fbl.allocator, en) catch |err| {
+                fbl.allocator.destroy(ph);
+                return err;
+            };
+            try phys_api.register(env, ph);
+            out_phys = ph;
+        } else {
+            out_phys = null;
+        }
+        if (comptime features.nav) {
+            const nv = fbl.allocator.create(nav_api.State) catch return error.OutOfMemory;
+            nv.* = nav_api.State.init(fbl.allocator);
+            nv.seedRng();
+            try nav_api.register(env, nv);
+            out_nav = nv;
+        } else {
+            out_nav = null;
+        }
         try render_assets_api.register(env, ra);
-        return .{ .env = env, .input = st, .render = rs, .scene = sc, .draw = dq, .game = gm, .ent = en, .assets = ra };
+        const out = Engine{ .env = env, .input = st, .render = rs, .scene = sc, .draw = dq, .game = gm, .cam = cm, .ent = en, .assets = ra, .phys = out_phys, .nav = out_nav };
+        return out;
     }
 
     pub fn shutdown(self: Engine) void {
@@ -100,6 +139,26 @@ pub const Engine = struct {
         game_api.clearRegistered(self.game);
         self.game.deinit();
         fbl.allocator.destroy(self.game);
+        camera_api.clearRegistered(self.cam);
+        self.cam.deinit();
+        fbl.allocator.destroy(self.cam);
+        // Physics teardown before entities: the destroy hook is
+        // detached, and bodies/characters free without touching the
+        // (still-alive) entity store.
+        if (comptime features.phys) {
+            if (self.phys) |p| {
+                phys_api.clearRegistered(p);
+                p.deinit();
+                fbl.allocator.destroy(p);
+            }
+        }
+        if (comptime features.nav) {
+            if (self.nav) |nv| {
+                nav_api.clearRegistered(nv);
+                nv.deinit();
+                fbl.allocator.destroy(nv);
+            }
+        }
         // Entities release mesh handles first; remaining assets free via
         // the loader's unload hook (host-side raylib models).
         ent_api.clearRegistered(self.ent);
@@ -111,14 +170,18 @@ pub const Engine = struct {
         c.janet_deinit();
     }
 
-    // Engine loop step (fixed-timestep physics lands with the phys
-    // session): the game hook ticks with the raw delta, then active
-    // scenes update with their delta factors and the deferred scene
-    // transition applies. Script errors surface as eval errors.
+    // Engine loop step: the game hook ticks with the raw delta, then
+    // active scenes update with their delta factors and the deferred
+    // scene transition applies, then physics steps on its fixed
+    // timestep (catch-up capped, transforms synced into the entity
+    // store). Script errors surface as eval errors.
     pub fn runFrame(self: Engine, dt_raw: f64) Error!void {
         self.game.frame += 1;
         try self.game.tick(self.game.frame, dt_raw);
         try self.scene.step(self.game.frame, dt_raw);
+        if (comptime features.phys) {
+            if (self.phys) |p| p.stepFrame(dt_raw);
+        }
     }
 
     pub fn shouldQuit(self: Engine) bool {
@@ -282,4 +345,66 @@ test "evalFile runs the hello-main script through the fbl bridge" {
     const quit = try engine.eval("(fbl.input/pressed? :quit)");
     try std.testing.expect(c.janet_truthy(quit) == 0);
     try std.testing.expectError(error.EvalFailed, engine.evalFile("scripts/missing.janet"));
+}
+
+test "Phase 4 step 4 gate: physics-shapes port runs over fbl.phys" {
+    const engine = try Engine.boot(.{});
+    defer engine.shutdown();
+
+    // Spawn is deferred to the :create callback on the first step.
+    _ = try engine.evalFile("examples/physics-shapes/scripts/main.janet");
+    var i: usize = 0;
+    while (i < 60) : (i += 1) try engine.runFrame(1.0 / 60.0);
+    const w = engine.phys.?.world;
+    // floor + wall + 2 ramps + 91 pyramid boxes + 3 drops + player; balls none yet.
+    try std.testing.expect(w.linkCount() > 6);
+    try std.testing.expectEqual(@as(usize, 1), w.characterCount());
+    // Whole input chain: hold W (key 87) -> :west -> script sets the
+    // walk velocity; the engine's step moves the character at walk speed.
+    var keys87 = [_]u32{87};
+    engine.input.poll(.{ .keys = &keys87 });
+    try engine.runFrame(1.0 / 60.0);
+    const vel = try engine.eval("(fbl.phys/character-velocity 99)");
+    const vt = c.janet_unwrap_tuple(vel);
+    // Camera-relative W: the unbuilt test camera falls back to fwd -z,
+    // so the walk velocity is -4 along z at walk speed 4.
+    try std.testing.expectApproxEqAbs(@as(f64, -4), c.janet_unwrap_number(vt[2]), 0.01);
+
+    // Space -> :jump: just-pressed on the ground launches the character
+    // (vy 6.5 -> gravity-integrated after one step), airborne.
+    var keys87s = [_]u32{ 87, 32 };
+    engine.input.poll(.{ .keys = &keys87s });
+    try engine.runFrame(1.0 / 60.0);
+    try std.testing.expect(try engine.evalBoolean("(not (fbl.phys/character-on-ground? 99))"));
+    const vy = try engine.eval("(get (fbl.phys/character-velocity 99) 1)");
+    try std.testing.expectApproxEqAbs(@as(f64, 6.3), c.janet_unwrap_number(vy), 0.3);
+
+    // Release the key: the character coasts down as friction settles it
+    // (velocity no longer refreshed) but keeps walking for a while.
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    // The floor is entity 1 at its authored pose.
+    const floor_pos = try engine.eval("(fbl.phys/body-pos 1)");
+    const ft = c.janet_unwrap_tuple(floor_pos);
+    try std.testing.expectApproxEqAbs(@as(f64, -1), c.janet_unwrap_number(ft[1]), 0.001);
+    // A pyramid base box (id 7) rests on the floor at its authored height.
+    const box_y = try engine.eval("(get (fbl.phys/body-pos 7) 1)");
+    try std.testing.expectApproxEqAbs(@as(f64, 0.5), c.janet_unwrap_number(box_y), 0.3);
+    // Script drew primitives for this frame (grid + ~190 items per frame).
+    try std.testing.expect(engine.draw.items.items.len > 30);
+    try std.testing.expect(engine.draw.items.items[0].kind == .grid);
+}
+
+test "Phase 4 step 4 gate: nav-agents port runs over fbl.nav" {
+    const engine = try Engine.boot(.{});
+    defer engine.shutdown();
+
+    _ = try engine.evalFile("examples/nav-agents/scripts/main.janet");
+    var i: usize = 0;
+    while (i < 10) : (i += 1) try engine.runFrame(1.0 / 60.0);
+    try std.testing.expect(engine.nav.?.navmesh != null);
+    try std.testing.expect(try engine.evalBoolean(
+        "(> (length (fbl.nav/find-path [-6 0 -6] [6 0 -6])) 2)",
+    ));
+    try std.testing.expect(engine.draw.items.items.len > 10);
 }

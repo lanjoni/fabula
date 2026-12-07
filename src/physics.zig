@@ -91,6 +91,7 @@ pub const GroundState = zphy.CharacterGroundState;
 // through a second module root.
 pub const Store = ecs.Store;
 pub const Origin = ecs.Origin;
+pub const Entity = ecs.Entity;
 pub const Transform = ecs.Transform;
 pub const toMat = ecs.toMat;
 
@@ -323,6 +324,35 @@ pub const World = struct {
 
     pub fn characterCount(self: *const World) usize {
         return self.characters.items.len;
+    }
+
+    pub fn bodyOfEntity(self: *const World, entity: ecs.Entity) ?zphy.BodyId {
+        for (self.links.items) |link| {
+            if (link.entity == entity) return link.body;
+        }
+        return null;
+    }
+
+    pub fn entityOfBody(self: *const World, body: zphy.BodyId) ?ecs.Entity {
+        for (self.links.items) |link| {
+            if (link.body == body) return link.entity;
+        }
+        return null;
+    }
+
+    pub fn characterOfEntity(self: *World, entity: ecs.Entity) ?*Character {
+        for (self.characters.items) |character| {
+            if (character.entity == entity) return character;
+        }
+        return null;
+    }
+
+    pub fn setBodyPos(self: *World, body: zphy.BodyId, pos: [3]f32) void {
+        self.body_iface.setPosition(body, pos, .activate);
+    }
+
+    pub fn setBodyRot(self: *World, body: zphy.BodyId, rot: [4]f32) void {
+        self.body_iface.setRotation(body, rot, .activate);
     }
 
     pub fn step(self: *World, dt: f32) !void {

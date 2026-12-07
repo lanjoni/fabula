@@ -1,0 +1,51 @@
+#!/bin/sh
+# Wasm bundle hygiene gate (docs/journal.md, Phase 4 fps fix): fails when
+# a bundle's link flags drift from its contract. Run after scripts/wasm.
+#
+# Per-bundle contracts:
+# - ASYNCIFY set (BUNDLE flag): triangle, gltf-view, batch-view,
+#   shadow-boxes, shadowmap, hello-main, input-demo. The instrument is
+#   a per-frame tax (stack unwind/rewind); these bundles opt in until
+#   verified without it.
+# - NO_ASYNC set: physics-shapes, nav-agents, nav-physics, and any
+#   future harness bundle. Must export no asyncify functions.
+# - Script-only set: hello-main, input-demo, gltf-view must carry no
+#   jolt/zrecast symbols (engine compiles phys/nav off for them).
+# - Binary budget: 20 MB hard ceiling (architecture.md).
+set -e
+cd "$(dirname "$0")/.."
+
+NO_ASYNC="physics-shapes nav-agents nav-physics"
+SCRIPT_ONLY="hello-main input-demo gltf-view"
+BUDGET=$((20 * 1024 * 1024))
+
+fail=0
+for name in $NO_ASYNC; do
+    wasm="zig-out/web/fabula-$name.wasm"
+    if [ -f "$wasm" ] && grep -qa "asyncify_start_unwind" "$wasm"; then
+        echo "web-guard: $name exports asyncify (ASYNCIFY drifted back in)" >&2
+        fail=1
+    fi
+done
+for name in $SCRIPT_ONLY; do
+    wasm="zig-out/web/fabula-$name.wasm"
+    if [ -f "$wasm" ] && grep -qa "JPH_" "$wasm"; then
+        echo "web-guard: $name carries jolt symbols (CI-regression guard)" >&2
+        fail=1
+    fi
+    if [ -f "$wasm" ] && grep -qa "dtNavMesh" "$wasm"; then
+        echo "web-guard: $name carries recast/detour symbols (CI-regression guard)" >&2
+        fail=1
+    fi
+done
+for wasm in zig-out/web/fabula-*.wasm; do
+    size=$(wc -c < "$wasm")
+    if [ "$size" -gt "$BUDGET" ]; then
+        echo "web-guard: $wasm is $size bytes (> ${BUDGET} budget)" >&2
+        fail=1
+    fi
+done
+if [ "$fail" -eq 1 ]; then
+    exit 1
+fi
+echo "web-guard ok: asyncify/jolt/recast/budget contracts hold"

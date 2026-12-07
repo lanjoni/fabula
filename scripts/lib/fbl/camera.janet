@@ -2,3 +2,15 @@
 # tools/gen-fbl-stubs.janet (zig build gen-stubs). Do not edit by hand:
 # changes are overwritten. A running engine binds the real cfuns to
 # these names at boot; the surface is docs/protocol.md.
+(def pos
+  "(fbl.camera/pos) -> [x y z]
+
+The active camera position, published by the host each frame."
+  nil)
+
+(def target
+  "(fbl.camera/target) -> [x y z]
+
+The point the active camera looks at, published by the host each frame."
+  nil)
+

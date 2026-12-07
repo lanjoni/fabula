@@ -274,7 +274,14 @@ ECS store, engine-managed transform/mesh keys, mutable data bag,
 origin teardown) and the fbl.render asset cfuns (load-gltf +
 gltf-nodes; GPU half behind a host loader hook), plus harness auto-draw
 of :mesh entities (lit shader + default shadow rig) and the gltf-view
-port as a pure Janet script.
+port as a pure Janet script; session 4 landed fbl.phys (bodies +
+CharacterVirtual, ids are entity ids, engine fixed-timestep stepping)
+and fbl.nav (soup-table bake!, find-path, random-point; mesh handles
+land with Phase 5 level colliders), with physics-shapes and nav-agents
+as pure Janet ports; the protocol-listed fbl.camera/pos + target
+surfaced early (harness-published pose) so the physics port can move
+camera-relative — the camera mode surface stays with the camera
+session.
 Remaining implementation order after here: fbl.phys + fbl.nav,
 fbl.camera + lights, netrepl, hot-reload, web netrepl. Debug harness
 flags (`FABULA_*`) stay out of the protocol — example-host concerns.

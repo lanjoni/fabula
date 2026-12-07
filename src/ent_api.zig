@@ -34,11 +34,19 @@ pub fn clearRegistered(s: *State) void {
     if (registered == s) registered = null;
 }
 
+pub const OnDestroy = struct {
+    ctx: *anyopaque,
+    call: *const fn (*anyopaque, ecs.Entity) void,
+};
+
 pub const State = struct {
     allocator: std.mem.Allocator,
     store: ecs.Store,
     // Wired at boot (engine owns both): mesh handle bookkeeping.
     assets: *render_assets.State,
+    // Optional teardown hook, set by phys_api: entity destruction also
+    // frees the linked rigid body / character.
+    on_destroy: ?OnDestroy = null,
     // entity id -> GC-rooted props/data table
     data: std.AutoHashMapUnmanaged(u32, j.Janet) = .empty,
     // entity id -> mesh handle (engine-managed prop, drawn by the host)
@@ -68,8 +76,13 @@ pub const State = struct {
     }
 
     fn teardown(self: *State, e: ecs.Entity) void {
+        if (self.on_destroy) |hook| hook.call(hook.ctx, e);
         self.release(e.id());
         _ = self.store.destroy(e);
+    }
+
+    pub fn destroyEntity(self: *State, e: ecs.Entity) void {
+        if (self.store.alive(e)) self.teardown(e);
     }
 };
 

@@ -15,6 +15,12 @@ const lit_shader = eng.lit_shader;
 const render_shadow = eng.render_shadow;
 
 extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
+// Web main loop: one frame per rAF callback (never returns), so the
+// harness does not pay WindowShouldClose's emscripten_sleep or ASYNCIFY
+// stack rewinds per frame.
+const is_web = @import("builtin").cpu.arch.isWasm();
+extern fn emscripten_set_main_loop(cb: *const fn () callconv(.c) void, fps: c_int, simulate_infinite_loop: c_int) void;
+extern fn emscripten_cancel_main_loop() void;
 // raylib holds the 2D batch until EndDrawing flushes; the FABULA_SHOT
 // gate needs the pixels on screen already.
 extern fn rlDrawRenderBatchActive() void;
@@ -43,6 +49,10 @@ pub const Opts = struct {
     // Harness orbit camera start distance; auto-framed to entity mesh
     // bounds once meshes exist (fbl.camera cfuns land in session 5).
     camera_dist: f32 = 20,
+    // Which mouse button orbits the camera while held. Games that bind
+    // the left button to an action (physics-shapes fires on click) pass
+    // the right button (code 1) for the old right-drag-orbit UX.
+    orbit_button: c_int = 0,
 };
 
 // FABULA_MAXFPS=<n> overrides the 60 fps cap; 0 uncaps (raylib target 0).
@@ -178,40 +188,15 @@ fn drawMeshEntities(
     return drawn;
 }
 
-pub fn run(opts: Opts) !void {
-    const shot = shotArgs();
-
-    var e = try eng.Engine.boot(.{ .fbl_lib = opts.fbl_lib });
-    defer e.shutdown();
-
-    // Window first: load-gltf runs from scripts and needs a live GL
-    // context behind the loader hook.
-    rl.InitWindow(opts.width, opts.height, opts.title.ptr);
-    defer rl.CloseWindow();
-    rl.SetTargetFPS(targetFps());
-
-    const lit = lit_shader.load();
-    if (lit.id == 0) return error.ShaderLoadFailed;
-    defer rl.UnloadShader(lit);
-    lit_shader.setConfig(lit, if (envFlag("FABULA_UNLIT")) lit_shader.unlit_config else lit_shader.default_config);
-
-    var store = GltfStore{ .lit = lit };
-    e.assets.setLoader(.{ .ctx = @ptrCast(&store), .load = GltfStore.load, .unload = GltfStore.unload });
-
-    if (opts.setup) |setup| try setup(&e);
-
-    // Imports resolve under the game's script root; main defaults there.
-    var pbuf: [512]u8 = undefined;
-    const path_insert = std.fmt.bufPrintZ(&pbuf, "(array/insert module/paths 0 [\"{s}/:all:.janet\" :source nil])", .{opts.scripts}) catch return error.OutOfMemory;
-    _ = try e.eval(path_insert);
-    var mbuf: [512]u8 = undefined;
-    const main = opts.main orelse (std.fmt.bufPrint(&mbuf, "{s}/main.janet", .{opts.scripts}) catch return error.OutOfMemory);
-    // Script errors print their value through the engine's eval path and
-    // surface here as an error — never as a crash.
-    _ = try e.evalFile(main);
-
-    var orbit = eng.camera.Orbit{ .dist = opts.camera_dist };
-    var did_frame = false;
+pub const Harness = struct {
+    opts: Opts,
+    e: eng.Engine,
+    store: *GltfStore,
+    lit: rl.Shader,
+    orbit: eng.camera.Orbit = undefined,
+    did_frame: bool = false,
+    shot: ?Shot = null,
+    frames: usize = 0,
 
     // Shadow rig: the light budget's default one directional caster
     // frames the entity mesh bounds once they exist (static scene
@@ -219,187 +204,275 @@ pub fn run(opts: Opts) !void {
     // FABULA_SHADOWS=0 skips the pass entirely (identical output and
     // frame cost to the shadowless shader). An FBO failure degrades to
     // shadowless rendering instead of failing the game.
-    const shadow_on = render_shadow.knobEnabled();
-    const shadow_settings = render_shadow.Settings{};
-    const shadow_locs = lit_shader.shadowLocs(lit);
-    var shadow_pass: ?render_shadow.Pass = null;
-    var shadow_set = false;
-    var caster: render_shadow.Caster = undefined;
-    const identity = rl.Matrix{ .m0 = 1, .m5 = 1, .m10 = 1, .m15 = 1 };
-    lit_shader.setShadow(lit, shadow_locs, identity, 0.0, !shadow_on);
+    shadow_on: bool = false,
+    shadow_settings: render_shadow.Settings = .{},
+    shadow_locs: eng.lit_shader.ShadowLocs = undefined,
+    shadow_pass: ?render_shadow.Pass = null,
+    shadow_set: bool = false,
+    caster: render_shadow.Caster = undefined,
 
-    var bounds_min: [3]f32 = .{ 0, 0, 0 };
-    var bounds_max: [3]f32 = .{ 0, 0, 0 };
-    var have_bounds = false;
+    bounds_min: [3]f32 = .{ 0, 0, 0 },
+    bounds_max: [3]f32 = .{ 0, 0, 0 },
+    have_bounds: bool = false,
 
     // Device adapter state: held key/button codes and axis values, read
-    // fresh every frame below.
-    var held_keys: [384]u32 = undefined;
+    // fresh every frame.
+    held_keys: [384]u32 = undefined,
+    held_buttons: [8]u32 = undefined,
+    axes: [16]f32 = .{0} ** 16,
+};
+
+// On web the rAF callback runs with the harness on the heap forever.
+var h_ptr: ?*Harness = null;
+
+fn webFrame() callconv(.c) void {
+    const h = h_ptr.?;
+    frameOnce(h);
+    if (h.e.shouldQuit()) {
+        emscripten_cancel_main_loop();
+        rl.CloseWindow();
+    }
+}
+
+// One frame: device feed -> engine loop -> shadow pass -> present.
+fn frameOnce(h: *Harness) void {
+    const e = &h.e;
+    const opts = h.opts;
+    const lit = h.lit;
+    const store = h.store;
+    const orbit = &h.orbit;
+
     var key_count: usize = 0;
-    var held_buttons: [8]u32 = undefined;
+    for (0..h.held_keys.len) |code| {
+        if (rl.IsKeyDown(@intCast(code))) {
+            h.held_keys[key_count] = @intCast(code);
+            key_count += 1;
+        }
+    }
+
     var button_count: usize = 0;
-    var axes: [16]f32 = .{0} ** 16;
-
-    var frames: usize = 0;
-    while (!rl.WindowShouldClose() and !e.shouldQuit()) {
-        key_count = 0;
-        for (0..held_keys.len) |code| {
-            if (rl.IsKeyDown(@intCast(code))) {
-                held_keys[key_count] = @intCast(code);
-                key_count += 1;
-            }
+    for (0..h.held_buttons.len) |b| {
+        if (rl.IsMouseButtonDown(@intCast(b))) {
+            h.held_buttons[button_count] = @intCast(b);
+            button_count += 1;
         }
-        button_count = 0;
-        for (0..held_buttons.len) |b| {
-            if (rl.IsMouseButtonDown(@intCast(b))) {
-                held_buttons[button_count] = @intCast(b);
-                button_count += 1;
-            }
+    }
+    if (rl.IsGamepadAvailable(0)) {
+        const reported = rl.GetGamepadAxisCount(0);
+        const gn: usize = if (reported <= 0) 0 else @min(@as(usize, @intCast(reported)), h.axes.len);
+        for (0..gn) |i| {
+            h.axes[i] = rl.GetGamepadAxisMovement(0, @intCast(i));
         }
-        if (rl.IsGamepadAvailable(0)) {
-            const reported = rl.GetGamepadAxisCount(0);
-            const n: usize = if (reported <= 0) 0 else @min(@as(usize, @intCast(reported)), axes.len);
-            for (0..n) |i| {
-                axes[i] = rl.GetGamepadAxisMovement(0, @intCast(i));
-            }
-        } else {
-            @memset(&axes, 0);
+    } else {
+        @memset(&h.axes, 0);
+    }
+    e.input.poll(.{
+        .keys = h.held_keys[0..key_count],
+        .buttons = h.held_buttons[0..button_count],
+        .axes = &h.axes,
+    });
+
+    // Pointer deltas feed the harness orbit camera (fbl.camera
+    // cfuns land later; the feed is already harness-owned per the
+    // protocol's device-feed contract).
+    if (rl.IsMouseButtonDown(opts.orbit_button)) {
+        const d = rl.GetMouseDelta();
+        orbit.rotate(d.x, d.y);
+    }
+    orbit.zoom(rl.GetMouseWheelMove());
+
+    // Engine loop: game hook -> scene updates + deferred
+    // transitions -> physics fixed-timestep steps. While the window
+    // is hidden the engine policy skips stepping (architecture.md):
+    // feed dt 0, so scenes tick unchanged and the physics
+    // accumulator gains nothing. Script errors fail the frame, not
+    // the engine.
+    const dt: f64 = if (rl.IsWindowHidden()) 0 else @floatCast(rl.GetFrameTime());
+    // Publish the harness camera state for fbl.camera/pos,target
+    // (scripts derive the camera basis from these).
+    const cp = orbit.position();
+    e.cam.pos = .{ cp[0], cp[1], cp[2] };
+    e.cam.target = orbit.target;
+
+    e.runFrame(dt) catch return;
+
+    // Protocol: just-pressed flags clear at end of frame, after the
+    // update callbacks.
+    e.input.endFrame();
+
+    // Caster once mesh bounds exist.
+    if (h.shadow_on and h.shadow_pass == null and h.have_bounds) {
+        h.caster = render_shadow.Caster.fromBounds(lit_shader.default_config.dir, h.bounds_min, h.bounds_max, h.shadow_settings);
+        if (render_shadow.Pass.init(h.shadow_settings)) |p| {
+            h.shadow_pass = p;
+        } else |_| {}
+    }
+
+    e.render.beginFrame();
+
+    rl.BeginDrawing();
+    rl.ClearBackground(opts.clear_color);
+
+    // glTF doubleSided materials are not tracked per-mesh in raylib;
+    // mirrored leaf quads (CW winding) vanish under backface culling.
+    // The shadow pass keeps culling off too: those same quads must
+    // write depth for the canopy to self-shadow correctly.
+    rlDisableBackfaceCulling();
+
+    // PASS 1: depth from the light. stats=false: the pass is
+    // engine-internal, render/stats counts the scene draw only.
+    if (h.shadow_pass) |*pass| {
+        store.setShader(pass.depth_shader);
+        const light_vp = pass.begin(h.caster);
+        _ = drawMeshEntities(e, store, false, null, null);
+        pass.end();
+        store.setShader(lit);
+        if (!h.shadow_set) {
+            lit_shader.setShadow(lit, h.shadow_locs, light_vp, h.shadow_settings.bias, true);
+            h.shadow_set = true;
         }
-        e.input.poll(.{
-            .keys = held_keys[0..key_count],
-            .buttons = held_buttons[0..button_count],
-            .axes = &axes,
-        });
+    }
 
-        // Pointer deltas feed the harness orbit camera (fbl.camera
-        // cfuns land later; the feed is already harness-owned per the
-        // protocol's device-feed contract).
-        if (rl.IsMouseButtonDown(rl.MOUSE_BUTTON_LEFT)) {
-            const d = rl.GetMouseDelta();
-            orbit.rotate(d.x, d.y);
+    const cam = rl.Camera{
+        .position = toV3(orbit.position()),
+        .target = toV3(orbit.target),
+        .up = .{ .x = 0, .y = 1, .z = 0 },
+        .fovy = 50.0,
+        .projection = rl.CAMERA_PERSPECTIVE,
+    };
+    rl.BeginMode3D(cam);
+
+    // Engine auto-draw of :mesh entities (stats counted, bounds fed).
+    if (h.shadow_pass) |*pass| pass.bindSampler(lit, h.shadow_locs.sampler);
+    const drawn = drawMeshEntities(e, store, true, if (!h.did_frame) &h.bounds_min else null, if (!h.did_frame) &h.bounds_max else null);
+    if (drawn > 0 and !h.have_bounds) h.have_bounds = true;
+
+    // Script-drawn primitives: overlay after the meshes.
+    for (e.draw.items.items) |item| {
+        const col = toColor(item.color);
+        switch (item.kind) {
+            .cube => rl.DrawCube(toV3(item.pos), item.params[0] * 2, item.params[1] * 2, item.params[2] * 2, col),
+            .cube_wires => rl.DrawCubeWires(toV3(item.pos), item.params[0] * 2, item.params[1] * 2, item.params[2] * 2, col),
+            .sphere => rl.DrawSphere(toV3(item.pos), item.params[0], col),
+            .sphere_wires => rl.DrawSphereWires(toV3(item.pos), item.params[0], 16, 16, col),
+            .capsule => rl.DrawCapsule(
+                .{ .x = item.pos[0], .y = item.pos[1] - item.params[0], .z = item.pos[2] },
+                .{ .x = item.pos[0], .y = item.pos[1] + item.params[0], .z = item.pos[2] },
+                item.params[1],
+                8,
+                8,
+                col,
+            ),
+            .cylinder => rl.DrawCylinder(toV3(item.pos), item.params[1], item.params[1], item.params[0] * 2, 16, col),
+            .plane => rl.DrawPlane(toV3(item.pos), .{ .x = item.params[0] * 2, .y = item.params[1] * 2 }, col),
+            .grid => rl.DrawGrid(@intFromFloat(item.params[0]), item.params[1]),
+            .text => {}, // 2D overlay pass below
         }
-        orbit.zoom(rl.GetMouseWheelMove());
+    }
+    rl.EndMode3D();
+    rlEnableBackfaceCulling();
 
-        // Engine loop: game hook -> scene updates + deferred
-        // transitions. Script errors fail the frame, not the engine.
-        try e.runFrame(@floatCast(rl.GetFrameTime()));
-
-        // Protocol: just-pressed flags clear at end of frame, after the
-        // update callbacks.
-        e.input.endFrame();
-
-        // Caster once mesh bounds exist.
-        if (shadow_on and shadow_pass == null and have_bounds) {
-            caster = render_shadow.Caster.fromBounds(lit_shader.default_config.dir, bounds_min, bounds_max, shadow_settings);
-            if (render_shadow.Pass.init(shadow_settings)) |p| {
-                shadow_pass = p;
-            } else |_| {}
-        }
-
-        e.render.beginFrame();
-
-        rl.BeginDrawing();
-        defer rl.EndDrawing();
-        rl.ClearBackground(opts.clear_color);
-
-        // glTF doubleSided materials are not tracked per-mesh in raylib;
-        // mirrored leaf quads (CW winding) vanish under backface culling.
-        // The shadow pass keeps culling off too: those same quads must
-        // write depth for the canopy to self-shadow correctly.
-        rlDisableBackfaceCulling();
-
-        // PASS 1: depth from the light. stats=false: the pass is
-        // engine-internal, render/stats counts the scene draw only.
-        if (shadow_pass) |*pass| {
-            store.setShader(pass.depth_shader);
-            const light_vp = pass.begin(caster);
-            _ = drawMeshEntities(&e, &store, false, null, null);
-            pass.end();
-            store.setShader(lit);
-            if (!shadow_set) {
-                lit_shader.setShadow(lit, shadow_locs, light_vp, shadow_settings.bias, true);
-                shadow_set = true;
-            }
-        }
-
-        const cam = rl.Camera{
-            .position = toV3(orbit.position()),
-            .target = toV3(orbit.target),
-            .up = .{ .x = 0, .y = 1, .z = 0 },
-            .fovy = 50.0,
-            .projection = rl.CAMERA_PERSPECTIVE,
+    // Camera framing: orbit around the mesh bounds once (the
+    // fbl.camera cfuns will own this from session 5).
+    if (drawn > 0 and !h.did_frame and h.have_bounds) {
+        const center: [3]f32 = .{
+            (h.bounds_min[0] + h.bounds_max[0]) / 2.0,
+            (h.bounds_min[1] + h.bounds_max[1]) / 2.0,
+            (h.bounds_min[2] + h.bounds_max[2]) / 2.0,
         };
-        rl.BeginMode3D(cam);
+        const size = @max(@max(h.bounds_max[0] - h.bounds_min[0], h.bounds_max[1] - h.bounds_min[1]), h.bounds_max[2] - h.bounds_min[2]);
+        orbit.frame(center, size);
+        h.did_frame = true;
+    }
 
-        // Engine auto-draw of :mesh entities (stats counted, bounds fed).
-        if (shadow_pass) |*pass| pass.bindSampler(lit, shadow_locs.sampler);
-        const drawn = drawMeshEntities(&e, &store, true, if (!did_frame) &bounds_min else null, if (!did_frame) &bounds_max else null);
-        if (drawn > 0 and !have_bounds) have_bounds = true;
+    e.render.setMeshes(@intCast(drawn));
 
-        // Script-drawn primitives: overlay after the meshes.
-        for (e.draw.items.items) |item| {
-            const col = toColor(item.color);
-            switch (item.kind) {
-                .cube => rl.DrawCube(toV3(item.pos), item.params[0] * 2, item.params[1] * 2, item.params[2] * 2, col),
-                .cube_wires => rl.DrawCubeWires(toV3(item.pos), item.params[0] * 2, item.params[1] * 2, item.params[2] * 2, col),
-                .sphere => rl.DrawSphere(toV3(item.pos), item.params[0], col),
-                .sphere_wires => rl.DrawSphereWires(toV3(item.pos), item.params[0], 16, 16, col),
-                .capsule => rl.DrawCapsule(
-                    .{ .x = item.pos[0], .y = item.pos[1] - item.params[0], .z = item.pos[2] },
-                    .{ .x = item.pos[0], .y = item.pos[1] + item.params[0], .z = item.pos[2] },
-                    item.params[1],
-                    8,
-                    8,
-                    col,
-                ),
-                .cylinder => rl.DrawCylinder(toV3(item.pos), item.params[1], item.params[1], item.params[0] * 2, 16, col),
-                .plane => rl.DrawPlane(toV3(item.pos), .{ .x = item.params[0] * 2, .y = item.params[1] * 2 }, col),
-                .grid => rl.DrawGrid(@intFromFloat(item.params[0]), item.params[1]),
-                .text => {}, // 2D overlay pass below
-            }
+    // 2D overlay pass: text queued from scripts.
+    for (e.draw.items.items) |item| {
+        if (item.kind == .text) {
+            rl.DrawText(item.text.ptr, @intFromFloat(item.params[0]), @intFromFloat(item.params[1]), @intFromFloat(item.params[2]), toColor(item.color));
         }
-        rl.EndMode3D();
-        rlEnableBackfaceCulling();
+    }
 
-        // Camera framing: orbit around the mesh bounds once (the
-        // fbl.camera cfuns will own this from session 5).
-        if (drawn > 0 and !did_frame and have_bounds) {
-            const center: [3]f32 = .{
-                (bounds_min[0] + bounds_max[0]) / 2.0,
-                (bounds_min[1] + bounds_max[1]) / 2.0,
-                (bounds_min[2] + bounds_max[2]) / 2.0,
-            };
-            const size = @max(@max(bounds_max[0] - bounds_min[0], bounds_max[1] - bounds_min[1]), bounds_max[2] - bounds_min[2]);
-            orbit.frame(center, size);
-            did_frame = true;
-        }
+    // FPS readout is a dev aid, opt-in per run (FABULA_FPS=1):
+    // games own their HUD — scripts draw what they want via
+    // fbl.draw/text! + fbl.render/stats; the harness imposes
+    // nothing.
+    if (fpsDebugEnabled()) {
+        var fps_buf: [16]u8 = undefined;
+        const fps_label = std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{rl.GetFPS()}) catch "FPS";
+        const fps_w = rl.MeasureText(fps_label.ptr, 18);
+        rl.DrawText(fps_label.ptr, opts.width - fps_w - 10, 10, 18, rl.DARKGREEN);
+    }
 
-        e.render.setMeshes(@intCast(drawn));
+    e.draw.clear();
+    e.render.endFrame(@intCast(@max(0, rl.GetFPS())));
 
-        // 2D overlay pass: text queued from scripts.
-        for (e.draw.items.items) |item| {
-            if (item.kind == .text) {
-                rl.DrawText(item.text.ptr, @intFromFloat(item.params[0]), @intFromFloat(item.params[1]), @intFromFloat(item.params[2]), toColor(item.color));
-            }
-        }
+    h.frames += 1;
+    rl.EndDrawing();
+}
 
-        // FPS readout is a dev aid, opt-in per run (FABULA_FPS=1):
-        // games own their HUD — scripts draw what they want via
-        // fbl.draw/text! + fbl.render/stats; the harness imposes
-        // nothing.
-        if (fpsDebugEnabled()) {
-            var fps_buf: [16]u8 = undefined;
-            const fps_label = std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{rl.GetFPS()}) catch "FPS";
-            const fps_w = rl.MeasureText(fps_label.ptr, 18);
-            rl.DrawText(fps_label.ptr, opts.width - fps_w - 10, 10, 18, rl.DARKGREEN);
-        }
+pub fn run(opts: Opts) !void {
+    const e = try eng.Engine.boot(.{ .fbl_lib = opts.fbl_lib });
 
-        e.draw.clear();
-        e.render.endFrame(@intCast(@max(0, rl.GetFPS())));
+    // Window first: load-gltf runs from scripts and needs a live GL
+    // context behind the loader hook.
+    rl.InitWindow(opts.width, opts.height, opts.title.ptr);
+    rl.SetTargetFPS(targetFps());
 
-        frames += 1;
-        if (shot) |s| {
-            if (frames >= s.frames) {
+    const lit = lit_shader.load();
+    if (lit.id == 0) return error.ShaderLoadFailed;
+    lit_shader.setConfig(lit, if (envFlag("FABULA_UNLIT")) lit_shader.unlit_config else lit_shader.default_config);
+
+    // Heap store: the harness (and on web the rAF callback) must see it
+    // for the whole run; stack locals would dangle on web.
+    const store = try fblAlloc().create(GltfStore);
+    store.* = .{ .lit = lit };
+    e.assets.setLoader(.{ .ctx = @ptrCast(store), .load = GltfStore.load, .unload = GltfStore.unload });
+
+    if (opts.setup) |setup| try setup(@constCast(&e));
+
+    // Imports resolve under the game's script root; main defaults there.
+    var pbuf: [1024]u8 = undefined;
+    const path_insert = std.fmt.bufPrintZ(&pbuf, "(array/insert module/paths 0 [\"{s}/:all:.janet\" :source nil])", .{opts.scripts}) catch return error.OutOfMemory;
+    _ = try e.eval(path_insert);
+    var mbuf: [1024]u8 = undefined;
+    const main = opts.main orelse (std.fmt.bufPrint(&mbuf, "{s}/main.janet", .{opts.scripts}) catch return error.OutOfMemory);
+    // Script errors print their value through the engine's eval path and
+    // surface here as an error — never as a crash.
+    _ = try e.evalFile(main);
+
+    // Per-run state shared by the frame body. On web this lives on the
+    // heap for the page's lifetime: the rAF main loop never returns from
+    // run(), so neither stack locals nor run-time teardown exist there
+    // (the same shape as the pre-Phase-4 examples).
+    const h = try fblAlloc().create(Harness);
+    h.* = .{
+        .opts = opts,
+        .e = e,
+        .store = store,
+        .lit = lit,
+        .orbit = eng.camera.Orbit{ .dist = opts.camera_dist },
+        .shadow_on = render_shadow.knobEnabled(),
+        .shadow_locs = lit_shader.shadowLocs(lit),
+        .shot = if (is_web) null else shotArgs(),
+    };
+    lit_shader.setShadow(lit, h.shadow_locs, ident_mat, 0.0, !h.shadow_on);
+
+    if (is_web) {
+        // One frame per rAF callback, never returning: WindowShouldClose's
+        // emscripten_sleep and the ASYNCIFY stack rewind are not paid per
+        // frame (the pre-Phase-4 physics/nav bundles used this shape, and
+        // it is what keeps the Jolt hot loops at speed on wasm).
+        h_ptr = h;
+        emscripten_set_main_loop(&webFrame, 0, 1);
+        return;
+    }
+
+    while (!rl.WindowShouldClose() and !e.shouldQuit()) {
+        frameOnce(h);
+        if (h.shot) |s| {
+            if (h.frames >= s.frames) {
                 rlDrawRenderBatchActive();
                 rl.TakeScreenshot(s.path.ptr);
                 break;
@@ -413,4 +486,7 @@ pub fn run(opts: Opts) !void {
     // and shutdown's release still reads it after this.
     store.models.deinit(fblAlloc());
     store.models = .empty;
+
+    rl.CloseWindow();
+    e.shutdown();
 }

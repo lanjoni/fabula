@@ -2,3 +2,75 @@
 # tools/gen-fbl-stubs.janet (zig build gen-stubs). Do not edit by hand:
 # changes are overwritten. A running engine binds the real cfuns to
 # these names at boot; the surface is docs/protocol.md.
+(def apply-impulse!
+  "(fbl.phys/apply-impulse! id [x y z])
+
+Add an impulse (N*s) to a body; activates it first."
+  nil)
+
+(def body-add!
+  "(fbl.phys/body-add! props)
+
+Spawn a rigid body from a props table -> the entity id. Props: :origin (required), :shape (one of [:box hx hy hz], [:sphere r], [:capsule half-height r], [:cylinder half-height r]), :pos [x y z], :rot [x y z w], :motion (:dynamic default | :static | :kinematic), :mass, :friction, :restitution, :angular-damping. Invalid props throw. Destroying the entity removes the body (fbl.phys/body-remove! or fbl.ent/destroy!)."
+  nil)
+
+(def body-pos
+  "(fbl.phys/body-pos id) -> [x y z]"
+  nil)
+
+(def body-remove!
+  "(fbl.phys/body-remove! id)
+
+Remove a body (and its entity). The id came from fbl.phys/body-add!."
+  nil)
+
+(def body-rot
+  "(fbl.phys/body-rot id) -> [x y z w]"
+  nil)
+
+(def character-new!
+  "(fbl.phys/character-new! props)
+
+Spawn a character controller (CharacterVirtual) -> entity id. Props: :origin (required), :pos [x y z] (capsule center), :half-height, :radius, :max-slope-deg, :mass, :max-strength. The engine steps characters; scripts only set velocities."
+  nil)
+
+(def character-on-ground?
+  "(fbl.phys/character-on-ground? id) -> bool"
+  nil)
+
+(def character-remove!
+  "(fbl.phys/character-remove! id)
+
+Remove a character (and its entity)."
+  nil)
+
+(def character-set-velocity!
+  "(fbl.phys/character-set-velocity! id [x y z])"
+  nil)
+
+(def character-velocity
+  "(fbl.phys/character-velocity id) -> [x y z]"
+  nil)
+
+(def raycast
+  "(fbl.phys/raycast from to)
+
+First hit along from -> to -> {:body :pos :normal :dist} or nil. Runs against the current world state, safe between steps."
+  nil)
+
+(def set-gravity!
+  "(fbl.phys/set-gravity! [x y z])
+
+World gravity defaults to [0 -9.81 0]."
+  nil)
+
+(def set-pos!
+  "(fbl.phys/set-pos! id [x y z])
+
+Teleport a body (activates it)."
+  nil)
+
+(def set-velocity!
+  "(fbl.phys/set-velocity! id [x y z])"
+  nil)
+

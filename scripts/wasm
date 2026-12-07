@@ -270,6 +270,23 @@ pub const sanitize_c = false;
 pub const package_version = "0.1.1";
 EOF
 
+# Phase 4 session 4: comptime feature switches for the engine module.
+# Script-only bundles compile phys/nav OFF (no jolt/zrecast archives,
+# CI-regression guard from the Phase 4 reset); the ports compile exactly
+# what their scripts use.
+cat > "$TMP/features_off.zig" <<'EOF'
+pub const phys = false;
+pub const nav = false;
+EOF
+cat > "$TMP/features_phys.zig" <<'EOF'
+pub const phys = true;
+pub const nav = false;
+EOF
+cat > "$TMP/features_nav.zig" <<'EOF'
+pub const phys = false;
+pub const nav = true;
+EOF
+
 if [ ! -f "$TMP/joltc.a" ]; then
     mkdir -p "$TMP/jolt"
     JOLT_FLAGS="-std=c++17 -Os -fno-exceptions -fno-access-control \
@@ -319,10 +336,11 @@ fi
     -Mroot=examples/gltf-view/main.zig \
     --dep engine --dep raylib_h --dep raymath \
     -Mhost=src/host.zig \
-    --dep raylib_h --dep raymath \
+    --dep raylib_h --dep raymath --dep features \
     -Mengine=src/engine.zig \
     -Mraylib_h=src/raylib_h.zig \
     -Mraymath=src/raymath_h.zig \
+    -Mfeatures=$TMP/features_off.zig \
     -femit-bin="$TMP/gltf-view.o"
 
 # -sSTACK_SIZE=8388608: the gltf_nodes JSON walk + janet eval recursion
@@ -392,52 +410,69 @@ emcc "$TMP/shadowmap.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" \
     --preload-file assets/examples/robot.glb@/robot.glb \
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
 
-# Phase 2: Jolt Hello World port. The zig object carries the engine
-# physics seam (src/physics.zig -> zphysics); emcc links the joltc
-# archive.
+# Phase 4 session 4: physics-shapes and nav-agents as pure Janet scripts
+# over the shared harness. Each bundle compiles the engine module with
+# exactly the features its script uses (features_phys / features_nav) and
+# links the matching C archive + janet (the script runtime). 8 MB stack:
+# janet boot/eval recursion overflows the 64 KB default. No ASYNCIFY:
+# the harness web path is one emscripten rAF callback per frame (no
+# WindowShouldClose sleep, no stack rewind), so Jolt's hot loops run
+# uninstrumented.
 "$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
-    --dep raylib_h --dep camera --dep render_stats --dep physics --dep em_alloc \
+    --dep host --dep engine \
     -Mroot=examples/physics-shapes/main.zig \
-    -Mraylib_h=src/raylib_h.zig -Mcamera=src/camera.zig \
-    -Mrender_stats=src/render_stats.zig -Mem_alloc=src/em_alloc.zig \
-    --dep zjolt -Mphysics=src/physics.zig \
-    --dep zphysics_options -Mzjolt=vendor/zjolt/src/zphysics.zig \
+    --dep engine --dep raylib_h --dep raymath --dep features --dep zjolt \
+    -Mhost=src/host.zig \
+    --dep raylib_h --dep raymath --dep features --dep zjolt \
+    -Mengine=src/engine.zig \
+    -Mraylib_h=src/raylib_h.zig \
+    -Mraymath=src/raymath_h.zig \
+    -Mfeatures=$TMP/features_phys.zig \
+    --dep zphysics_options \
+    -Mzjolt=vendor/zjolt/src/zphysics.zig \
     -Mzphysics_options="$TMP/zjolt_options.zig" \
     -Ivendor/zjolt/libs/JoltC -I"$EMSDK/upstream/emscripten/cache/sysroot/include" \
     -femit-bin="$TMP/physics-shapes.o"
 
-emcc "$TMP/physics-shapes.o" "$TMP/joltc.a" "$TMP/rcore.o" "$TMP/rshapes.o" \
+emcc "$TMP/physics-shapes.o" "$TMP/janet.o" "$TMP/joltc.a" "$TMP/rcore.o" "$TMP/rshapes.o" \
     "$TMP/rtextures.o" "$TMP/rtext.o" "$TMP/rmodels.o" \
     -o "$OUT/fabula-physics-shapes.html" \
     --shell-file "$R/minshell.html" \
+    --preload-file scripts/lib@/scripts/lib \
+    --preload-file examples/physics-shapes/scripts@/examples/physics-shapes/scripts \
     -sDEFAULT_TO_CXX \
     -sSTACK_SIZE=8388608 \
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE_NO_ASYNC
 
-# Phase 3: navmesh agents demo. The zig object carries the engine nav
-# seam (src/nav.zig -> zrecast); emcc links the zrecast archive. Bake
-# and draw run on the same frame loop as the physics demo (no ASYNCIFY).
 "$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
-    --dep raylib_h --dep camera --dep render_stats --dep em_alloc --dep nav \
+    --dep host --dep engine \
     -Mroot=examples/nav-agents/main.zig \
-    -Mraylib_h=src/raylib_h.zig -Mcamera=src/camera.zig \
-    -Mrender_stats=src/render_stats.zig -Mem_alloc=src/em_alloc.zig \
-    --dep zrecast -Mnav=src/nav.zig \
-    --dep zrecast --dep zrecast_options -Mzrecast=vendor/zrecast/src/zrecast.zig \
+    --dep engine --dep raylib_h --dep raymath --dep features --dep zrecast \
+    -Mhost=src/host.zig \
+    --dep raylib_h --dep raymath --dep features --dep zrecast \
+    -Mengine=src/engine.zig \
+    -Mraylib_h=src/raylib_h.zig \
+    -Mraymath=src/raymath_h.zig \
+    -Mfeatures=$TMP/features_nav.zig \
+    --dep zrecast_options \
+    -Mzrecast=vendor/zrecast/src/zrecast.zig \
     -Mzrecast_options="$TMP/zrecast_options.zig" \
     -femit-bin="$TMP/nav-agents.o"
 
-emcc "$TMP/nav-agents.o" "$TMP/zrecast.a" "$TMP/rcore.o" "$TMP/rshapes.o" \
+emcc "$TMP/nav-agents.o" "$TMP/janet.o" "$TMP/zrecast.a" "$TMP/rcore.o" "$TMP/rshapes.o" \
     "$TMP/rtextures.o" "$TMP/rtext.o" "$TMP/rmodels.o" \
     -o "$OUT/fabula-nav-agents.html" \
     --shell-file "$R/minshell.html" \
+    --preload-file scripts/lib@/scripts/lib \
+    --preload-file examples/nav-agents/scripts@/examples/nav-agents/scripts \
     -sDEFAULT_TO_CXX \
     -sSTACK_SIZE=8388608 \
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE_NO_ASYNC
 
-# Phase 3 deliverable 2: nav + physics. The zig object carries BOTH
-# engine seams (src/physics.zig -> zjolt, src/nav.zig -> zrecast);
-# emcc links both archives.
+# Phase 3 deliverable 2: nav + physics (stays the pre-Phase-4 Zig host
+# until the session-5 port lands with fbl.camera). The zig object
+# carries BOTH engine seams (src/physics.zig -> zjolt,
+# src/nav.zig -> zrecast); emcc links both archives.
 "$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
     --dep raylib_h --dep camera --dep render_stats --dep em_alloc --dep nav --dep physics \
     -Mroot=examples/nav-physics/main.zig \
@@ -470,10 +505,11 @@ emcc "$TMP/nav-physics.o" "$TMP/zrecast.a" "$TMP/joltc.a" "$TMP/rcore.o" "$TMP/r
     -Mroot=examples/hello-main/main.zig \
     --dep engine --dep raylib_h --dep raymath \
     -Mhost=src/host.zig \
-    --dep raylib_h --dep raymath \
+    --dep raylib_h --dep raymath --dep features \
     -Mengine=src/engine.zig \
     -Mraylib_h=src/raylib_h.zig \
     -Mraymath=src/raymath_h.zig \
+    -Mfeatures=$TMP/features_off.zig \
     -femit-bin="$TMP/hello-main.o"
 
 emcc "$TMP/hello-main.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \
@@ -492,10 +528,11 @@ emcc "$TMP/hello-main.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \
     -Mroot=examples/input-demo/main.zig \
     --dep engine --dep raylib_h --dep raymath \
     -Mhost=src/host.zig \
-    --dep raylib_h --dep raymath \
+    --dep raylib_h --dep raymath --dep features \
     -Mengine=src/engine.zig \
     -Mraylib_h=src/raylib_h.zig \
     -Mraymath=src/raymath_h.zig \
+    -Mfeatures=$TMP/features_off.zig \
     -femit-bin="$TMP/input-demo.o"
 
 emcc "$TMP/input-demo.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \
@@ -507,3 +544,8 @@ emcc "$TMP/input-demo.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
 
 echo "wasm ok: $OUT/fabula-triangle.html $OUT/fabula-gltf-view.html $OUT/fabula-batch-view.html $OUT/fabula-shadow-boxes.html $OUT/fabula-shadowmap.html $OUT/fabula-physics-shapes.html $OUT/fabula-nav-agents.html $OUT/fabula-nav-physics.html $OUT/fabula-hello-main.html $OUT/fabula-input-demo.html"
+
+# The bundle contracts (asyncify / jolt / recast / budget) are enforced
+# here, not only in fabula's own CI: any repo that builds with this
+# script (game vendors copy scripts/wasm) gets the gate for free.
+./scripts/web-guard
