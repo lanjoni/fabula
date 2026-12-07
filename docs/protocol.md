@@ -195,15 +195,26 @@ steps characters — scripts only set velocities:
 
 ## fbl.camera/ — cameras
 
-Several engine-implemented modes; scripts pick one and drive it.
+Several engine-implemented modes; scripts pick one and drive it. The
+published pose (`pos`/`target`) feeds the harness rl.Camera, so mode
+switches move the actual view.
 
 - `(fbl.camera/set-mode! mode props)` — `:orbit` (props: `:center`,
   `:distance`), `:follow` (props: `:target` entity id, `:offset`,
-  `:lerp`), `:first-person` (props: `:pos`, `:yaw`, `:pitch`)
-- `(fbl.camera/update! props)` — mode-specific knobs
+  `:lerp` — pos = target + offset, the followed point damps toward the
+  entity at `:lerp` per second), `:first-person` (props: `:pos`, `:yaw`,
+  `:pitch`, yaw 0 faces +z)
+- `(fbl.camera/update! props)` — mode-specific knobs (same prop keys;
+  e.g. an orbit camera's `:center` per frame for scripted follow)
 - `(fbl.camera/orbit-rotate! dx dy)`, `(fbl.camera/orbit-zoom! d)` —
-  pointer wiring for scripted orbit driving
+  orbit-state wiring for scripted pointer driving (the harness also
+  feeds drag deltas/wheel)
 - `(fbl.camera/pos)` -> `[x y z]`, `(fbl.camera/target)` -> `[x y z]`
+- `(fbl.camera/screen-ray)` / `(fbl.camera/screen-ray x y)` ->
+  `{:pos [x y z] :dir [x y z]}` — ray through a screen pixel (default:
+  the current pointer position), matching raylib's perspective
+  GetScreenToWorldRay at the harness fovy/viewport. Picking is script
+  math from here (intersect your ground plane and route the hit).
 
 ## fbl.draw/ — script-owned visuals
 
@@ -212,11 +223,15 @@ harness at present (batch is per-frame; cleared automatically — call
 from `:update`/`:create` freely). Colors are `[r g b]` 0–255 tuples or
 `[r g b a]`.
 
-- `(fbl.draw/cube! pos he color)`, `(fbl.draw/cube-wires! pos he color)`
+- `(fbl.draw/cube! pos he color)` / `(fbl.draw/cube! pos he color rot)`,
+  `(fbl.draw/cube-wires! ...)` — optional `rot` quaternion `[x y z w]`
+  (session-5 rotation knob; physics-synced props tumble correctly)
 - `(fbl.draw/sphere! pos radius color)`,
   `(fbl.draw/sphere-wires! pos radius color)`
 - `(fbl.draw/capsule! pos half-height radius color)`
 - `(fbl.draw/cylinder! pos half-height radius color)`
+- `(fbl.draw/line! from to color)` — 3D segment (path polylines,
+  debug traces)
 - `(fbl.draw/plane! pos [hx hz] color)`, `(fbl.draw/grid! rows spacing)`
 - `(fbl.draw/text! string x y size color)`
 - Draws from scripts are the ONLY non-Zig path to primitives; engine
@@ -266,22 +281,16 @@ gizmos, grid/plane snap, tile stamping, undo/redo as fbl.editor/ cfuns.
 Status: session 1 landed the editor stubs (scripts/lib/fbl/), the
 shared host harness (`host.run`) and the fbl bridge with real cfuns for
 fbl.input and fbl.render/session; session 2 landed the engine loop
-(fbl.game hook + frame counter + quit), fbl.scene lifecycle (map
-register!, depending validation, deferred switch!, push!, pop!,
-per-scene delta factors) and the fbl.draw immediate-mode queue flushed
-by the harness; session 3 landed fbl.ent (data-first entities over the
-ECS store, engine-managed transform/mesh keys, mutable data bag,
-origin teardown) and the fbl.render asset cfuns (load-gltf +
-gltf-nodes; GPU half behind a host loader hook), plus harness auto-draw
-of :mesh entities (lit shader + default shadow rig) and the gltf-view
-port as a pure Janet script; session 4 landed fbl.phys (bodies +
-CharacterVirtual, ids are entity ids, engine fixed-timestep stepping)
-and fbl.nav (soup-table bake!, find-path, random-point; mesh handles
-land with Phase 5 level colliders), with physics-shapes and nav-agents
-as pure Janet ports; the protocol-listed fbl.camera/pos + target
-surfaced early (harness-published pose) so the physics port can move
-camera-relative — the camera mode surface stays with the camera
-session.
-Remaining implementation order after here: fbl.phys + fbl.nav,
-fbl.camera + lights, netrepl, hot-reload, web netrepl. Debug harness
-flags (`FABULA_*`) stay out of the protocol — example-host concerns.
+(fbl.game hook + frame counter + quit), fbl.scene lifecycle, and the
+fbl.draw immediate-mode queue; session 3 landed fbl.ent and the
+fbl.render asset cfuns with harness auto-draw of :mesh entities and the
+gltf-view port; session 4 landed fbl.phys and fbl.nav with the
+physics-shapes and nav-agents ports; session 5 landed the full
+fbl.camera mode surface (set-mode!/update!, follow damp, first-person,
+screen-ray picking) and the fbl.render light cfuns (light-add!/
+remove!/set! over the budget rig; shader hookup lands with Phase 5),
+the fbl.draw rotation knob + line!, and the nav-physics port (wander,
+crate push, orbit-center camera follow). Debug harness flags
+(`FABULA_*`) stay out of the protocol — example-host concerns. Game
+host cfuns (e.g. navphysics/probe) stay outside the fbl.* tree per the
+namespacing rule.

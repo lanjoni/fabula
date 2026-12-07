@@ -203,12 +203,34 @@ Restart plan (session boundaries flex). NEXT SESSION starts at 2.
    feature switches keep script-only wasm bundles jolt/zrecast-free.
    Port gaps recorded for later sessions: draw rotation knob, line
    primitive, camera follow/picking.
-5. fbl.camera + lights (nav-physics port).
-6. NetREPL (native, line protocol; round-trip test learned the hard
+5. [x] fbl.camera + lights (nav-physics port) (2026-12-04; details in
+   docs/journal.md): the full camera mode surface (set-mode!/
+   update!, follow damp, first-person, screen-ray picking, orbit
+   rotate/zoom; harness pointer feeds + pose publish) and the fbl.render
+   light cfuns (light-add!/remove!/set! over the budget rig; shader
+   hookup lands with Phase 5); fbl.draw grew the rotation knob
+   (optional rot on cube!/cube-wires!) and line! (the session-4 port
+   gaps); nav-physics is a pure Janet port (soup bake, statics,
+   pushable crates, CharacterVirtual wanderers, orbit-center camera
+   follow, screen-ray click routing) — probe lane reproduces the Zig
+   demo's push numbers (crate0 -> -10.03).
+6. Port the remaining Zig examples as pure Janet scripts over the
+   harness: batch-view, shadowmap, shadow-boxes. They proved the
+   batching and shadow rigs and keep those paths exercised under the
+   harness; the ports force the light-cfun shader hookup (directional
+   + spot, light-set! position/color/intensity) and surface whatever
+   overlay gaps they carry in the journal. triangle stays a pre-Janet
+   build gate by design, not a port. One session each, or batched as
+   capacity allows.
+7. NetREPL (native, line protocol; round-trip test learned the hard
    way in the prior attempt is in journal history).
-7. Hot-reload (game/reload! + mtime watch + module-cache drop for
+8. Hot-reload (game/reload! + mtime watch + module-cache drop for
    imported scripts — scripting.md hot-reload note).
-8. Web netrepl (WebSocket bridge + browser verification).
+9. Web netrepl (WebSocket bridge + browser verification).
+10. Proof targets from the protocol day: combat (sensors/triggers,
+    health in ent/data, impulse knockback) and score (HUD). Their
+    known gaps (text/HUD surface, sensor/trigger overlap) get a mini
+    tuning round when they are reached.
 
 The earlier attempt's engine-side learnings stay in journal.md history
 (Janet keyword-call dispatch, fixed-timestep accumulator design, host

@@ -14,12 +14,13 @@ var registered: ?*draw.Queue = null;
 pub fn register(env: [*c]j.JanetTable, q: *draw.Queue) fbl.Error!void {
     registered = q;
     const mod = try fbl.module(env, "draw");
-    j.janet_def(mod, "cube!", j.janet_wrap_cfunction(jz.cfun("cube!", cube)), "(fbl.draw/cube! pos he color)\n\nQueue a solid cube: pos [x y z], he [hx hy hz] half-extents, color [r g b] or [r g b a] 0-255.");
-    j.janet_def(mod, "cube-wires!", j.janet_wrap_cfunction(jz.cfun("cube-wires!", cubeWires)), "(fbl.draw/cube-wires! pos he color)\n\nQueue a wire cube. Same argument shapes as fbl.draw/cube!.");
+    j.janet_def(mod, "cube!", j.janet_wrap_cfunction(&cfunCube), "(fbl.draw/cube! pos he color) / (fbl.draw/cube! pos he color rot)\n\nQueue a solid cube: pos [x y z], he [hx hy hz] half-extents, color [r g b] or [r g b a] 0-255, optional rot quaternion [x y z w].");
+    j.janet_def(mod, "cube-wires!", j.janet_wrap_cfunction(&cfunCubeWires), "(fbl.draw/cube-wires! pos he color) / + optional rot\n\nQueue a wire cube. Same argument shapes as fbl.draw/cube!.");
     j.janet_def(mod, "sphere!", j.janet_wrap_cfunction(jz.cfun("sphere!", sphere)), "(fbl.draw/sphere! pos radius color)\n\nQueue a solid sphere.");
     j.janet_def(mod, "sphere-wires!", j.janet_wrap_cfunction(jz.cfun("sphere-wires!", sphereWires)), "(fbl.draw/sphere-wires! pos radius color)\n\nQueue a wire sphere.");
     j.janet_def(mod, "capsule!", j.janet_wrap_cfunction(jz.cfun("capsule!", capsule)), "(fbl.draw/capsule! pos half-height radius color)\n\nQueue a solid capsule.");
     j.janet_def(mod, "cylinder!", j.janet_wrap_cfunction(jz.cfun("cylinder!", cylinder)), "(fbl.draw/cylinder! pos half-height radius color)\n\nQueue a solid cylinder.");
+    j.janet_def(mod, "line!", j.janet_wrap_cfunction(jz.cfun("line!", line)), "(fbl.draw/line! from to color)\n\nQueue a 3D line segment from to.");
     j.janet_def(mod, "plane!", j.janet_wrap_cfunction(jz.cfun("plane!", plane)), "(fbl.draw/plane! pos [hx hz] color)\n\nQueue a solid ground plane.");
     j.janet_def(mod, "grid!", j.janet_wrap_cfunction(jz.cfun("grid!", grid)), "(fbl.draw/grid! rows spacing)\n\nQueue the debug grid rows x rows.");
     j.janet_def(mod, "text!", j.janet_wrap_cfunction(jz.cfun("text!", text)), "(fbl.draw/text! string x y size color)\n\nQueue 2D text at x y (screen pixels), font size in points.");
@@ -97,22 +98,48 @@ fn push(item: draw.Item) j.Janet {
     }
 }
 
-fn cube(pos: j.Janet, he: j.Janet, color: j.Janet) j.Janet {
+// 3-arg or 4-arg (optional rotation quaternion). Raw cfuns: jz.cfun
+// fixes arity, while a rotation knob must stay optional for existing
+// scripts.
+fn cfunCubeRaw(comptime kind: draw.Kind, comptime name: []const u8, argc: i32, argv: [*c]j.Janet) j.Janet {
+    if (argc != 3 and argc != 4) j.janet_arity(argc, 3, 4);
+    var rot: [4]f32 = .{ 0, 0, 0, 1 };
+    if (argc == 4) rot = quatIfSet(argv[3], name);
     return push(.{
-        .kind = .cube,
-        .pos = readVec3(pos, "cube!", "pos"),
-        .params = readVec3(he, "cube!", "he"),
-        .color = readColor(color, "cube!"),
+        .kind = kind,
+        .pos = readVec3(argv[0], name, "pos"),
+        .params = readVec3(argv[1], name, "he"),
+        .color = readColor(argv[2], name),
+        .rot = rot,
     });
 }
 
-fn cubeWires(pos: j.Janet, he: j.Janet, color: j.Janet) j.Janet {
-    return push(.{
-        .kind = .cube_wires,
-        .pos = readVec3(pos, "cube-wires!", "pos"),
-        .params = readVec3(he, "cube-wires!", "he"),
-        .color = readColor(color, "cube-wires!"),
-    });
+fn cfunCube(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    return cfunCubeRaw(.cube, "cube!", argc, argv);
+}
+
+fn cfunCubeWires(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    return cfunCubeRaw(.cube_wires, "cube-wires!", argc, argv);
+}
+
+// Optional 4th argument: rotation quaternion [x y z w]; nil -> identity.
+fn quatIfSet(v: j.Janet, comptime name: []const u8) [4]f32 {
+    if (j.janet_checktype(v, j.JANET_NIL) != 0) return .{ 0, 0, 0, 1 };
+    if (j.janet_checktype(v, j.JANET_TUPLE) == 0 and j.janet_checktype(v, j.JANET_ARRAY) == 0) {
+        fbl.panicFmt(&msg_buf, "fbl.draw/{s}: rot must be a number tuple", .{name});
+    }
+    if (j.janet_length(v) != 4) {
+        fbl.panicFmt(&msg_buf, "fbl.draw/{s}: rot must have 4 numbers", .{name});
+    }
+    var q: [4]f32 = undefined;
+    inline for (0..4) |i| q[i] = numberAt(v, @intCast(i), name, "rot");
+    const ql = @sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    if (ql > 0) {
+        q = .{ q[0] / ql, q[1] / ql, q[2] / ql, q[3] / ql };
+    } else {
+        return .{ 0, 0, 0, 1 };
+    }
+    return q;
 }
 
 fn sphere(pos: j.Janet, radius: j.Janet, color: j.Janet) j.Janet {
@@ -156,6 +183,15 @@ fn cylinder(pos: j.Janet, half_height: j.Janet, radius: j.Janet, color: j.Janet)
             0,
         },
         .color = readColor(color, "cylinder!"),
+    });
+}
+
+fn line(from: j.Janet, to: j.Janet, color: j.Janet) j.Janet {
+    return push(.{
+        .kind = .line,
+        .pos = readVec3(from, "line!", "from"),
+        .params = readVec3(to, "line!", "to"),
+        .color = readColor(color, "line!"),
     });
 }
 
@@ -212,21 +248,27 @@ fn text(msg: j.Janet, x: j.Janet, y: j.Janet, size: j.Janet, color: j.Janet) j.J
 test "draw cfuns queue geometry and text" {
     const engine = try @import("engine.zig").Engine.boot(.{});
     defer engine.shutdown();
-    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/cube! [0 0 0] [1 1 1])"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/cube! [0 0 0] [1 1 1] [300 0 0])"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/cube! [0 0 0] [1 1 1] [300 0 0] [0 0 0 1])"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/cube! [0 0 0] [1 1 1] [1 0 0] [0 0 0])"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/sphere! [0 0 0] :r [10 20 30])"));
 
     _ = try engine.eval("(fbl.draw/cube! [1 2 3] [1 1 1] [255 0 0 128])");
+    _ = try engine.eval("(fbl.draw/cube! [0 0 0] [1 1 1] [255 0 0] [0 0 0.70710678 0.70710678])");
+    _ = try engine.eval("(fbl.draw/line! [0 0 0] [1 2 3] [10 20 30])");
     _ = try engine.eval("(fbl.draw/grid! 12 1)");
     _ = try engine.eval("(fbl.draw/text! \"hi\" 10 20 24 [0 255 0])");
     const items = engine.draw.items.items;
-    try std.testing.expectEqual(@as(usize, 3), items.len);
+    try std.testing.expectEqual(@as(usize, 5), items.len);
     try std.testing.expectEqual(draw.Kind.cube, items[0].kind);
     try std.testing.expectEqual(@as(f32, 2), items[0].pos[1]);
     try std.testing.expectEqual(@as(u8, 128), items[0].color[3]);
-    try std.testing.expectEqual(draw.Kind.grid, items[1].kind);
-    try std.testing.expectEqual(draw.Kind.text, items[2].kind);
-    try std.testing.expectEqualStrings("hi", items[2].text);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.70710678), items[1].rot[2], 0.0001);
+    try std.testing.expectEqual(draw.Kind.line, items[2].kind);
+    try std.testing.expectEqual(@as(f32, 3), items[2].params[2]);
+    try std.testing.expectEqual(draw.Kind.grid, items[3].kind);
+    try std.testing.expectEqual(draw.Kind.text, items[4].kind);
+    try std.testing.expectEqualStrings("hi", items[4].text);
 
     engine.draw.clear();
     try std.testing.expectEqual(@as(usize, 0), engine.draw.len());

@@ -2,15 +2,45 @@
 # tools/gen-fbl-stubs.janet (zig build gen-stubs). Do not edit by hand:
 # changes are overwritten. A running engine binds the real cfuns to
 # these names at boot; the surface is docs/protocol.md.
+(def orbit-rotate!
+  "(fbl.camera/orbit-rotate! dx dy)
+
+Orbit rotate by screen-pixel deltas (yaw -= 0.007*dx, pitch clamped). Affects the orbit state; scripts wire pointers themselves (the harness also feeds drag deltas)."
+  nil)
+
+(def orbit-zoom!
+  "(fbl.camera/orbit-zoom! d)
+
+Orbit zoom by a wheel-like delta (distance *= exp(-d*0.15), clamped)."
+  nil)
+
 (def pos
   "(fbl.camera/pos) -> [x y z]
 
-The active camera position, published by the host each frame."
+The active camera position (the mode's published pose)."
+  nil)
+
+(def screen-ray
+  "(fbl.camera/screen-ray) / (fbl.camera/screen-ray x y) -> {:pos [x y z] :dir [x y z]}
+
+Ray through a screen pixel (default: the current pointer position): pos = camera position, dir = unprojected direction matching raylib's perspective GetScreenToWorldRay at the harness fovy (deg) and viewport. Plane intersections are script math from here."
+  nil)
+
+(def set-mode!
+  "(fbl.camera/set-mode! mode props)
+
+Switch camera mode over a props table: :orbit ({:center [x y z] :distance d}), :follow ({:target entity-id :offset [x y z] :lerp rate} \xE2\x80\x94 pos = target + offset, the followed point damps toward the entity at :lerp per second), :first-person ({:pos [x y z] :yaw rad :pitch rad} \xE2\x80\x94 looks along yaw/pitch from pos)."
   nil)
 
 (def target
   "(fbl.camera/target) -> [x y z]
 
-The point the active camera looks at, published by the host each frame."
+The point the active camera looks at."
+  nil)
+
+(def update!
+  "(fbl.camera/update! props)
+
+Update the current mode's knobs (same keys as set-mode!)."
   nil)
 

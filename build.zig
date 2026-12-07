@@ -428,37 +428,19 @@ pub fn build(b: *std.Build) void {
     const run_nav_agents_step = b.step("run-nav-agents", "Run the native navmesh agents demo (Janet port)");
     run_nav_agents_step.dependOn(&nav_agents_run.step);
 
-    // Phase 4 session 5 will port nav-physics to Janet; until then it
-    // keeps the pre-Phase-4 Zig wiring against the engine seams.
-    const physics_mod = b.createModule(.{
-        .root_source_file = b.path("src/physics.zig"),
-    });
-    physics_mod.addImport("zjolt", zjolt_dep.module("root"));
-    const nav_mod = b.createModule(.{
-        .root_source_file = b.path("src/nav.zig"),
-    });
-    nav_mod.addImport("zrecast", zrecast_dep.module("zrecast"));
-
-    // Phase 3 milestone: nav + physics — the static soup is both the
-    // navmesh source and static Jolt bodies; dynamic crates are pushable
-    // bodies excluded from the bake; CharacterVirtual agents walk paths
-    // and shove crates (examples/nav-physics).
+    // Phase 4 session 5: nav-physics as a pure Janet script over the
+    // shared harness (fbl.nav + fbl.phys + fbl.camera). The native
+    // engine module already links zjolt + zrecast, so the port needs
+    // only host.
     const nav_physics_mod = b.createModule(.{
         .root_source_file = b.path("examples/nav-physics/main.zig"),
         .target = target,
         .optimize = optimize,
+        .imports = &.{
+            .{ .name = "host", .module = host_mod },
+            .{ .name = "engine", .module = engine_mod },
+        },
     });
-    nav_physics_mod.addImport("raylib_h", raylib_h_mod);
-    nav_physics_mod.addImport("camera", camera_mod);
-    nav_physics_mod.addImport("render_stats", render_stats_h_mod);
-    nav_physics_mod.addImport("nav", nav_mod);
-    nav_physics_mod.addImport("physics", physics_mod);
-    nav_physics_mod.addImport("em_alloc", em_alloc_h_mod);
-    nav_physics_mod.addImport("zjolt", zjolt_dep.module("root"));
-    nav_physics_mod.linkLibrary(raylib_lib);
-    nav_physics_mod.linkLibrary(zjolt_dep.artifact("joltc"));
-    nav_physics_mod.linkLibrary(zrecast_dep.artifact("zrecast"));
-    addHostLibPath(nav_physics_mod, target);
     const nav_physics_exe = b.addExecutable(.{
         .name = "fabula-nav-physics",
         .root_module = nav_physics_mod,
@@ -466,6 +448,6 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(nav_physics_exe);
 
     const nav_physics_run = b.addRunArtifact(nav_physics_exe);
-    const run_nav_physics_step = b.step("run-nav-physics", "Run the native nav+physics pushables demo");
+    const run_nav_physics_step = b.step("run-nav-physics", "Run the native nav+physics pushables demo (Janet port)");
     run_nav_physics_step.dependOn(&nav_physics_run.step);
 }

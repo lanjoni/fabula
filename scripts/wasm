@@ -286,6 +286,10 @@ cat > "$TMP/features_nav.zig" <<'EOF'
 pub const phys = false;
 pub const nav = true;
 EOF
+cat > "$TMP/features_phys_nav.zig" <<'EOF'
+pub const phys = true;
+pub const nav = true;
+EOF
 
 if [ ! -f "$TMP/joltc.a" ]; then
     mkdir -p "$TMP/jolt"
@@ -469,28 +473,36 @@ emcc "$TMP/nav-agents.o" "$TMP/janet.o" "$TMP/zrecast.a" "$TMP/rcore.o" "$TMP/rs
     -sSTACK_SIZE=8388608 \
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE_NO_ASYNC
 
-# Phase 3 deliverable 2: nav + physics (stays the pre-Phase-4 Zig host
-# until the session-5 port lands with fbl.camera). The zig object
-# carries BOTH engine seams (src/physics.zig -> zjolt,
-# src/nav.zig -> zrecast); emcc links both archives.
+# Phase 4 session 5: nav-physics as a pure Janet script over the shared
+# harness. Both engine seams compile in (features_phys_nav): zjolt for
+# fbl.phys, zrecast for fbl.nav. 8 MB stack (janet boot recursion), no
+# ASYNCIFY (harness rAF path), like the physics-shapes/nav-agents
+# bundles.
 "$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
-    --dep raylib_h --dep camera --dep render_stats --dep em_alloc --dep nav --dep physics \
+    --dep host --dep engine \
     -Mroot=examples/nav-physics/main.zig \
-    -Mraylib_h=src/raylib_h.zig -Mcamera=src/camera.zig \
-    -Mrender_stats=src/render_stats.zig -Mem_alloc=src/em_alloc.zig \
-    --dep zrecast -Mnav=src/nav.zig \
-    --dep zrecast --dep zrecast_options -Mzrecast=vendor/zrecast/src/zrecast.zig \
-    -Mzrecast_options="$TMP/zrecast_options.zig" \
-    --dep zjolt -Mphysics=src/physics.zig \
-    --dep zphysics_options -Mzjolt=vendor/zjolt/src/zphysics.zig \
+    --dep engine --dep raylib_h --dep raymath --dep features --dep zjolt --dep zrecast \
+    -Mhost=src/host.zig \
+    --dep raylib_h --dep raymath --dep features --dep zjolt --dep zrecast \
+    -Mengine=src/engine.zig \
+    -Mraylib_h=src/raylib_h.zig \
+    -Mraymath=src/raymath_h.zig \
+    -Mfeatures=$TMP/features_phys_nav.zig \
+    --dep zphysics_options \
+    -Mzjolt=vendor/zjolt/src/zphysics.zig \
     -Mzphysics_options="$TMP/zjolt_options.zig" \
+    --dep zrecast_options \
+    -Mzrecast=vendor/zrecast/src/zrecast.zig \
+    -Mzrecast_options="$TMP/zrecast_options.zig" \
     -Ivendor/zjolt/libs/JoltC -I"$EMSDK/upstream/emscripten/cache/sysroot/include" \
     -femit-bin="$TMP/nav-physics.o"
 
-emcc "$TMP/nav-physics.o" "$TMP/zrecast.a" "$TMP/joltc.a" "$TMP/rcore.o" "$TMP/rshapes.o" \
+emcc "$TMP/nav-physics.o" "$TMP/janet.o" "$TMP/zrecast.a" "$TMP/joltc.a" "$TMP/rcore.o" "$TMP/rshapes.o" \
     "$TMP/rtextures.o" "$TMP/rtext.o" "$TMP/rmodels.o" \
     -o "$OUT/fabula-nav-physics.html" \
     --shell-file "$R/minshell.html" \
+    --preload-file scripts/lib@/scripts/lib \
+    --preload-file examples/nav-physics/scripts@/examples/nav-physics/scripts \
     -sDEFAULT_TO_CXX \
     -sSTACK_SIZE=8388608 \
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE_NO_ASYNC

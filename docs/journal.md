@@ -1978,3 +1978,92 @@ Agents read this first; the latest entry is the current truth.
   test + native + scripts/wasm (self-guarding). Full packaging (version
   policy, asset preload manifests, CI template) stays with the Phase 6
   "Packaging" item, which now points at this sketch.
+
+- Phase 4 session 5 — fbl.camera modes + fbl.render lights + nav-physics
+  port (2026-12-04). Restart plan item 5.
+  - `src/camera_api.zig` full surface: set-mode!/update! over
+    :orbit/:follow/:first-person (follow = target entity + :offset + a
+    per-second damp rate; first-person yaw 0 faces +z), orbit-rotate!/
+    orbit-zoom! (orbit-state wiring; the harness keeps feeding drag
+    deltas + wheel), and the published pose (pos/target) that now feeds
+    the harness rl.Camera — mode switches move the real view. `tick(dt)`
+    runs harness-side per frame before runFrame so scene updates read
+    the current pose. `script_driven` flag: a set-mode!/update! call
+    hands camera ownership to the script and the harness's one-shot
+    mesh-bounds auto-framing defers (gltf-view, which never calls
+    set-mode!, keeps its framing — verified by screenshot).
+  - Picking: `(fbl.camera/screen-ray)` / `(screen-ray x y)` -> {:pos
+    :dir}, pure math matching raylib's GetScreenToWorldRayEx NDC
+    convention (x = 2px/w - 1, y = 1 - 2py/h) at the harness fovy —
+    verified in the port by the y=0 plane click routing. Math gotcha
+    worth keeping: the view-right for a camera looking along +z is -x
+    (raylib MatrixLookAt: xx = cross(UP, zz), zz = -forward); a naive
+    cross(forward, up) gives +x and flips the horizontal unprojection —
+    caught by the engine test's center-pixel assertion.
+  - `src/light_api.zig`: light-add!/light-remove!/light-set! over
+    lighting.Rig. Over MAX_LIGHTS (16) throws; over-budget lights take
+    their slot with the rig's one-latch warning (architecture.md
+    floors-not-ceilings — the protocol's "rejected (throw)" wording
+    covers only the hard cap). pos/color/intensity are stored per entry
+    and reach the lit shader with Phase 5's hookup; the harness default
+    directional config is unchanged until then. Engine wiring:
+    `Engine.lights` + boot/shutdown like the other states.
+  - `src/draw.zig`/`draw_api.zig`: the session-4 port gaps land —
+    `fbl.draw/line!` (3D segments) and the rotation knob (optional 4th
+    rot-quaternion arg on cube!/cube-wires!, 3-or-4 arity via raw
+    cfuns since jz fixes arity). Harness draws rotated cubes through
+    the ECS matrix path (toMat, column-major; known transposed-slip
+    class) and honors non-identity quats only otherwise. protocol.md
+    draw/camera sections updated with the two additions.
+  - Camera harness wiring: pointer deltas + wheel feed the camera
+    state; pointer pixel position + viewport back screen-ray; the
+    per-frame pose publish moved from the harness orbit into camera_api
+    tick. Host Opts.camera_dist seeds the orbit distance still.
+  - examples/nav-physics port (pure Janet; Zig side = host.run +
+    navphysics/probe game cfun reading FABULA_PROBE): one triangle soup
+    in Janet (plane + box builders mirroring nav.zig winding) feeds
+    bake!; statics + pushable crates are bodies; agents are
+    CharacterVirtuals driven along find-path corners in :update (the
+    engine steps physics); chest-ray push probes set crate velocity
+    (idempotent, not impulses); crates draw via the new rotation knob
+    from the synced quats; path polylines via line!; click routing via
+    screen-ray -> y=0 plane; camera = :orbit with the center damped
+    toward the agents' centroid per frame (the follow story until a
+    centroid-entity exists). FABULA_PROBE gate lane reproduces the Zig
+    demo's numbers exactly (agent 0 walked (-3,0)->(-9,0) along z=0.00,
+    crate0 pushed to x=-10.03); the lane re-pins agent 0 to the goal
+    on arrival (the old demo's behavior) via an :probe agent flag.
+  - User-flagged port bug: on arrival, agents flickered their goal
+    ball all over the floor. set-path kept the goal marker even when
+    find-path failed (unreachable/island goal), and wander tried ONE
+    random point per frame -> a new unreachable marker every frame.
+    Fix mirrors the Zig demo: find-path failure clears the goal (no
+    marker), wander retries up to 8 random points per frame until one
+    routes.
+  - Port gap left recorded: no mesh-overlay draw path in fbl.draw —
+    the Zig demo's navmesh debug surface (N toggle) stays host-debug,
+    not ported.
+  - build.zig/scripts/wasm: nav-physics is now a harness bundle
+    (features phys+nav, joltc+zrecast archives, janet.o, 8 MB stack,
+    BUNDLE_NO_ASYNC, script preload; 3.08 MB wasm). web-guard
+    contracts hold. The native engine module already links jolt/zrecast,
+    so the port exe needs only host+engine imports.
+  - Engine-test gotcha: fbl.input/rejected half-configured gamepad maps
+    — a button-only config fails validation, so the port binds axis 6
+    (:send) alongside button 0 to satisfy the together-rule.
+  - Janet gotcha: a 2-slot array `put` at index 2 throws "expected
+    integer key ... [0, 2), got 2" — the cam-center bag started as
+    @[0 0] and crashed the :update on its z index; fixed to @[0 0 0].
+  - Gates: zig build test (all pass, exit 0; new suites: light cfuns,
+    camera modes/screen-ray, draw line/rot, nav-physics port gate with
+    probe-on scripted lane asserting 17 entities, script-driven camera,
+    line draws, agent0 < -8.0 and crate0 < -7.0 after 250 frames),
+    pinned zig fmt clean, ReleaseSafe native + FABULA_SHOT verified for
+    nav-physics (probe + wander) and re-verified unchanged for
+    gltf-view/physics-shapes/nav-agents/input-demo (auto-framing and
+    camera-relative walking intact), scripts/wasm green + web-guard ok,
+    headless Chromium console pass for the new bundle (janet 1.43.1
+    boot, "nav-physics scripts ok", only the known ES2
+    vertexAttribPointer noise; headless canvas capture still flaky —
+    console + native screenshots carry the gate; real-browser check
+    pending for the human as usual).

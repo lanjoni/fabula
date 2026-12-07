@@ -22,6 +22,7 @@ pub const draw = @import("draw.zig");
 pub const draw_api = @import("draw_api.zig");
 pub const game_api = @import("game_api.zig");
 pub const camera_api = @import("camera_api.zig");
+pub const light_api = @import("light_api.zig");
 pub const lighting = @import("lighting.zig");
 pub const lit_shader = @import("lit_shader.zig");
 pub const camera = @import("camera.zig");
@@ -60,6 +61,7 @@ pub const Engine = struct {
     cam: *camera_api.State,
     ent: *ent_api.State,
     assets: *render_assets.State,
+    lights: *light_api.State,
     // Set when the build's features module enables phys/nav; script-only
     // wasm bundles compile with them off and stay jolt/zrecast-free.
     phys: ?*phys_api.State = null,
@@ -89,6 +91,8 @@ pub const Engine = struct {
         ra.* = render_assets.State.init(fbl.allocator);
         const en = fbl.allocator.create(ent_api.State) catch return error.OutOfMemory;
         en.* = ent_api.State.init(fbl.allocator, ra);
+        // Camera follow resolves entity poses through the store.
+        cm.ent = en;
         // The fbl.<ns> stubs must be importable before the api modules
         // bind the real cfuns into them.
         try fbl.importAll(env, opts.fbl_lib);
@@ -99,6 +103,9 @@ pub const Engine = struct {
         try game_api.register(env, gm);
         try ent_api.register(env, en);
         try camera_api.register(env, cm);
+        const lg = fbl.allocator.create(light_api.State) catch return error.OutOfMemory;
+        lg.* = .{ .allocator = fbl.allocator };
+        try light_api.register(env, lg);
         if (comptime features.phys) {
             const ph = fbl.allocator.create(phys_api.State) catch return error.OutOfMemory;
             ph.* = phys_api.State.init(fbl.allocator, en) catch |err| {
@@ -120,7 +127,7 @@ pub const Engine = struct {
             out_nav = null;
         }
         try render_assets_api.register(env, ra);
-        const out = Engine{ .env = env, .input = st, .render = rs, .scene = sc, .draw = dq, .game = gm, .cam = cm, .ent = en, .assets = ra, .phys = out_phys, .nav = out_nav };
+        const out = Engine{ .env = env, .input = st, .render = rs, .scene = sc, .draw = dq, .game = gm, .cam = cm, .ent = en, .assets = ra, .lights = lg, .phys = out_phys, .nav = out_nav };
         return out;
     }
 
@@ -142,6 +149,9 @@ pub const Engine = struct {
         camera_api.clearRegistered(self.cam);
         self.cam.deinit();
         fbl.allocator.destroy(self.cam);
+        light_api.clearRegistered(self.lights);
+        self.lights.deinit();
+        fbl.allocator.destroy(self.lights);
         // Physics teardown before entities: the destroy hook is
         // detached, and bodies/characters free without touching the
         // (still-alive) entity store.
@@ -407,4 +417,46 @@ test "Phase 4 step 4 gate: nav-agents port runs over fbl.nav" {
         "(> (length (fbl.nav/find-path [-6 0 -6] [6 0 -6])) 2)",
     ));
     try std.testing.expect(engine.draw.items.items.len > 10);
+}
+
+fn probeOn() bool {
+    return true;
+}
+
+test "Phase 4 step 5 gate: nav-physics port walks the probe lane and shoves the crate" {
+    const engine = try Engine.boot(.{});
+    defer engine.shutdown();
+    // The port's scripted gate lane (FABULA_PROBE): agent 0 spawns at
+    // (-3,0.9,0) with the fixed goal (-9,0.1,0) through a crate at
+    // (-6,0.4,0).
+    engine.define("navphysics/probe", probeOn, "(navphysics/probe)\n\nTrue when the scripted lane is requested.");
+    _ = try engine.evalFile("examples/nav-physics/scripts/main.janet");
+    var i: usize = 0;
+    while (i < 10) : (i += 1) try engine.runFrame(1.0 / 60.0);
+
+    // 5 agents + 6 crates + floor + 5 obstacles.
+    try std.testing.expectEqual(@as(usize, 17), engine.ent.store.entries.items.len);
+    // The camera mode is script-driven (set-mode! + per-frame update!).
+    try std.testing.expect(engine.cam.script_driven);
+    try std.testing.expect(engine.cam.mode == .orbit);
+    // Script drew primitives: line! (path polylines) among them.
+    var has_line = false;
+    var drawn: usize = 0;
+    for (engine.draw.items.items) |item| {
+        drawn += 1;
+        if (item.kind == .line) has_line = true;
+    }
+    try std.testing.expect(drawn > 15);
+    try std.testing.expect(has_line);
+
+    // The crate push: walk agent 0's lane (~2.8 s sim to shove past -7).
+    i = 0;
+    while (i < 240) : (i += 1) try engine.runFrame(1.0 / 60.0);
+    const agent_x = try engine.eval("(get (fbl.ent/get-pos (get (get agents 0) :id)) 0)");
+    try std.testing.expect(c.janet_unwrap_number(agent_x) < -8.0);
+    const crate_x = try engine.eval("(get (fbl.phys/body-pos (get crate-ids 0)) 0)");
+    try std.testing.expect(c.janet_unwrap_number(crate_x) < -7.0);
+    // The orbit center damped toward the agents' centroid (camera follow).
+    const cty = try engine.eval("(get (fbl.camera/target) 1)");
+    try std.testing.expectEqual(@as(f64, 0), c.janet_unwrap_number(cty));
 }
