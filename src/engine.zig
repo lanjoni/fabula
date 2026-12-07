@@ -423,6 +423,16 @@ fn probeOn() bool {
     return true;
 }
 
+fn dbgOff() bool {
+    // The port's log cfuns are host-side; the engine-suite eval keeps
+    // them silent (the native gate runs the same script with them on).
+    return false;
+}
+
+fn dbgSilent(v: []const u8) void {
+    _ = v;
+}
+
 test "Phase 4 step 5 gate: nav-physics port walks the probe lane and shoves the crate" {
     const engine = try Engine.boot(.{});
     defer engine.shutdown();
@@ -430,6 +440,8 @@ test "Phase 4 step 5 gate: nav-physics port walks the probe lane and shoves the 
     // (-3,0.9,0) with the fixed goal (-9,0.1,0) through a crate at
     // (-6,0.4,0).
     engine.define("navphysics/probe", probeOn, "(navphysics/probe)\n\nTrue when the scripted lane is requested.");
+    engine.define("navphysics/debug", dbgOff, "(navphysics/debug)\n\nFalse in the engine suite.");
+    engine.define("navphysics/log", dbgSilent, "(navphysics/log v)\n\nSilent in the engine suite.");
     _ = try engine.evalFile("examples/nav-physics/scripts/main.janet");
     var i: usize = 0;
     while (i < 10) : (i += 1) try engine.runFrame(1.0 / 60.0);

@@ -33,6 +33,7 @@
    :axis-index->action {6 :send}})  # left trigger: gamepads send agents too
 
 (var probe false)
+(var dbg false)
 
 (def floor-half 20)
 (def obstacles [[0 1.2 -8 0.4 1.2 6.5]
@@ -120,10 +121,20 @@
     (do (put a :path path)
         (put a :goal goal)
         (put a :wp 1)
+        (when dbg
+          (navphysics/log
+            (string/format "f%d set-path a%d OK len %d goal %.1f,%.1f"
+                           (fbl.game/frame) (a :idx) (length path)
+                           (goal 0) (goal 2))))
         true)
     # Unreachable: no marker (a stale goal would flicker the ball and
     # stall the agent until the next wander tick).
-    (do (put a :path @[])
+    (do (when dbg
+          (navphysics/log
+            (string/format "f%d set-path a%d FAIL goal %.1f,%.1f path %s"
+                           (fbl.game/frame) (a :idx) (goal 0) (goal 2)
+                           (if path (string "len " (length path)) "nil"))))
+        (put a :path @[])
         (put a :goal nil)
         (put a :wp 0)
         false)))
@@ -134,7 +145,10 @@
   (while (and (> tries 0) (not routed))
     (when-let [pt (fbl.nav/random-point)]
       (set routed (set-path a pt)))
-    (-- tries)))
+    (-- tries))
+  (when (and dbg (not routed))
+    (navphysics/log
+      (string/format "f%d wander a%d EXHAUSTED" (fbl.game/frame) (a :idx)))))
 
 (defn push-probe [a pos nx nz]
   (def chest [(pos 0) (- (pos 1) agent-half) (pos 2)])
@@ -155,6 +169,11 @@
   (var vz 0)
   (if (>= wp n)
     (when (fbl.phys/character-on-ground? id)
+      (when (and dbg (> n 0))
+        (navphysics/log
+          (string/format "f%d a%d DONE pos %.1f,%.1f len %d wp %d %s"
+                         (fbl.game/frame) (a :idx) (pos 0) (pos 2) n wp
+                         (if (a :goal) (string/format "goal %.1f,%.1f" ((a :goal) 0) ((a :goal) 2)) "(goal nil)"))))
       (if (a :probe)
         (set-path a probe-goal)  # the lane re-pins: the gate stats stay readable
         (wander a)))
@@ -164,13 +183,12 @@
       (def dz (- (target 2) (pos 2)))
       (def dist (math/sqrt (+ (* dx dx) (* dz dz))))
       (if (< dist 0.4)
-        (++ wp)
+        (do (++ wp) (put a :wp wp))
         (let [nx (/ dx dist)
               nz (/ dz dist)]
           (set vx (* (a :speed) nx))
           (set vz (* (a :speed) nz))
           (push-probe a pos nx nz)))))
-  (put a :wp wp)
   (def vy (get (fbl.phys/character-velocity id) 1))
   (fbl.phys/character-set-velocity! id [vx vy vz]))
 
@@ -250,6 +268,7 @@
                                       :half-height agent-half :radius agent-radius
                                       :max-slope-deg 50 :mass 20 :max-strength 300}))
     (def a @{:id id
+             :idx i
              :speed (if (and probe (= i 0)) 2.6 (agent-speeds i))
              :color (agent-colors i)
              :path @[]
@@ -316,6 +335,7 @@
 (fbl.scene/register! {:world {:create (fn []
                                         (fbl.camera/set-mode! :orbit {:center [0 0 0] :distance 55})
                                         (set probe (navphysics/probe))
+                                        (set dbg (navphysics/debug))
                                         (spawn-level))
                               :update world-update}})
 

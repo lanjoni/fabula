@@ -15,11 +15,30 @@ fn probeFlag() bool {
     return std.mem.eql(u8, std.mem.span(v), "1");
 }
 
+fn agentDbg() bool {
+    const v = getenv("FABULA_AGENTDBG") orelse return false;
+    return std.mem.eql(u8, std.mem.span(v), "1");
+}
+
+fn dbgLog(v: []const u8) void {
+    eng.jz.printZ("nav-physics: {s}\n", .{v});
+}
+
 fn setup(e: *eng.Engine) anyerror!void {
     e.define(
         "navphysics/probe",
         probeFlag,
         "(navphysics/probe)\n\nTrue when FABULA_PROBE=1: agent 0 runs the scripted lane (-3,0)->(-9,0) through the crate at (-6,0,0) so the push is verifiable in stats/logs.",
+    );
+    e.define(
+        "navphysics/debug",
+        agentDbg,
+        "(navphysics/debug)\n\nTrue when FABULA_AGENTDBG=1: the script logs wander/pathfind events to the host stdout.",
+    );
+    e.define(
+        "navphysics/log",
+        dbgLog,
+        "(navphysics/log v)\n\nPrints v to the host stdout (console.log on web) with the nav-physics prefix.",
     );
 }
 
