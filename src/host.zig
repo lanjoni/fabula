@@ -300,7 +300,12 @@ fn frameOnce(h: *Harness) void {
     // first-person); follow damp needs the frame dt.
     e.cam.tick(@floatCast(dt));
 
-    e.runFrame(dt) catch return;
+    // A per-frame script error must NOT skip the present: an aborted
+    // frame here used to freeze the window (and starve FABULA_SHOT's
+    // frame counter — see the session-5 journal note). The frame still
+    // renders and carries a red hint; engine-side logs carry details.
+    var script_error = false;
+    if (e.runFrame(dt)) |_| {} else |_| script_error = true;
 
     // Protocol: just-pressed flags clear at end of frame, after the
     // update callbacks.
@@ -436,6 +441,9 @@ fn frameOnce(h: *Harness) void {
         const fps_label = std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{rl.GetFPS()}) catch "FPS";
         const fps_w = rl.MeasureText(fps_label.ptr, 18);
         rl.DrawText(fps_label.ptr, opts.width - fps_w - 10, 10, 18, rl.DARKGREEN);
+    }
+    if (script_error) {
+        rl.DrawText("script error this frame (see console)", 10, opts.height - 30, 18, rl.RED);
     }
 
     e.draw.clear();
