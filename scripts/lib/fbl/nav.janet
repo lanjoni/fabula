@@ -2,3 +2,21 @@
 # tools/gen-fbl-stubs.janet (zig build gen-stubs). Do not edit by hand:
 # changes are overwritten. A running engine binds the real cfuns to
 # these names at boot; the surface is docs/protocol.md.
+(def bake!
+  "(fbl.nav/bake! meshes opts)
+
+Bake a navmesh, replacing the previous one (a rebake swaps it). meshes is an array of {:verts [...] :tris [...]} soup tables (flat x y z triangles, winding facing up); opts: :radius (agent radius, drives the cell size; default 0.4). Mesh handles from fbl.render/load-gltf land with the Phase 5 level colliders. A failed bake throws with Recast's log."
+  nil)
+
+(def find-path
+  "(fbl.nav/find-path from to)
+
+Walkable waypoints from -> to as an array of [x y z], or nil when an endpoint is off the mesh or no corridor exists. Unreachable goals yield a partial path when one exists."
+  nil)
+
+(def random-point
+  "(fbl.nav/random-point)
+
+A random walkable point [x y z] on the navmesh, or nil before any bake."
+  nil)
+

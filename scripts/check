@@ -12,4 +12,5 @@ fi
 "$ZIG" build test
 "$ZIG" build -Doptimize=ReleaseSafe
 ./scripts/wasm
+./scripts/web-guard
 echo "check ok"

@@ -1850,3 +1850,131 @@ Agents read this first; the latest entry is the current truth.
     belongs to the scheduled raylib-upgrade session: add loc != -1
     guards to the batch no-VAO binding block, same shape as the
     recorded robot.glb texcoord-enable fix.
+
+- Phase 4 session 4 — fbl.phys + fbl.nav (2026-12-03).
+  - Engine surfaces (src/phys_api.zig, src/nav_api.zig): builder-style
+    props tables per protocol. Phys ids ARE entity ids: body-add!/
+    character-new! spawn a linked/character entity (origin required),
+    so fbl.ent teardown, origin bulk cleanup, body-remove! and
+    character-remove! all free the simulation side through a new
+    ent_api on_destroy hook. raycast returns {:body :pos :normal :dist}
+    (dist = fraction * |to-from|; :body nil for unlinked bodies).
+    Nav: bake! takes soup tables today ({:verts :tris}, flat arrays,
+    winding up, rebake replaces only after a successful bake); mesh
+    handles throw a clear "Phase 5 level colliders" panic (gltf_nodes
+    parses the scene graph, not geometry — the buffers path lands with
+    Phase 5). find-path/random-point behave per protocol.
+  - Engine stepping: runFrame gained the fixed-timestep physics step
+    (1/60, 5-step catch-up cap, excess delta dropped; characters run
+    their movement pass per step, transforms sync into the entity store
+    every frame). Skip-while-hidden is fed by the harness (dt 0 when
+    hidden — engine stays window-agnostic).
+  - Comptime feature switches (build.zig options module `features`,
+    per-bundle in scripts/wasm): script-only wasm bundles compile with
+    phys/nav OFF so the engine object emits no zjolt/zrecast symbols —
+    hello-main/input-demo/gltf-view verified Jolt-free (no JPH_ strings,
+    hello still ~3.4 MB, no archives). The CI-regression guard from the
+    reset needed this: boot now creates the phys state, which would
+    otherwise pull jolt symbols into every bundle.
+  - Janet gotchas earned: Janet's `last` is the LAST element (z, not y)
+    — a velocity read used it for the y component and ate the jump one
+    frame after Space (fixed in the port; chain-covered by a test).
+    `math/radians` and `math/min` do not exist in Janet 1.43 (use
+    (* d (/ math/pi 180)) and builtin min). Tuples are immutable: the
+    agent pos from random-point must be copied into an array before
+    per-frame `put`.
+  - Gates: zig build test green (engine suite grew phys/nav cfuns tests
+    + two evalFile port-gate tests running both scripts through
+    runFrame); ReleaseSafe native; scripts/wasm all 10 bundles; native
+    screenshots verified for both ports; headless Chromium console pass
+    for both port bundles (PLATFORM: WEB init + "scripts ok: janet
+    1.43.1", no uncaught aborts). Bundle sizes: physics-shapes 8.7 MB,
+    nav-agents 3.8 MB (budget 20 MB fine). Physics wasm pays ASYNCIFY
+    instrument overhead on Jolt hot loops (the pre-Phase-4 bundle used a
+    rAF main loop + BUNDLE_NO_ASYNC; the harness sync loop needs
+    ASYNCIFY) — a no-asyncify rAF mode can land with the camera session.
+  - Port gaps surfaced for later sessions: fbl.draw has no rotation knob
+    (ramps draw as wire-cube stairs along the tilted box's surface); no
+    line primitive (path polylines from the Zig demo stay host-debug);
+    camera follow + click-picking (screen unprojection) land with
+    fbl.camera (session 5). nav-physics keeps its pre-Phase-4 Zig host
+    until session 5.
+  - User-feedback follow-up (same day): the port's walk velocity was the
+    normalized direction only (1 m/s cap, "friction too high, barely
+    moves") — now scaled by walk-speed; jump fixed via the y-component
+    read above; harness gained `.orbit_button` (physics port orbits on
+    right-hold since left-click fires; input-demo keeps left default).
+
+- Session 4 user-feedback round 2 (2026-12-04): three follow-ups.
+  - Display-rate independence verified by test: at a 120 fps display
+    (FABULA_MAXFPS=120 or an uncapped fast machine) runFrame feeds dt
+    1/120, so the accumulator steps the 1/60 simulation exactly every
+    OTHER frame; scene updates and draws still run per display frame
+    with raw dt, so dt-scaled script logic stays rate-independent and
+    poses stay smooth (sync runs even on non-stepping frames). Slow
+    frames step catch-up (1/20 -> 3 steps, cap 5). Test asserts the
+    accumulator's no-step/every-other-frame/slow-frame behavior.
+  - WASD is camera-relative now: fbl.camera/pos + fbl.camera/target
+    (both already in the signed-off protocol camera/ surface) are
+    surfaced early — camera_api.State is engine-published state the
+    harness feeds each frame from its orbit camera. The physics port
+    derives the xz camera basis from the pose (forward/right) and moves
+    relative to it; balls fire along the camera forward. The full mode
+    surface (set-mode!/follow/first-person/framing) stays in session 5.
+  - Ramps draw as a solid staircase whose silhouette matches the tilted
+    box (12 boxes rising from the ground to the incline surface per
+    ramp) instead of wire-stair or AABB approximations; physics stays
+    the exact rotated box and the steps meet it closely enough that
+    walking them matches the visual.
+
+- Session 4 fps follow-up (2026-12-04, user report: wasm physics port
+  ~50 fps): root cause was the harness's synchronous web loop — raylib's
+  web WindowShouldClose does emscripten_sleep(12) per frame AND the
+  ASYNCIFY instrument pays a full stack unwind/rewind per frame (the
+  measured 6x on Jolt hot loops from the Phase 2 notes). Fix, in
+  src/host.zig: on wasm the harness registers one emscripten rAF
+  callback per frame (emscripten_set_main_loop, the pre-Phase-4
+  examples' shape), so neither the sleep nor the rewind is paid; the
+  web path never returns from run(), so run-time teardown does not
+  exist there (heap-held harness + GltfStore for the page's lifetime).
+  Native path is the same body called in the WindowShouldClose loop.
+  The two port bundles (physics-shapes, nav-agents) also dropped ASYNCIFY
+  ($BUNDLE_NO_ASYNC): nothing on the frame path crosses a JS boundary,
+  and boot recursion fits the 8 MB stack. hello/input-demo/gltf-view
+  keep ASYNCIFY until a browser pass verifies them without it — their
+  frame path gets the same rAF benefit regardless. Regression gate:
+  scripts/web-guard (wired into scripts/check) fails CI when a
+  no-asyncify bundle carries asyncify exports, a script-only bundle
+  carries JPH_/dtNavMesh symbols, or any bundle exceeds the 20 MB
+  budget — so new examples can only get this problem by leaving the
+  harness contract, which the reset already made a failure mode.
+  Gates: zig build test green (host refactor is test-covered via the
+  boot/evalFile suites), ReleaseSafe native green, native screenshots
+  re-verified for hello-main/input-demo/gltf-view/physics-shapes
+  (gltf-view lit+shadowed, 60 fps), scripts/wasm green, web-guard ok,
+  physics-shapes web bundle boots in headless Chromium without aborts.
+
+- Session 4 follow-up (user question: "how do we know game devs running
+  THEIR CI won't reintroduce this?"): the guard moved from "our CI
+  step" to riding with the artifacts — scripts/wasm now ends with
+  ./scripts/web-guard, so any repo that builds web bundles with the
+  engine's script (what a game vendor actually copies) gets the
+  asyncify/jolt/recast/budget gate on every build without wiring
+  anything in their CI. Bypassing it means editing scripts/web-guard's
+  contract lists (deliberate, greppable). The common case is protected
+  structurally anyway: a game's Zig is one host.run call, and the rAF
+  web frame path lives in the harness source they vendor.architecture.md
+  Platforms records the policy: new bundles are no-asyncify by default;
+  ASYNCIFY opt-in is a contract-list edit, not a build-flag flip.
+
+- Session 4 distribution sketch (user direction: Fabula ships as a lib
+  + boilerplate template): architecture.md gained a "Distribution"
+  section pinning the shape — the engine lib is the repo as a
+  build.zig.zon package (engine module + host harness + fbl stubs +
+  pinned vendor/), the game boilerplate is the thin-main template
+  (host.run main.zig + scripts/ + scripts/wasm + scripts/web-guard), so
+  downstream repos get the bundle contracts (fps/web-guard) by copying
+  the boilerplate, not by reading our CI. Downstream CI = zig build
+  test + native + scripts/wasm (self-guarding). Full packaging (version
+  policy, asset preload manifests, CI template) stays with the Phase 6
+  "Packaging" item, which now points at this sketch.

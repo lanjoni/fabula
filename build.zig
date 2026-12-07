@@ -111,6 +111,14 @@ pub fn build(b: *std.Build) void {
     engine_mod.addImport("raylib_h", raylib_h_mod);
     engine_mod.addImport("raymath", raymath_h_mod);
 
+    // Comptime feature switches: native builds carry phys+nav; the wasm
+    // script compiles script-only bundles with them off so those bundles
+    // stay jolt/zrecast archive-free (Phase 4 reset CI guard).
+    const features = b.addOptions();
+    features.addOption(bool, "phys", true);
+    features.addOption(bool, "nav", true);
+    engine_mod.addOptions("features", features);
+
     // Janet as a static lib out of the engine module: scripts/wasm links
     // an emcc-compiled janet object onto the engine zig object for web
     // bundles instead of carrying the janet.c source through zig.
@@ -384,26 +392,16 @@ pub fn build(b: *std.Build) void {
     const gen_stubs_step = b.step("gen-stubs", "Regenerate the fbl editor stubs from the engine cfuns");
     gen_stubs_step.dependOn(&gen_stubs_run.step);
 
-    // Phase 2 milestone: Jolt Hello World port on the engine physics seam
-    // — pyramid of boxes + shape drops, native and wasm.
-    const physics_mod = b.createModule(.{
-        .root_source_file = b.path("src/physics.zig"),
-    });
-    physics_mod.addImport("zjolt", zjolt_dep.module("root"));
+    // Phase 4 session 4: physics-shapes and nav-agents as pure Janet
+    // scripts over the shared host harness (fbl.phys + fbl.nav cfuns;
+    // script-drawn visuals via fbl.draw). The native engine module
+    // already links zjolt + zrecast, so the ports need only host.
     const physics_shapes_mod = b.createModule(.{
         .root_source_file = b.path("examples/physics-shapes/main.zig"),
         .target = target,
         .optimize = optimize,
+        .imports = &.{.{ .name = "host", .module = host_mod }},
     });
-    physics_shapes_mod.addImport("raylib_h", raylib_h_mod);
-    physics_shapes_mod.addImport("camera", camera_mod);
-    physics_shapes_mod.addImport("render_stats", render_stats_h_mod);
-    physics_shapes_mod.addImport("physics", physics_mod);
-    physics_shapes_mod.addImport("em_alloc", em_alloc_h_mod);
-    physics_shapes_mod.addImport("zjolt", zjolt_dep.module("root"));
-    physics_shapes_mod.linkLibrary(raylib_lib);
-    physics_shapes_mod.linkLibrary(zjolt_dep.artifact("joltc"));
-    addHostLibPath(physics_shapes_mod, target);
     const physics_shapes_exe = b.addExecutable(.{
         .name = "fabula-physics-shapes",
         .root_module = physics_shapes_mod,
@@ -411,28 +409,15 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(physics_shapes_exe);
 
     const physics_shapes_run = b.addRunArtifact(physics_shapes_exe);
-    const run_physics_shapes_step = b.step("run-physics-shapes", "Run the native Jolt shapes demo");
+    const run_physics_shapes_step = b.step("run-physics-shapes", "Run the native physics shapes demo (Janet port)");
     run_physics_shapes_step.dependOn(&physics_shapes_run.step);
 
-    // Phase 3 milestone: navmesh bake + Detour path query — agents wander
-    // a level of static obstacles, paths routed around them.
-    const nav_mod = b.createModule(.{
-        .root_source_file = b.path("src/nav.zig"),
-    });
-    nav_mod.addImport("zrecast", zrecast_dep.module("zrecast"));
     const nav_agents_mod = b.createModule(.{
         .root_source_file = b.path("examples/nav-agents/main.zig"),
         .target = target,
         .optimize = optimize,
+        .imports = &.{.{ .name = "host", .module = host_mod }},
     });
-    nav_agents_mod.addImport("raylib_h", raylib_h_mod);
-    nav_agents_mod.addImport("camera", camera_mod);
-    nav_agents_mod.addImport("render_stats", render_stats_h_mod);
-    nav_agents_mod.addImport("nav", nav_mod);
-    nav_agents_mod.addImport("em_alloc", em_alloc_h_mod);
-    nav_agents_mod.linkLibrary(raylib_lib);
-    nav_agents_mod.linkLibrary(zrecast_dep.artifact("zrecast"));
-    addHostLibPath(nav_agents_mod, target);
     const nav_agents_exe = b.addExecutable(.{
         .name = "fabula-nav-agents",
         .root_module = nav_agents_mod,
@@ -440,8 +425,19 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(nav_agents_exe);
 
     const nav_agents_run = b.addRunArtifact(nav_agents_exe);
-    const run_nav_agents_step = b.step("run-nav-agents", "Run the native navmesh agents demo");
+    const run_nav_agents_step = b.step("run-nav-agents", "Run the native navmesh agents demo (Janet port)");
     run_nav_agents_step.dependOn(&nav_agents_run.step);
+
+    // Phase 4 session 5 will port nav-physics to Janet; until then it
+    // keeps the pre-Phase-4 Zig wiring against the engine seams.
+    const physics_mod = b.createModule(.{
+        .root_source_file = b.path("src/physics.zig"),
+    });
+    physics_mod.addImport("zjolt", zjolt_dep.module("root"));
+    const nav_mod = b.createModule(.{
+        .root_source_file = b.path("src/nav.zig"),
+    });
+    nav_mod.addImport("zrecast", zrecast_dep.module("zrecast"));
 
     // Phase 3 milestone: nav + physics — the static soup is both the
     // navmesh source and static Jolt bodies; dynamic crates are pushable
