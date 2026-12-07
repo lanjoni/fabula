@@ -11,6 +11,14 @@ them.
   Everything else is pure and returns values.
 - Keep functions small and pure where possible: pure logic is unit-testable
   and REPL-tunable. Side effects live at the edges.
+- Give every `def`/`defn` a name a reader can pronounce on first pass
+  (`forward-x`, not `fx`; `planar-len`, not `cl`). If a helper does a
+  describable job, it becomes its own named fn — a 4-phase frame reads
+  `(move-player) (draw-arena) (draw-bodies) (draw-hud …)`.
+- Docstring what deserves it: module-level fns and anything exported to
+  other scripts carry a one-line `(defn f "what it does" [args] …)`. The
+  editor shows them on hover and the `fbl.` stubs already do this. Inside
+  a small pure fn, well-named locals beat comments.
 
 ## Dependency injection, not globals
 
