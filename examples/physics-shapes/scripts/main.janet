@@ -158,11 +158,7 @@
       [forward-x forward-z (- forward-z) forward-x])
     [0 -1 1 0]))
 
-(defn world-update [arg]
-  (def dt (arg :delta))
-  # Read poses AFTER the previous frame's physics sync.
-  (def player-pos (fbl.ent/get-pos player-id))
-
+(defn move-player []
   # WASD camera-relative: the script derives the xz camera basis from
   # fbl.camera/pos + target (published by the harness each frame).
   (def [forward-x forward-z right-x right-z] (camera-basis))
@@ -182,36 +178,42 @@
     (when (fbl.phys/character-on-ground? player-id) (set vy 0)))
   (fbl.phys/character-set-velocity! player-id
                                    [(* walk-speed (mv 0)) vy (* walk-speed (mv 1))])
+  (when (fbl.input/just-pressed? :fire)
+    (def p (fbl.ent/get-pos player-id))
+    (launch-ball [(p 0) (+ (p 1) 0.6) (p 2)])))
 
-  (when (and (fbl.input/just-pressed? :fire) player-id)
-    (launch-ball [(player-pos 0) (+ (player-pos 1) 0.6) (player-pos 2)]))
+# One tilted ramp as a solid staircase whose silhouette follows the
+# box's top face (fbl.draw has no rotation knob): steps rise from the
+# ground to the incline, so the ramp reads as geometry, not floating
+# wires. Physics stays the exact tilted box; walk feel matches the
+# stairs.
+(defn draw-ramp [r]
+  (def p (fbl.ent/get-pos (r :id)))
+  (def he (r :he))
+  (def ang (* (r :deg) (/ math/pi 180)))
+  (var s 0)
+  (def n 12)
+  (while (< s n)
+    (def local-x (* (he 0) (- (* 2 (/ (+ s 0.5) n)) 1)))
+    (def top (+ (+ (p 1) (* local-x (math/sin ang))) (he 1)))
+    (def step-h (max top 0.02))
+    (fbl.draw/cube!
+      [(+ (p 0) (* local-x (math/cos ang))) (/ step-h 2) (p 2)]
+      [(+ (* (he 0) 2 (math/cos ang) (/ 0.5 n)) 0.01) (/ step-h 2) (he 2)]
+      col-ramp)
+    (++ s)))
 
-  # Script-drawn visuals. Poses from fbl.ent (synced every frame);
-  # fbl.draw queues primitives from :update freely.
+(defn draw-arena []
   (fbl.draw/grid! 30 1)
   (fbl.draw/cube! [0 -1 0] [30 1 30] col-floor)
   (each b walls
-    (def p (fbl.ent/get-pos (b :id)))
-    (fbl.draw/cube! p (b :he) col-wall))
-  (each r ramps
-    (def p (fbl.ent/get-pos (r :id)))
-    (def he (r :he))
-    (def ang (* (r :deg) (/ math/pi 180)))
-    # Solid staircase silhouette along the tilted box's top face
-    # (fbl.draw has no rotation knob): steps rise from the ground to
-    # the incline, so the ramp reads as geometry, not floating wires.
-    # Physics stays the exact tilted box; walk feel matches the stairs.
-    (var s 0)
-    (def n 12)
-    (while (< s n)
-      (def lx (* (he 0) (- (* 2 (/ (+ s 0.5) n)) 1)))
-      (def top (+ (+ (p 1) (* lx (math/sin ang))) (he 1)))
-      (def th (max top 0.02))
-      (fbl.draw/cube!
-        [(+ (p 0) (* lx (math/cos ang))) (/ th 2) (p 2)]
-        [(+ (* (he 0) 2 (math/cos ang) (/ 0.5 n)) 0.01) (/ th 2) (he 2)]
-        col-ramp)
-      (++ s)))  (each id pyramid
+    (fbl.draw/cube! (fbl.ent/get-pos (b :id)) (b :he) col-wall))
+  (each r ramps (draw-ramp r)))
+
+(defn draw-bodies []
+  # Poses come from fbl.ent (synced every frame); fbl.draw queues
+  # primitives from :update freely.
+  (each id pyramid
     (def p (fbl.ent/get-pos id))
     (fbl.draw/cube! p [box-half box-half box-half] col-box)
     (fbl.draw/cube-wires! p [box-half box-half box-half] col-box-wire))
@@ -223,7 +225,12 @@
     (fbl.draw/cylinder! (fbl.ent/get-pos cid) 0.5 0.35 col-cylinder))
   (each id balls
     (fbl.draw/sphere! (fbl.ent/get-pos id) ball-radius col-ball))
-  (fbl.draw/capsule! player-pos 0.5 0.3 col-char)
+  (fbl.draw/capsule! (fbl.ent/get-pos player-id) 0.5 0.3 col-char))
+
+(defn world-update [arg]
+  (move-player)
+  (draw-arena)
+  (draw-bodies)
   (draw-hud (+ (length pyramid) (length balls) 8)))
 
 (fbl.scene/register! {:world {:create (fn []
