@@ -291,37 +291,108 @@ pub const LinuxServer = struct {
     }
 
     // Evaluates code and renders the reply chunk: captured print
-    // output + the pretty-printed value (spork merges dyn :out with
-    // the result in outbuf; same here so `(doc ...)` reaches Conjure).
-    // Errors reply as the message text. Caller frees.
+    // output + the pretty-printed result (spork merges dyn :out into
+    // outbuf; same here so `(doc ...)` reaches Conjure). The code is
+    // parsed and each top-level form compiled+run against the env —
+    // spork REPL semantics: top-level def/var/set mutate the engine env
+    // the game shares (eval() would land defs in a throwaway child env).
+    // protect + compile's error struct keep failures in Janet, so
+    // replies carry the message and Zig-side stderr logging stays quiet
+    // (every Conjure eval sends an out-of-band 0xFF form that errors
+    // here). Caller frees.
     fn evalWrapped(self: *Self, e: eng.Engine, code: []const u8) []u8 {
         if (code.len == 0) return self.alloc.dupe(u8, "") catch @panic("netrepl oom");
-        const wrap = self.alloc.allocSentinel(u8, code.len + 96, 0) catch @panic("netrepl oom");
+        const lit = self.janetStringLiteral(code);
+        defer self.alloc.free(lit);
+        const wrap = self.alloc.allocSentinel(u8, lit.len + 1280, 0) catch @panic("netrepl oom");
         defer self.alloc.free(wrap);
-        const src = std.fmt.bufPrint(wrap, "(do (def _out @\"\") (def _v (with-dyns [:out _out :err _out] (do\n{s}\n))) [_v _out])", .{code}) catch
-            "(error \"netrepl: out of memory formatting form\")";
-        if (src.len + 1 > wrap.len) return self.alloc.dupe(u8, "out of memory") catch @panic("netrepl oom");
-        wrap[src.len] = 0; // dostring scans for NUL
-        const result = e.eval(wrap[0..src.len :0]) catch {
+        const pieces = [_][]const u8{
+            "(do (def _out @\"\") (def _env (curenv))",
+            "(def _prevout (get _env :out)) (def _preverr (get _env :err))",
+            "(put _env :out _out) (put _env :err _out)",
+            "(var _last [true nil]) (def _p (parser/new))",
+            "(parser/consume _p ",
+            lit,
+            ") (parser/eof _p)",
+            "(def _pe (parser/error _p))",
+            "(if _pe (set _last [false (string \"parse error: \" _pe)])",
+            "(while (def _f (parser/produce _p))",
+            "(def _thunk (compile _f _env \"netrepl\"))",
+            "(set _last (if (function? _thunk)",
+            "(do (def _fb (fiber/new _thunk :e)) (fiber/setenv _fb _env)",
+            "(def _res (resume _fb))",
+            "(if (= :error (fiber/status _fb)) [false _res] [true _res]))",
+            "[false (string \"compile error: \" (get _thunk :error))]))",
+            "(unless (_last 0) (break))))",
+            "(put _env :out _prevout) (put _env :err _preverr)",
+            "[_last _out])",
+        };
+        var wl: usize = 0;
+        for (pieces) |piece| {
+            if (wl + piece.len + 1 > wrap.len) return self.alloc.dupe(u8, "out of memory") catch @panic("netrepl oom");
+            @memcpy(wrap[wl..][0..piece.len], piece);
+            wl += piece.len;
+        }
+        wrap[wl] = 0; // dostring scans for NUL
+
+        const result = e.eval(wrap[0..wl :0]) catch {
             const last = eng.lastError() orelse "unknown error";
             return self.alloc.dupe(u8, last) catch @panic("netrepl oom");
         };
         var b: *j.JanetBuffer = j.janet_buffer(128);
-        // The wrapper returns [value, captured outbuf].
+        // The wrapper returns [_last, captured outbuf];
+        // _last = [true value] or [false message].
         if (j.janet_checktype(result, j.JANET_TUPLE) != 0) {
             const pair = j.janet_unwrap_tuple(result);
             const head = j.janet_tuple_head(pair);
-            if (head.*.length == 2 and j.janet_checktype(pair[1], j.JANET_BUFFER) != 0) {
+            if (head.*.length == 2 and j.janet_checktype(pair[1], j.JANET_BUFFER) != 0 and
+                j.janet_checktype(pair[0], j.JANET_TUPLE) != 0)
+            {
                 const pb = j.janet_unwrap_buffer(pair[1]);
                 if (pb.*.count > 0)
                     j.janet_buffer_push_bytes(b, pb.*.data, pb.*.count);
-                _ = j.janet_pretty(b, 4, j.JANET_PRETTY_ONELINE | j.JANET_PRETTY_NOTRUNC, pair[0]);
+                const inner = j.janet_unwrap_tuple(pair[0]);
+                if (j.janet_truthy(inner[0]) != 0) {
+                    _ = j.janet_pretty(b, 4, j.JANET_PRETTY_ONELINE | j.JANET_PRETTY_NOTRUNC, inner[1]);
+                } else {
+                    const text = j.janet_to_string(inner[1]);
+                    const tlen = j.janet_string_head(text).*.length;
+                    j.janet_buffer_push_bytes(b, text, @intCast(tlen));
+                }
                 return self.alloc.dupe(u8, b.data[0..@intCast(b.count)]) catch @panic("netrepl oom");
             }
         }
         // Not the wrapper's output (foreign environment changes): plain pretty.
         _ = j.janet_pretty(b, 4, j.JANET_PRETTY_ONELINE | j.JANET_PRETTY_NOTRUNC, result);
         return self.alloc.dupe(u8, b.data[0..@intCast(b.count)]) catch @panic("netrepl oom");
+    }
+
+    // Janet-escapes code bytes into a string literal body (\xHH for
+    // control bytes, so any chunk content survives the embed).
+    fn janetStringLiteral(self: *Self, bytes: []const u8) []u8 {
+        const buf = self.alloc.alloc(u8, 4 * bytes.len + 2) catch @panic("netrepl oom");
+        var w: usize = 0;
+        buf[w] = '"';
+        w += 1;
+        const hex = "0123456789abcdef";
+        for (bytes) |b| {
+            if (b == '"' or b == 0x5c) {
+                buf[w] = 0x5c;
+                buf[w + 1] = b;
+                w += 2;
+            } else if (b < 0x20 or b >= 0x7f) {
+                buf[w] = 0x5c;
+                buf[w + 1] = 'x';
+                buf[w + 2] = hex[b >> 4];
+                buf[w + 3] = hex[b & 15];
+                w += 4;
+            } else {
+                buf[w] = b;
+                w += 1;
+            }
+        }
+        buf[w] = '"';
+        return buf[0 .. w + 1];
     }
 
     // --- low-level IO ---
@@ -431,8 +502,11 @@ fn connectPort(port2: u16) i32 {
 // oldest slot; the eval's callback is the 4th slot of each cycle).
 const Conjure = struct {
     fd: i32,
+    alloc: std.mem.Allocator,
     queue: std.ArrayListUnmanaged(bool) = .empty,
     pending: std.ArrayListUnmanaged(u8) = .empty,
+    // The chunk the eval callback last saw (what Conjure displays).
+    last_cb: std.ArrayListUnmanaged(u8) = .empty,
 
     fn sendFrame(fd: i32, payload: []const u8) void {
         var header: [4]u8 = .{
@@ -475,7 +549,7 @@ const Conjure = struct {
     fn pump(self: *Conjure, srv: *Server, e: eng.Engine, alloc: std.mem.Allocator) !usize {
         var found: usize = 0;
         var chunk: [4096]u8 = undefined;
-        std.debug.print("\npump: queue={d}\n", .{self.queue.items.len});
+
         var polls: usize = 0;
         while (polls < 200) : (polls += 1) {
             srv.poll(e);
@@ -498,9 +572,14 @@ const Conjure = struct {
                     (@as(usize, b[2]) << 16) | (@as(usize, b[3]) << 24);
                 if (self.pending.items.len < 4 + plen) break;
                 const is_eval_cb = self.pop();
-
+                const payload = self.alloc.dupe(u8, b[4 .. 4 + plen]) catch break;
                 self.pending.replaceRange(alloc, 0, 4 + plen, &.{}) catch {};
-                if (is_eval_cb) found += 1;
+                if (is_eval_cb) {
+                    self.last_cb.clearRetainingCapacity();
+                    self.last_cb.appendSlice(alloc, payload[0..@min(plen, 200)]) catch {};
+                    found += 1;
+                }
+                self.alloc.free(payload);
             }
         }
 
@@ -516,11 +595,12 @@ test "netrepl framed round-trip speaks Conjure's spork protocol" {
     const alloc = std.testing.allocator;
     const linux = linux_sys;
 
-    var conj = Conjure{ .fd = connectDefault() };
+    var conj = Conjure{ .fd = connectDefault(), .alloc = alloc };
     defer {
         _ = linux.close(conj.fd);
         conj.queue.deinit(alloc);
         conj.pending.deinit(alloc);
+        conj.last_cb.deinit(alloc);
     }
 
     // Connect: client name (no callback slot bound to its prompt).
@@ -534,12 +614,31 @@ test "netrepl framed round-trip speaks Conjure's spork protocol" {
     // A second cycle must drift by nothing.
     conj.evalStr(alloc, "(+ 2 2)");
     try std.testing.expectEqual(@as(usize, 1), try conj.pump(srv, engine, alloc));
+    try std.testing.expectEqualStrings("4", conj.last_cb.items);
 
     // Errors reach the callback as the message text.
     conj.evalStr(alloc, "(error \"replboom\")");
     try std.testing.expectEqual(@as(usize, 1), try conj.pump(srv, engine, alloc));
+    try std.testing.expect(std.mem.indexOf(u8, conj.last_cb.items, "replboom") != null);
 
     // Printed output merges into the callback chunk ((doc x) path).
     conj.evalStr(alloc, "(print \"captured-line\")");
     try std.testing.expectEqual(@as(usize, 1), try conj.pump(srv, engine, alloc));
+    try std.testing.expectEqualStrings("captured-line\nnil", conj.last_cb.items);
+
+    // Top-level var/def from the REPL mutates the engine env the game
+    // loop reads (the user's re-def/tune workflow, spork REPL
+    // semantics), and re-defs replace the value.
+    conj.evalStr(alloc, "(var rp-speed 10)");
+    try std.testing.expectEqual(@as(usize, 1), try conj.pump(srv, engine, alloc));
+    conj.evalStr(alloc, "(set rp-speed 20)");
+    try std.testing.expectEqual(@as(usize, 1), try conj.pump(srv, engine, alloc));
+    conj.evalStr(alloc, "rp-speed");
+    try std.testing.expectEqual(@as(usize, 1), try conj.pump(srv, engine, alloc));
+    try std.testing.expectEqualStrings("20", conj.last_cb.items);
+    conj.evalStr(alloc, "(def rp-speed 30)");
+    try std.testing.expectEqual(@as(usize, 1), try conj.pump(srv, engine, alloc));
+    conj.evalStr(alloc, "rp-speed");
+    try std.testing.expectEqual(@as(usize, 1), try conj.pump(srv, engine, alloc));
+    try std.testing.expectEqualStrings("30", conj.last_cb.items);
 }

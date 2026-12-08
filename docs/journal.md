@@ -2390,3 +2390,40 @@ Agents read this first; the latest entry is the current truth.
     headless nvim + conjure (127.0.0.1:9365 connected; (fbl.render/
     stats) and (+ 40 2) in the conjure log). README netrepl section
     rewritten around the Conjure/nvim workflow.
+- Same-day follow-up (user: live-tuning vars weren't taking effect with
+  Conjure, plus stderr spam on every eval): REPL semantics rework.
+  - The first eval wrapper wrapped the code in an extra (do ...) with
+    with-dyns: (def speed 20) inside it created a LOCAL binding that
+    shadowed the game's (re-defs/defs did not reach the env the game
+    loop reads). Janet semantics check: (eval form) also lands defs in
+    a throwaway CHILD env (sets propagate through the proto chain,
+    defs do not), and (protect (thunk)) runs the form in yet another
+    child — the exact pattern janet_dobytes avoids by setting
+    fiber->env on the fiber it continues.
+  - evalWrapped now parses the code chunk and compiles each top-level
+    form with (compile form (curenv) "netrepl"), running it in an
+    explicit (fiber/new thunk :e) with (fiber/setenv fiber _env) —
+    spork REPL semantics: top-level var/set/def from the REPL mutate
+    the engine env the game shares (user's tune-the-var workflow).
+  - Spork-style out capture without with-dyns: :out/:err go DIRECTLY
+    into the env table (put _env :out buf, restoring after), because
+    with-dyns bindings are not visible to the eval'd forms' child
+    fibers. Errors: compile failures come back as @{:error ...}
+    structs and runtime errors end the :e fiber with status :error —
+    both reply as text and NEVER reach Engine.eval's stderr path, so
+    the per-eval "bad slot #0" parser/where noise (Conjure's 0xFF
+    out-of-band form evaluated against our non-parser env) is gone
+    from the console while Conjure still gets its (discarded) reply.
+  - Zig gotcha that ate a cycle: std.fmt.bufPrint with a composite
+    format string over ++ pieces threw and silently substituted the
+    static fallback (a parse-truncated 48-char wrapper was what the
+    engine received); the pieces are now concatenated by explicit
+    memcpy, and the chunk code is embedded via a janetStringLiteral
+    escaper (\xHH for control bytes) consumed by a janet-side parser.
+  - Gates: engine suite 86/86 (framed round-trip now asserts the user
+    workflow: var 10 -> set 20 -> read 20 -> def 30 -> read 30 across
+    separate evals, plus error text and print capture), fmt clean,
+    scripts/check green, live probes: var/set/read/def/read all reply
+    correctly over the real wire with ZERO stderr lines, and real
+    headless nvim + conjure: (set rp-speed 55) -> 55, rp-speed -> 55
+    in the conjure log.
