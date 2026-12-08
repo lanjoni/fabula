@@ -54,23 +54,34 @@ npx http-server zig-out/web -g
 
 Third-party code lives vendored and pinned under `vendor/`.
 
-## NetREPL (native)
+## NetREPL (dev builds; native)
 
-Engine builds start a small REPL server on `localhost:9360` (line
-protocol, netcat-friendly). Eval a Janet form live against the running
-game — the same `fbl.*` surface the scripts use:
+Engine dev builds run a small netrepl server the editor connects to.
+Conjure + nvim talks to it directly, zero config: open a `.janet` file
+and `:ConjureConnect` (or `<localleader>cc`) — both Fabula and Conjure
+default to `127.0.0.1:9365`. Evaluate forms as usual and watch the
+engine live:
 
 ```sh
-tools/zig/zig build run-gltf-view &
-# in another terminal:
-python3 -c "import socket;s=socket.create_connection(('127.0.0.1',9360));\
-s.sendall(b'(fbl.render/stats)\\n');print(s.recv(400))"
-# => = {:fps 60 :draw-calls 2 :triangles 28384 :meshes 2}
+tools/zig/zig build run-input-demo &   # any host-run game exposes this
 ```
 
-Replies: `= <printed result>` or `E <error message>`, one line each.
+```vim
+:ConjureConnect
+:ConjureEval (fbl.render/stats)
+" => {:fps 60 :draw-calls 2 :triangles 28384 :meshes 2}
+:ConjureEval (fbl.ent/get-pos 1)         " entity queries
+:ConjureEval (fbl.camera/pos)            " live tuning state
+```
 
-- `FABULA_REPL_PORT=<n>` — rebinding port (default 9360)
+`print` output from an eval merges into its result, so `(doc
+fbl.render/gen-mesh!)` and friends read fine in the Conjure log.
+
+- `FABULA_REPL_PORT=<n>` — rebinding port (default 9365, the
+  spork/Conjure client default; `:ConjureConnect <port>` overrides)
 - `FABULA_REPL=0` — run without the server
 - `zig build -Dnetrepl=false` — compile the server code out entirely
   (what shipped games do; the Phase 6 game template defaults to this)
+- netcat works too (line protocol): one line of Janet in, one line out —
+  `= <printed result>` or `E <error>`; the Conjure/spork wire protocol
+  (length-prefixed frames) is auto-detected per connection

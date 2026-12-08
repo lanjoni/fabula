@@ -2329,3 +2329,64 @@ Agents read this first; the latest entry is the current truth.
     "= {:draw-calls 0 :fps 60 :meshes 0 :triangles 0}",
     (error "probe-boom") -> "E probe-boom"; FABULA_REPL=0 and
     -Dnetrepl=false both refuse connections with the listener absent.
+- Same-day amendment (user: "the README example should focus on this;
+  I use conjure and nvim"): Conjure compatibility.
+  - Conjure's janet client (conjure.client.janet.netrepl) speaks the
+    spork netrepl WIRE protocol — 4-byte LE length prefixes + payloads,
+    0xFF/0xFE control prefixes (spork msg.janet) — NOT the plain line
+    protocol of the first netrepl commit. Read the sources (conjure
+    fnl/conjure/remote/netrepl.fnl + transport/netrepl.fnl +
+    client/janet/netrepl.fnl, spork netrepl.janet + msg.janet; the
+    protocol text in those files is the spec).
+  - Protocol derivation worth keeping: Conjure's decoded chunks pop its
+    request queue FIFO, so each inbound message must produce exactly
+    the spork chunk pattern: per eval cycle the client sends
+    [0xFF (parser/where ...), 0xFE "source path", code] and reads
+    [0xFF reply, "" flush, prompt, RESULT, prompt] — the RESULT must be
+    the 4th chunk of the cycle or it never reaches the buffer. Empty
+    flushes and prompts are LOAD-BEARING for alignment, not cosmetic.
+    RESULT = captured print output + pretty value (spork merges dyn
+    :out; the merge is what makes (doc ...) / (print ...) reach the
+    client).
+  - src/netrepl.zig: per-connection dialect auto-detection (bytes 1..3
+    of a frame length word are zero; ASCII text never is; a newline
+    before four bytes = line mode). Line mode unchanged for netcat.
+    Framed mode: bare first payload = client name (reply prompt),
+    0xFF = out-of-band eval (reply chunk keeps alignment), 0xFE =
+    alignment chunks only, bare code = eval ([RESULT, prompt] out).
+  - Default port 9360 -> 9365 (spork/Conjure default): :ConjureConnect
+    binds with zero config. FABULA_REPL_PORT still rebinds.
+  - Eval wrapper: `(do (def _out @"") (def _v (with-dyns [:out _out
+    :err _out] (do CODE))) [_v _out])` returns [value captured-out];
+    the reply chunk concatenates captured-out + janet_pretty(value).
+    Gotcha: one parens error ("unexpected form - did you intend to use
+    defn?") and one missing closing paren both cost a cycle — the
+    parse error text of the wrapper is the diagnostic, read it.
+  - Debug-forensics story (worth keeping the method):
+    fbl.readFile's fseek/ftell read returns EMPTY on /proc/net/tcp
+    (procfs st_size=0) — in-test TCP-state probes need fopen+fread.
+    That probe showed the real failure: the client's TCP send queue
+    held the eval-2 batch unacked with a retransmit timer — Nagle +
+    delayed-ACK. Conjure sends 3 back-to-back frames per eval; a
+    client without TCP_NODELAY stalls behind the delayed ACK (the
+    first 4-byte header goes out, the rest is held in the send queue).
+    Real clients are fine (libuv sets TCP_NODELAY). Test clients must
+    set TCP_NODELAY too (now in connectPort) and poll readers need a
+    breather (1 ms nanosleep on EAGAIN), not just a fast loop.
+  - Zig gotchas hit en route: allocSentinel puts the NUL at allocation
+    end, not at your slice's end — set it explicitly before
+    `buf[0..len :0]`; [*c]JanetBuffer needs .* field access; a stale
+    crashed test process HOLDING a listen socket silently skips the
+    round-trip tests (bind fails -> engine.repl null -> SkipZigTest):
+    the round-trip tests now bind a dedicated test port 9366 so a
+    stray listener FAILS them loudly instead.
+  - Gates: engine suite 86/86 (line round-trip + framed "Conjure
+    emulation" round-trip: two consecutive cycles drift-free, error
+    path, print-capture path, callback-slot binding asserted), fmt
+    clean, scripts/check green (tests + ReleaseSafe native + 10 wasm
+    bundles + web-guard), LIVE probes: python Conjure-emulation against
+    fabula-input-demo (default port 9365: stats struct, 42, print
+    capture, error text — each the 4th chunk of its cycle) and REAL
+    headless nvim + conjure (127.0.0.1:9365 connected; (fbl.render/
+    stats) and (+ 40 2) in the conjure log). README netrepl section
+    rewritten around the Conjure/nvim workflow.

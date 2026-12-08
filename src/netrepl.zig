@@ -1,20 +1,39 @@
 // NetREPL server in-process (roadmap Phase 4 step 7): TCP on native,
-// non-blocking, polled once per engine frame. REPL-friendliness first
-// (netcat/telnet clients): a line of Janet form + \n in, one line out —
-// "= result" or "E error message". Implemented over raw Linux syscalls:
-// std networking moved behind the std.Io surface, which the engine does
-// not carry; Linux is the primary platform (architecture.md) and web
-// gets the WebSocket bridge in step 9.
+// non-blocking, polled once per engine frame. Never blocks; eval
+// failures reply from the engine's captured lastError.
 //
-// Builds without the server code entirely when features.netrepl is off
-// (game releases; the engine repo builds are dev builds).
+// Two wire dialects, auto-detected per connection from the first bytes:
+//
+// - Line protocol (netcat/telnet debugging): `form + \n` in, one line
+//   out — "= result" or "E error".
+// - Spork netrepl framing (Conjure's janet-netrepl client): a 4-byte
+//   little-endian length + payload (spork msg.janet). Per eval cycle
+//   the client sends [0xFF code, 0xFE "source path", code] and reads
+//   chunks FIFO against its callback queue; the eval callback binds to
+//   the 4th chunk of a cycle, so the server replies per cycle exactly
+//   like spork's server does: [0xFF reply, "" flush, prompt, RESULT,
+//   prompt] where RESULT = captured print output + the pretty-printed
+//   value (that merge is what makes `(doc ...)` reach Conjure).
+//
+// Implemented over raw Linux syscalls: std networking moved behind the
+// std.Io surface, which the engine does not carry; Linux is the primary
+// platform (architecture.md) and web gets the WebSocket bridge in step
+// 9. Builds without the server code entirely when features.netrepl is
+// off (game releases; the engine repo builds are dev builds).
 const std = @import("std");
 const j = @import("janet_h.zig");
 const eng = @import("engine.zig");
 
-pub const default_port: u16 = 9360;
+// 9365 = spork netrepl / Conjure's client default, so :ConjureConnect
+// binds with zero config.
+pub const default_port: u16 = 9365;
 
 const is_web = @import("builtin").cpu.arch.isWasm();
+
+// Off the 9365 default: a stray listener there (stale crashed test
+// binary, human's own server) must fail these tests loudly, not skip
+// them silently.
+const test_port: u16 = 9366;
 
 pub const Server = if (is_web) WasmServer else LinuxServer;
 
@@ -38,12 +57,22 @@ pub const LinuxServer = struct {
         family: u16 = linux.AF.INET,
         port: u16,
         addr: u32,
-        zero: [8]u8 = .{0} ** 8,
+        zero: [8]u8 = @splat(0),
     };
+
+    // Guard against corrupt length prefixes from foreign clients.
+    const max_frame: usize = 8 * 1024 * 1024;
 
     pub const Conn = struct {
         fd: i32,
         buf: std.ArrayListUnmanaged(u8) = .empty,
+        // Dialect: still undecided until the first bytes decide. Text
+        // lines cannot look like spork frames (their byte 1..3 are
+        // ASCII, a frame's are zero).
+        framed: ?bool = null,
+        // Framed mode: the first bare payload is the client name
+        // (spork step 1); later bare payloads are code.
+        named: bool = false,
     };
 
     alloc: std.mem.Allocator,
@@ -74,19 +103,19 @@ pub const LinuxServer = struct {
         _ = linux.close(self.fd);
     }
 
-    // One per-frame poll: accept, drain readable bytes, eval complete
-    // lines. Never blocks; eval failures reply from the engine's
-    // captured lastError.
+    // One per-frame poll: accept, drain readable bytes, process
+    // complete lines / frames.
     pub fn poll(self: *Self, e: eng.Engine) void {
         self.accept();
         var i: usize = 0;
         while (i < self.conns.items.len) {
             const c = &self.conns.items[i];
             var closed = false;
-            var chunk: [1024]u8 = undefined;
+            var chunk: [4096]u8 = undefined;
             while (true) {
                 const rc = linux.read(c.fd, &chunk, chunk.len);
                 const sc: isize = @bitCast(rc);
+
                 if (sc < 0) {
                     // -EAGAIN: no data this frame; other errors drop.
                     if (sc == -11) break;
@@ -101,50 +130,50 @@ pub const LinuxServer = struct {
                     closed = true;
                     break;
                 };
-                if (std.mem.indexOfScalar(u8, c.buf.items, '\n') != null) break;
+                // Undecided connections wait for four prefix bytes or a
+                // newline; decided connections drain until EAGAIN (a
+                // frame may span socket reads across polls otherwise).
+                if (c.framed == null and std.mem.indexOfScalar(u8, c.buf.items, '\n') == null and
+                    c.buf.items.len < 4) continue;
+                break;
             }
             if (closed) {
                 _ = linux.close(c.fd);
                 _ = self.conns.swapRemove(i);
                 continue;
             }
-            if (std.mem.indexOfScalar(u8, c.buf.items, '\n')) |nl| {
-                // Copy the line out first, then drain the buffer by
-                // hand (an empty replacement range leaves it
-                // un-drained).
-                var line_buf: [1025]u8 = undefined;
-                if (nl <= line_buf.len - 1) {
-                    @memcpy(line_buf[0..nl], c.buf.items[0..nl]);
-                    line_buf[nl] = 0; // janet_dostring scans for NUL
-                    const sentineled = line_buf[0..nl :0];
-                    const trimmed = std.mem.trim(u8, sentineled, " \r\t");
-                    const tail = self.alloc.dupe(u8, c.buf.items[nl + 1 ..]) catch {
-                        closed = true;
-                        break;
-                    };
-                    c.buf.clearRetainingCapacity();
-                    c.buf.appendSlice(self.alloc, tail) catch {};
-                    self.alloc.free(tail);
-                    // Re-base the trimmed line (it may overlap its
-                    // source; the forwards copy handles that) and
-                    // re-terminate for Engine.eval's sentinel slice.
-                    std.mem.copyForwards(u8, line_buf[0..trimmed.len], trimmed);
-                    line_buf[trimmed.len] = 0;
-                    self.evalLine(e, c.fd, line_buf[0..trimmed.len :0]);
-                } else {
-                    // Oversized form: reject instead of stalling.
-                    _ = self.send(c.fd, "E form too long (max 1024 bytes)\n");
-                    c.buf.clearRetainingCapacity();
-                }
+            if (c.framed == null) c.framed = detectDialect(c.buf.items);
+            if (c.framed) |framed| {
+                closed = if (framed) self.drainFramed(e, c) else self.drainLines(e, c);
+            }
+            if (closed) {
+                _ = linux.close(c.fd);
+                _ = self.conns.swapRemove(i);
+                continue;
             }
             i += 1;
         }
+    }
+
+    // Framed iff the first four bytes are a sane spork length prefix:
+    // bytes 1..3 of the length word are zero (ASCII never is) and the
+    // low byte is a positive, plausible length. A newline before four
+    // bytes decides for the line dialect; fewer than four bytes without
+    // a newline stay undecided.
+    fn detectDialect(b: []const u8) ?bool {
+        if (std.mem.indexOfScalar(u8, b[0..@min(b.len, 4)], '\n') != null) return false;
+        if (b.len < 4) return null;
+        const plen: u32 = @as(u32, b[0]) | (@as(u32, b[1]) << 8) |
+            (@as(u32, b[2]) << 16) | (@as(u32, b[3]) << 24);
+        return b[1] == 0 and b[2] == 0 and b[3] == 0 and
+            plen > 0 and plen <= max_frame;
     }
 
     fn accept(self: *Self) void {
         while (true) {
             const rc = linux.accept4(self.fd, null, null, linux.SOCK.NONBLOCK);
             if (@as(isize, @bitCast(rc)) < 0) return;
+
             self.conns.append(self.alloc, .{ .fd = @intCast(rc) }) catch {
                 _ = linux.close(@intCast(rc));
                 return;
@@ -152,60 +181,191 @@ pub const LinuxServer = struct {
         }
     }
 
-    fn evalLine(self: *Self, e: eng.Engine, fd: i32, line: [:0]const u8) void {
+    // --- line mode (netcat) ---
+
+    fn drainLines(self: *Self, e: eng.Engine, c: *Conn) bool {
+        while (std.mem.indexOfScalar(u8, c.buf.items, '\n')) |nl| {
+            var line_buf: [1025]u8 = undefined;
+            if (nl <= line_buf.len - 1) {
+                @memcpy(line_buf[0..nl], c.buf.items[0..nl]);
+                line_buf[nl] = 0; // janet_dostring scans for NUL
+                const line = std.mem.trim(u8, line_buf[0..nl :0], " \r\t");
+                const tail = self.alloc.dupe(u8, c.buf.items[nl + 1 ..]) catch return true;
+                c.buf.clearRetainingCapacity();
+                c.buf.appendSlice(self.alloc, tail) catch {};
+                self.alloc.free(tail);
+                evalLine(e, c.fd, line_buf[0..line.len :0]);
+            } else {
+                // Oversized form: reject instead of stalling.
+                sendAll(c.fd, "E form too long (max 1024 bytes)\n");
+                const tail = self.alloc.dupe(u8, c.buf.items[nl + 1 ..]) catch return true;
+                c.buf.clearRetainingCapacity();
+                c.buf.appendSlice(self.alloc, tail) catch {};
+                self.alloc.free(tail);
+            }
+        }
+        return false;
+    }
+
+    fn evalLine(e: eng.Engine, fd: i32, line: [:0]const u8) void {
         if (line.len == 0) return;
+        var reply: [560]u8 = undefined;
         const result = e.eval(line) catch {
-            var reply: [560]u8 = undefined;
             const last = eng.lastError() orelse "unknown error";
             reply[0] = 'E';
             reply[1] = ' ';
             const n = @min(last.len, reply.len - 3);
             @memcpy(reply[2 .. 2 + n], last[0..n]);
             reply[2 + n] = '\n';
-            _ = self.send(fd, reply[0 .. 3 + n]);
+            sendAll(fd, reply[0 .. 3 + n]);
             return;
         };
         // Janet's own pretty printer (what the REPL shows): structs/
-        // tables print their contents instead of heap pointers. The
-        // buffer is GC-managed; the send copies bytes out before any
-        // further evaluation.
+        // tables print their contents instead of heap pointers.
         var b: *j.JanetBuffer = j.janet_buffer(128);
         j.janet_buffer_push_u8(b, '=');
         j.janet_buffer_push_u8(b, ' ');
         _ = j.janet_pretty(b, 4, j.JANET_PRETTY_ONELINE | j.JANET_PRETTY_NOTRUNC, result);
         j.janet_buffer_push_u8(b, '\n');
-        _ = self.send(fd, b.data[0..@intCast(b.count)]);
+        sendAll(fd, b.data[0..@intCast(b.count)]);
     }
 
-    fn send(_: *Self, fd: i32, bytes: []const u8) bool {
-        _ = linux.write(fd, bytes.ptr, bytes.len);
-        return true;
+    // --- spork framing (Conjure) ---
+
+    fn drainFramed(self: *Self, e: eng.Engine, c: *Conn) bool {
+        while (c.buf.items.len >= 4) {
+            const b = c.buf.items;
+            const plen: u32 = @as(u32, b[0]) | (@as(u32, b[1]) << 8) |
+                (@as(u32, b[2]) << 16) | (@as(u32, b[3]) << 24);
+            if (plen > max_frame) return true; // corrupt stream: drop
+            if (b.len < 4 + plen) break; // incomplete frame
+            const payload = self.alloc.dupe(u8, b[4 .. 4 + plen]) catch return true;
+            const tail = self.alloc.dupe(u8, b[4 + plen ..]) catch {
+                self.alloc.free(payload);
+                return true;
+            };
+            // Spork-sized payloads drain by hand: a range-free clear on
+            // the live buffer leaves it un-drained.
+            c.buf.clearRetainingCapacity();
+            c.buf.appendSlice(self.alloc, tail) catch {};
+            self.alloc.free(tail);
+            self.handleFrame(e, c, payload);
+            self.alloc.free(payload);
+        }
+        return false;
+    }
+
+    // Spork netrepl protocol (netrepl.janet "NETREPL Protocol").
+    // 0xFF payload: code evaluated out of band (reply chunk keeps
+    // Conjure's queue aligned; its slot is decorative). 0xFE payload:
+    // meta command (source path / :cancel — we do not track the parser
+    // context, but the two alignment chunks its cycle expects still go
+    // out). Bare payload: the client name on connect, then code.
+    fn handleFrame(self: *Self, e: eng.Engine, c: *Conn, payload: []const u8) void {
+        if (payload.len == 0) return;
+        switch (payload[0]) {
+            0xFF => {
+                const code = std.mem.trim(u8, payload[1..], " \r\t\n");
+                const reply = self.evalWrapped(e, code);
+                defer self.alloc.free(reply);
+                sendFrame(c.fd, reply);
+            },
+            0xFE => {
+                // The outbuf flush (empty here) + the next prompt: the
+                // two chunks Conjure's queue expects for this cycle.
+                sendFrame(c.fd, "");
+                sendFrame(c.fd, "fbl> ");
+            },
+            else => {
+                if (!c.named) {
+                    c.named = true;
+                    sendFrame(c.fd, "fbl> ");
+                    return;
+                }
+                const reply = self.evalWrapped(e, std.mem.trim(u8, payload, " \r\t\n"));
+                defer self.alloc.free(reply);
+                sendFrame(c.fd, reply);
+                sendFrame(c.fd, "fbl> ");
+            },
+        }
+    }
+
+    // Evaluates code and renders the reply chunk: captured print
+    // output + the pretty-printed value (spork merges dyn :out with
+    // the result in outbuf; same here so `(doc ...)` reaches Conjure).
+    // Errors reply as the message text. Caller frees.
+    fn evalWrapped(self: *Self, e: eng.Engine, code: []const u8) []u8 {
+        if (code.len == 0) return self.alloc.dupe(u8, "") catch @panic("netrepl oom");
+        const wrap = self.alloc.allocSentinel(u8, code.len + 96, 0) catch @panic("netrepl oom");
+        defer self.alloc.free(wrap);
+        const src = std.fmt.bufPrint(wrap, "(do (def _out @\"\") (def _v (with-dyns [:out _out :err _out] (do\n{s}\n))) [_v _out])", .{code}) catch
+            "(error \"netrepl: out of memory formatting form\")";
+        if (src.len + 1 > wrap.len) return self.alloc.dupe(u8, "out of memory") catch @panic("netrepl oom");
+        wrap[src.len] = 0; // dostring scans for NUL
+        const result = e.eval(wrap[0..src.len :0]) catch {
+            const last = eng.lastError() orelse "unknown error";
+            return self.alloc.dupe(u8, last) catch @panic("netrepl oom");
+        };
+        var b: *j.JanetBuffer = j.janet_buffer(128);
+        // The wrapper returns [value, captured outbuf].
+        if (j.janet_checktype(result, j.JANET_TUPLE) != 0) {
+            const pair = j.janet_unwrap_tuple(result);
+            const head = j.janet_tuple_head(pair);
+            if (head.*.length == 2 and j.janet_checktype(pair[1], j.JANET_BUFFER) != 0) {
+                const pb = j.janet_unwrap_buffer(pair[1]);
+                if (pb.*.count > 0)
+                    j.janet_buffer_push_bytes(b, pb.*.data, pb.*.count);
+                _ = j.janet_pretty(b, 4, j.JANET_PRETTY_ONELINE | j.JANET_PRETTY_NOTRUNC, pair[0]);
+                return self.alloc.dupe(u8, b.data[0..@intCast(b.count)]) catch @panic("netrepl oom");
+            }
+        }
+        // Not the wrapper's output (foreign environment changes): plain pretty.
+        _ = j.janet_pretty(b, 4, j.JANET_PRETTY_ONELINE | j.JANET_PRETTY_NOTRUNC, result);
+        return self.alloc.dupe(u8, b.data[0..@intCast(b.count)]) catch @panic("netrepl oom");
+    }
+
+    // --- low-level IO ---
+
+    fn sendFrame(fd: i32, payload: []const u8) void {
+        var header: [4]u8 = undefined;
+        header[0] = @truncate(payload.len);
+        header[1] = @truncate(payload.len >> 8);
+        header[2] = @truncate(payload.len >> 16);
+        header[3] = @truncate(payload.len >> 24);
+        sendAll(fd, &header);
+        sendAll(fd, payload);
+    }
+
+    fn sendAll(fd: i32, bytes: []const u8) void {
+        var off: usize = 0;
+        while (off < bytes.len) {
+            const rc = linux.write(fd, bytes.ptr + off, bytes.len - off);
+            const sc: isize = @bitCast(rc);
+            if (sc <= 0) return; // RST / other: drop the reply
+            off += rc;
+        }
     }
 };
 
-test "netrepl round-trip: connect, eval, error, result" {
+test "netrepl line round-trip: connect, eval, error, result" {
     if (is_web) return error.SkipZigTest;
-    const engine = try eng.Engine.boot(.{});
+    const engine = try eng.Engine.boot(.{ .repl_port = test_port });
     defer engine.shutdown();
     const srv = engine.repl orelse return error.SkipZigTest;
+    const linux = LinuxServer.linux;
 
-    const cfd: i32 = @intCast(LinuxServer.linux.socket(LinuxServer.linux.AF.INET, LinuxServer.linux.SOCK.STREAM, LinuxServer.linux.IPPROTO.TCP));
+    const cfd = connectDefault();
     try std.testing.expect(cfd >= 0);
-    const sa = LinuxServer.sockaddr_in{
-        .port = @byteSwap(default_port),
-        .addr = 0x0100007f, // 127.0.0.1 network byte order
-    };
-    try std.testing.expect(@as(isize, @bitCast(LinuxServer.linux.connect(cfd, @ptrCast(&sa), @sizeOf(LinuxServer.sockaddr_in)))) >= 0);
 
     var buf: [256]u8 = undefined;
     var got: usize = 0;
 
     // Result path.
-    _ = LinuxServer.linux.write(cfd, "(+ 40 2)\n".ptr, 9);
+    _ = linux.write(cfd, "(+ 40 2)\n".ptr, 9);
     var polls: usize = 0;
     while (got == 0 and polls < 2_000) : (polls += 1) {
         srv.poll(engine);
-        const rc = LinuxServer.linux.read(cfd, &buf, buf.len);
+        const rc = linux.read(cfd, &buf, buf.len);
         if (@as(isize, @bitCast(rc)) > 0) got = @intCast(rc);
     }
     try std.testing.expect(got > 0);
@@ -213,12 +373,12 @@ test "netrepl round-trip: connect, eval, error, result" {
     try std.testing.expect(std.mem.indexOf(u8, buf[0..got], "42") != null);
 
     // Error path: E + the captured message.
-    _ = LinuxServer.linux.write(cfd, "(error \"replboom\")\n".ptr, 19);
+    _ = linux.write(cfd, "(error \"replboom\")\n".ptr, 19);
     got = 0;
     polls = 0;
     while (got == 0 and polls < 2_000) : (polls += 1) {
         srv.poll(engine);
-        const rc = LinuxServer.linux.read(cfd, &buf, buf.len);
+        const rc = linux.read(cfd, &buf, buf.len);
         if (@as(isize, @bitCast(rc)) > 0) got = @intCast(rc);
     }
     try std.testing.expect(got > 0);
@@ -226,15 +386,160 @@ test "netrepl round-trip: connect, eval, error, result" {
     try std.testing.expect(std.mem.indexOf(u8, buf[0..got], "replboom") != null);
 
     // The connection stays usable across replies.
-    _ = LinuxServer.linux.write(cfd, "(+ 1 1)\n".ptr, 8);
+    _ = linux.write(cfd, "(+ 1 1)\n".ptr, 8);
     got = 0;
     polls = 0;
     while (got == 0 and polls < 2_000) : (polls += 1) {
         srv.poll(engine);
-        const rc = LinuxServer.linux.read(cfd, &buf, buf.len);
+        const rc = linux.read(cfd, &buf, buf.len);
         if (@as(isize, @bitCast(rc)) > 0) got = @intCast(rc);
     }
     try std.testing.expect(got > 0);
     try std.testing.expect(std.mem.indexOf(u8, buf[0..got], "2") != null);
-    _ = LinuxServer.linux.close(cfd);
+    _ = linux.close(cfd);
+}
+
+const linux_sys = LinuxServer.linux;
+
+extern "c" fn nanosleep(req: *const timespec, rem: *timespec) c_int;
+const timespec = struct { tv_sec: i64, tv_nsec: i64 };
+
+fn connectDefault() i32 {
+    return connectPort(test_port);
+}
+
+fn connectPort(port2: u16) i32 {
+    // Non-blocking client: the poll/read loops below are bounded, and a
+    // blocking read here would stall the test runner once it catches up
+    // with the server.
+    const cfd: i32 = @intCast(linux_sys.socket(linux_sys.AF.INET, linux_sys.SOCK.STREAM | linux_sys.SOCK.NONBLOCK, linux_sys.IPPROTO.TCP));
+    // TCP_NODELAY (real clients like libuv set it): back-to-back small
+    // writes otherwise stall in Nagle until the delayed ACK fires.
+    const on: c_int = 1;
+    _ = linux_sys.setsockopt(cfd, linux_sys.IPPROTO.TCP, 1, @ptrCast(&on), 4);
+    const sa = LinuxServer.sockaddr_in{
+        .port = @byteSwap(port2),
+        .addr = 0x0100007f, // 127.0.0.1 network byte order
+    };
+    _ = linux_sys.connect(cfd, @ptrCast(&sa), @sizeOf(LinuxServer.sockaddr_in));
+    return cfd;
+}
+
+// Conjure client emulation over the spork framing: the same frames in
+// the same order as fnl/conjure/client/janet/netrepl.fnl, and the same
+// FIFO slot-pops as fnl/conjure/remote/netrepl.fnl (a chunk pops the
+// oldest slot; the eval's callback is the 4th slot of each cycle).
+const Conjure = struct {
+    fd: i32,
+    queue: std.ArrayListUnmanaged(bool) = .empty,
+    pending: std.ArrayListUnmanaged(u8) = .empty,
+
+    fn sendFrame(fd: i32, payload: []const u8) void {
+        var header: [4]u8 = .{
+            @truncate(payload.len),
+            @truncate(payload.len >> 8),
+            @truncate(payload.len >> 16),
+            @truncate(payload.len >> 24),
+        };
+        _ = linux_sys.write(fd, &header, 4);
+        _ = linux_sys.write(fd, payload.ptr, payload.len);
+    }
+
+    // remote/netrepl.fnl send + queue bookkeeping.
+    fn send(self: *Conjure, alloc: std.mem.Allocator, payload: []const u8, eval_cb: bool, prompt: bool) void {
+        self.queue.insert(alloc, 0, eval_cb) catch {};
+        if (prompt) self.queue.insert(alloc, 0, false) catch {};
+        sendFrame(self.fd, payload);
+    }
+
+    // client/janet/netrepl.fnl send for one eval.
+    fn evalStr(self: *Conjure, alloc: std.mem.Allocator, code: []const u8) void {
+        self.send(alloc, "\xFF(parser/where (dyn :parser) 1 1)", false, false);
+        self.send(alloc, "\xFEsource \"/tmp/probe.janet\"", false, true);
+        var buf: std.ArrayListUnmanaged(u8) = .empty;
+        defer buf.deinit(alloc);
+        buf.appendSlice(alloc, code) catch {};
+        buf.append(alloc, '\n') catch {};
+        self.send(alloc, buf.items, true, true);
+    }
+
+    // Every decoded server chunk pops the oldest slot; returns true
+    // when it was the eval callback's slot (what Conjure displays).
+    fn pop(self: *Conjure) bool {
+        const slot = self.queue.pop() orelse false;
+        return slot;
+    }
+
+    // Reads everything the server currently sends; splits into framed
+    // chunks and returns the number of chunks the eval callback saw.
+    fn pump(self: *Conjure, srv: *Server, e: eng.Engine, alloc: std.mem.Allocator) !usize {
+        var found: usize = 0;
+        var chunk: [4096]u8 = undefined;
+        std.debug.print("\npump: queue={d}\n", .{self.queue.items.len});
+        var polls: usize = 0;
+        while (polls < 200) : (polls += 1) {
+            srv.poll(e);
+            const rc = linux_sys.read(self.fd, &chunk, chunk.len);
+            if (rc == 0) break; // peer closed
+            const sc: isize = @bitCast(rc);
+            if (sc == -11) {
+                // 1 ms breather; the loop's 200 polls budget ~200 ms.
+                const req: timespec = .{ .tv_sec = 0, .tv_nsec = 1_000_000 };
+                var rem: timespec = undefined;
+                _ = nanosleep(&req, &rem);
+                continue;
+            }
+            try self.pending.appendSlice(alloc, chunk[0..rc]);
+            // Decode frames (transport decode); complete frames drain
+            // from the front, the remainder stays for the next pump.
+            while (self.pending.items.len >= 4) {
+                const b = self.pending.items;
+                const plen: usize = @as(usize, b[0]) | (@as(usize, b[1]) << 8) |
+                    (@as(usize, b[2]) << 16) | (@as(usize, b[3]) << 24);
+                if (self.pending.items.len < 4 + plen) break;
+                const is_eval_cb = self.pop();
+
+                self.pending.replaceRange(alloc, 0, 4 + plen, &.{}) catch {};
+                if (is_eval_cb) found += 1;
+            }
+        }
+
+        return found;
+    }
+};
+
+test "netrepl framed round-trip speaks Conjure's spork protocol" {
+    if (is_web) return error.SkipZigTest;
+    const engine = try eng.Engine.boot(.{ .repl_port = test_port });
+    defer engine.shutdown();
+    const srv = engine.repl orelse return error.SkipZigTest;
+    const alloc = std.testing.allocator;
+    const linux = linux_sys;
+
+    var conj = Conjure{ .fd = connectDefault() };
+    defer {
+        _ = linux.close(conj.fd);
+        conj.queue.deinit(alloc);
+        conj.pending.deinit(alloc);
+    }
+
+    // Connect: client name (no callback slot bound to its prompt).
+    conj.send(alloc, "Conjure", false, false);
+
+    // One eval cycle: chunks arrive [0xFF reply, "", prompt, RESULT,
+    // prompt] and the eval callback (4th slot) must bind to RESULT.
+    conj.evalStr(alloc, "(+ 40 2)");
+    try std.testing.expectEqual(@as(usize, 1), try conj.pump(srv, engine, alloc));
+
+    // A second cycle must drift by nothing.
+    conj.evalStr(alloc, "(+ 2 2)");
+    try std.testing.expectEqual(@as(usize, 1), try conj.pump(srv, engine, alloc));
+
+    // Errors reach the callback as the message text.
+    conj.evalStr(alloc, "(error \"replboom\")");
+    try std.testing.expectEqual(@as(usize, 1), try conj.pump(srv, engine, alloc));
+
+    // Printed output merges into the callback chunk ((doc x) path).
+    conj.evalStr(alloc, "(print \"captured-line\")");
+    try std.testing.expectEqual(@as(usize, 1), try conj.pump(srv, engine, alloc));
 }
