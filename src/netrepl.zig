@@ -316,7 +316,14 @@ pub const LinuxServer = struct {
             ") (parser/eof _p)",
             "(def _pe (parser/error _p))",
             "(if _pe (set _last [false (string \"parse error: \" _pe)])",
-            "(while (def _f (parser/produce _p))",
+            "(while (var _f (parser/produce _p))",
+            // Tuning rewrite: a top-level (var sym v) / (def sym v) on an
+            // already-var-bound symbol is rewritten to (set sym v) —
+            // the user retunes the compiled cell the game reads.
+            "(if (and (tuple? _f) (>= (length _f) 3)",
+            "(or (= (get _f 0) (quote def)) (= (get _f 0) (quote var)))",
+            "(symbol? (get _f 1)) (get (get _env (get _f 1)) :ref))",
+            "(set _f (tuple (quote set) (get _f 1) (last _f))))",
             "(def _thunk (compile _f _env \"netrepl\"))",
             "(set _last (if (function? _thunk)",
             "(do (def _fb (fiber/new _thunk :e)) (fiber/setenv _fb _env)",
@@ -641,4 +648,11 @@ test "netrepl framed round-trip speaks Conjure's spork protocol" {
     conj.evalStr(alloc, "rp-speed");
     try std.testing.expectEqual(@as(usize, 1), try conj.pump(srv, engine, alloc));
     try std.testing.expectEqualStrings("30", conj.last_cb.items);
+    // A REPL (var sym v) on an existing var retunes it too (def/var
+    // both rewrite to set against the var's :ref cell).
+    conj.evalStr(alloc, "(var rp-speed 12)");
+    try std.testing.expectEqual(@as(usize, 1), try conj.pump(srv, engine, alloc));
+    conj.evalStr(alloc, "rp-speed");
+    try std.testing.expectEqual(@as(usize, 1), try conj.pump(srv, engine, alloc));
+    try std.testing.expectEqualStrings("12", conj.last_cb.items);
 }
