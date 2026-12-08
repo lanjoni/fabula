@@ -2438,3 +2438,9 @@ Agents read this first; the latest entry is the current truth.
   tuning"): tunables are (var ...) retuned with (set ...), or grouped
   @{...} tables retuned with (put ...). Docs-only change; gates rerun
   not needed (no code), fmt not applicable.
+- Docs amendment (user call): user-facing docs (README, scripting,
+  roadmap) no longer name any particular editor client — they describe
+  the underlying layers: the engine netrepl server speaking the spork
+  netrepl protocol, connectable by any spork-netrepl client (spork's
+  own client is the usage example); journal history above keeps the
+  original session wording.

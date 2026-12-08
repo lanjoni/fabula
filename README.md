@@ -56,26 +56,27 @@ Third-party code lives vendored and pinned under `vendor/`.
 
 ## NetREPL (dev builds; native)
 
-Engine dev builds run a small netrepl server the editor connects to.
-Conjure + nvim talks to it directly, zero config: open a `.janet` file
-and `:ConjureConnect` (or `<localleader>cc`) — both Fabula and Conjure
-default to `127.0.0.1:9365`. Evaluate forms as usual and watch the
-engine live:
+Engine dev builds start a small netrepl server inside the running
+game. It speaks the spork netrepl wire protocol, and any
+spork-netrepl editor client connects to it with zero config:
+both the server and spork's client default to `127.0.0.1:9365`.
+Live session against a running game:
 
 ```sh
 tools/zig/zig build run-input-demo &   # any host-run game exposes this
+
+# client side, any spork netrepl client:
+janet -e '(import spork/netrepl) (netrepl/client "127.0.0.1" 9365)'
+# => eval (fbl.render/stats)
+# => {:fps 60 :draw-calls 2 :triangles 28384 :meshes 2}
 ```
 
-```vim
-:ConjureConnect
-:ConjureEval (fbl.render/stats)
-" => {:fps 60 :draw-calls 2 :triangles 28384 :meshes 2}
-:ConjureEval (fbl.ent/get-pos 1)         " entity queries
-:ConjureEval (fbl.camera/pos)            " live tuning state
-```
+The same wire is what spork-based editor netrepl clients use, so
+form evaluation, result display and error reporting work as with
+any Janet REPL in the editor.
 
 `print` output from an eval merges into its result, so `(doc
-fbl.render/gen-mesh!)` and friends read fine in the Conjure log.
+fbl.render/gen-mesh!)` and friends read fine in the client window.
 
 Retuning note:
 - From the REPL, `(set speed 8)`, `(def speed 8)` and
@@ -85,11 +86,11 @@ Retuning note:
   `(var ...)`; grouped tunables in `@{...}` tables + `put` work as
   well.
 
-- `FABULA_REPL_PORT=<n>` — rebinding port (default 9365, the
-  spork/Conjure client default; `:ConjureConnect <port>` overrides)
+- `FABULA_REPL_PORT=<n>` — rebinding port (default 9365, the spork
+  netrepl default)
 - `FABULA_REPL=0` — run without the server
 - `zig build -Dnetrepl=false` — compile the server code out entirely
   (what shipped games do; the Phase 6 game template defaults to this)
 - netcat works too (line protocol): one line of Janet in, one line out —
-  `= <printed result>` or `E <error>`; the Conjure/spork wire protocol
+  `= <printed result>` or `E <error>`; the spork netrepl framing
   (length-prefixed frames) is auto-detected per connection

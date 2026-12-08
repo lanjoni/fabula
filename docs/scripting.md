@@ -63,8 +63,9 @@ find raw key codes in gameplay code, move them to the input config.
 
 ## Live tuning (netrepl)
 
-Values the game reads every frame can be retuned live from Conjure
-(`:ConjureConnect`), with one Janet rule to respect:
+Values the game reads every frame can be retuned live from a
+connected netrepl client (the server speaks the spork netrepl
+protocol), with one Janet rule to respect:
 
 - Declare tunables as `(var speed 10)` in the script and retune with
   `(set speed 8)` — `set` mutates the cell already-compiled code reads.

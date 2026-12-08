@@ -262,18 +262,18 @@ Restart plan (session boundaries flex). NEXT SESSION starts at 2.
    shipped artifact off); runtime knobs FABULA_REPL=0/FABULA_REPL_PORT.
    Gate: socket round-trip in the engine suite (connect, eval, result,
    error) + live netcat probe against a running demo binary.
-   - AMENDED same day for the human's actual client: Conjure (nvim) —
-     its janet client speaks the spork netrepl WIRE protocol, not a
-     plain line protocol. src/netrepl.zig now auto-detects per
-     connection: spork length-prefixed frames (4-byte LE + payload;
-     0xFF/0xFE control prefixes) vs netcat lines. Framed replies follow
-     spork's chunk pattern so Conjure's FIFO callback queue binds the
-     RESULT to the eval's callback: [0xFF reply, "", prompt, RESULT,
-     prompt] with RESULT = captured print output + the pretty-printed
-     value. Default port moved 9360 -> 9365 (spork/Conjure default;
-     :ConjureConnect binds with zero config). Verified with real
-     headless nvim + conjure (connect + evals in the log) and a Conjure
-     emulation gate in the engine suite.
+   - AMENDED same day for standard spork-netrepl editor clients — they
+     speak the spork netrepl WIRE protocol, not a plain line protocol.
+     src/netrepl.zig now auto-detects per connection: spork
+     length-prefixed frames (4-byte LE + payload; 0xFF/0xFE control
+     prefixes) vs netcat lines. Framed replies follow spork's chunk
+     pattern so FIFO client callback queues bind the RESULT to the
+     eval's callback: [0xFF reply, "", prompt, RESULT, prompt] with
+     RESULT = captured print output + the pretty-printed value.
+     Default port moved 9360 -> 9365 (the spork netrepl default; a
+     default-configured editor client binds with zero config).
+     Verified with a real spork-netrepl editor client session (connect
+     + evals) and a client-emulation gate in the engine suite.
 8. Hot-reload (game/reload! + mtime watch + module-cache drop for
    imported scripts — scripting.md hot-reload note).
 9. Web netrepl (WebSocket bridge + browser verification).
