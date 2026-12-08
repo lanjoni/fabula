@@ -278,9 +278,22 @@ from `:update`/`:create` freely). Colors are `[r g b]` 0–255 tuples or
   (hot-reload); the environment survives
 - The engine owns the fixed-timestep loop (accumulator, catch-up cap,
   skip-while-hidden); scripts never step physics themselves
-- Hot-reload also triggers on file change of engine-loaded scripts;
-  re-evaluation happens in the same env (re-definitions replace; make
-  top-level registrations idempotent — docs/scripting.md)
+- Hot-reload applies at the start of the next frame (never re-enters
+  mid-frame): the game script modules under the scripts root drop
+  from Janet's module cache, active scenes run :destroy and the
+  registration graph clears, then the engine-loaded main
+  re-evaluates in the same env (re-definitions replace; the fresh
+  register! rebinds the new closures). Entities come back through
+  the re-created scenes. Top-level defs from other sources, dyn
+  bindings and engine states survive — agent fill flagged for veto,
+  amended right along with the code
+- The mtime watch (native builds netrepl-enabled only; the
+  reload! cfun stays everywhere) polls the engine-loaded scripts
+  (main + module-cache entries under the scripts root) and reloads
+  on change. A broken edit fails that frame's reload (error logged,
+  sticky `hot-reload failed: <message>` line on the window until the
+  next successful reload; the window keeps running); fixing the file
+  reloads cleanly
 
 ## fbl.level/ — Crocotile integration (Phase 5)
 

@@ -17,7 +17,7 @@
    :button->action {1 :fire}
    :axis-index->action {5 :fire}})
 
-(var speed 8)
+(var speed 18)
 (def shot-speed 10)
 (def shot-life 1.5)
 (def shot-gravity 6)

@@ -1,0 +1,1 @@
+(defn value [] 1)
