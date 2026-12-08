@@ -292,7 +292,7 @@ Restart plan (session boundaries flex). NEXT SESSION starts at 2.
     health in ent/data, impulse knockback) and score (HUD). Their
     known gaps (text/HUD surface, sensor/trigger overlap) get a mini
     tuning round when they are reached.
-11. Agent-refactor (flagged by the item-6 review, 2026-12-08; the
+11. [x] Agent-refactor (flagged by the item-6 review, 2026-12-08; the
     agent does it, the human reviews): ALL TAGGED-TUPLE data shapes
     in the cfun surface go map-first — the human rejects
     tuple-as-variant encodings, not just gen-mesh!'s spec. Known
@@ -307,6 +307,11 @@ Restart plan (session boundaries flex). NEXT SESSION starts at 2.
     nav-physics shape props). Number tuples (`[x y z]` positions,
     `[x y z w]` rotations, `[r g b]` colors) stay tuples — the
     protocol's transform-data rule; only VARIANT encodings change.
+    DONE the same day (details in docs/journal.md): gen-mesh! spec
+    and body-add! :shape are maps (:kind + :size), parsers/call
+    sites/protocol entries/stubs amended, tuple form throws, and the
+    same session stripped phase/session jargon from code and scripts
+    per the standing comment policy (docs/** untouched).
 
 The earlier attempt's engine-side learnings stay in journal.md history
 (Janet keyword-call dispatch, fixed-timestep accumulator design, host
