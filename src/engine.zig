@@ -32,6 +32,7 @@ pub const render_shadow = @import("render_shadow.zig");
 pub const physics = @import("physics.zig");
 pub const nav = @import("nav.zig");
 pub const netrepl = @import("netrepl.zig");
+pub const reload = @import("reload.zig");
 // Build feature switches (native build.zig sets both on; the wasm
 // script compiles script-only bundles with phys/nav off so those
 // bundles stay jolt/zrecast archive-free).
@@ -75,6 +76,12 @@ pub const BootOpts = struct {
     // rebind it per run.
     repl: bool = true,
     repl_port: u16 = netrepl.default_port,
+    // Game script root passed by hosts that want hot-reload: the
+    // fbl.game/reload! cfun binds, and (native) an mtime watch covers
+    // the engine-loaded scripts under this root. main defaults to
+    // <root>/main.janet, the same rule the host harness applies.
+    scripts: ?[]const u8 = null,
+    main: ?[]const u8 = null,
 };
 
 pub const Engine = struct {
@@ -97,6 +104,8 @@ pub const Engine = struct {
     // roadmap step 9). Null unless the build carries the feature and
     // the boot opts enable it.
     repl: ?*netrepl.Server = null,
+    // Hot-reload state; null when the host passes no scripts root.
+    reload: ?*reload.State = null,
 
     pub fn boot(opts: BootOpts) Error!Engine {
         if (c.janet_init() != 0) return error.JanetInitFailed;
@@ -158,6 +167,22 @@ pub const Engine = struct {
             out_nav = null;
         }
         try render_assets_api.register(env, ra);
+        var out_reload: ?*reload.State = null;
+        if (opts.scripts) |root| {
+            const rld = fbl.allocator.create(reload.State) catch return error.OutOfMemory;
+            errdefer fbl.allocator.destroy(rld);
+            var default_main_buf: [1024]u8 = undefined;
+            const main_path = std.fmt.bufPrint(
+                &default_main_buf,
+                "{s}/main.janet",
+                .{root},
+            ) catch return error.OutOfMemory;
+            try rld.init(fbl.allocator, root, main_path);
+            out_reload = rld;
+        }
+        // Binds with or without a state (null state: reload! panics at
+        // call time), so the editor stubs advertise the surface.
+        try reload.register(env, out_reload);
         var out_repl: ?*netrepl.Server = null;
         if (comptime features.netrepl) {
             if (opts.repl) {
@@ -174,7 +199,7 @@ pub const Engine = struct {
                 }
             }
         }
-        const out = Engine{ .env = env, .input = st, .render = rs, .scene = sc, .draw = dq, .game = gm, .cam = cm, .ent = en, .assets = ra, .lights = lg, .phys = out_phys, .nav = out_nav, .repl = out_repl };
+        const out = Engine{ .env = env, .input = st, .render = rs, .scene = sc, .draw = dq, .game = gm, .cam = cm, .ent = en, .assets = ra, .lights = lg, .phys = out_phys, .nav = out_nav, .repl = out_repl, .reload = out_reload };
         return out;
     }
 
@@ -230,6 +255,13 @@ pub const Engine = struct {
                 fbl.allocator.destroy(srv);
             }
         }
+        // Hot-reload state; freed after the scene teardown that may
+        // still read its paths.
+        if (self.reload) |rld| {
+            reload.clearRegistered(rld);
+            rld.deinit();
+            fbl.allocator.destroy(rld);
+        }
         c.janet_deinit();
     }
 
@@ -245,6 +277,10 @@ pub const Engine = struct {
         if (comptime features.netrepl) {
             if (self.repl) |srv| srv.poll(self);
         }
+        // Hot reload applies at the same boundary (a reload! from a
+        // script update schedules it for the next frame; the mtime
+        // watcher applies its detections here too).
+        if (self.reload) |rld| try rld.tick(self);
         try self.game.tick(self.game.frame, dt_raw);
         try self.scene.step(self.game.frame, dt_raw);
         if (comptime features.phys) {
@@ -278,7 +314,9 @@ pub const Engine = struct {
         const zpath = std.fmt.bufPrintZ(&pbuf, "{s}", .{path}) catch return error.OutOfMemory;
         var out: c.Janet = undefined;
         if (c.janet_dostring(self.env, text, zpath.ptr, &out) != 0) {
-            fbl.logError(path, out);
+            // captureEvalError logs AND keeps the message: the harness
+            // draws the last reload failure on screen (hot-reload hint).
+            captureEvalError(path, out);
             return error.EvalFailed;
         }
         return out;
@@ -616,4 +654,117 @@ test "Phase 4 step 6 gate: shadow-boxes port spawns gen-mesh geometry" {
 
 fn zero() i32 {
     return 0;
+}
+// --- Phase 4 step 8: hot reload ---
+
+// Test-only wall-clock breather (netrepl's pattern: two file states
+// must differ in st_mtim); std.Thread.sleep is gone in this Zig.
+const SleepTimespec = extern struct { sec: i64, nsec: i64 };
+extern "c" fn nanosleep(req: *const SleepTimespec, rem: ?*SleepTimespec) c_int;
+fn testSleep(ms: u64) void {
+    _ = nanosleep(&.{ .sec = @intCast(ms / 1000), .nsec = @intCast((ms % 1000) * std.time.ns_per_ms) }, null);
+}
+const reload_sleep_ms = 40;
+
+test "Phase 4 step 8 gate: reload! drops the module cache and re-registers scenes" {
+    const engine = try Engine.boot(.{ .repl = false, .scripts = "assets/test/reload/scripts" });
+    defer engine.shutdown();
+    // The host harness's module path insert, mirrored for the suite.
+    _ = try engine.eval("(array/insert module/paths 0 [\"assets/test/reload/scripts/:all:.janet\" :source nil])");
+    _ = try engine.eval("(spit \"assets/test/reload/scripts/dep.janet\" \"(defn value [] 1)\")");
+    _ = try engine.evalFile("assets/test/reload/scripts/main.janet");
+    var i: usize = 0;
+    while (i < 2) : (i += 1) try engine.runFrame(1.0 / 60.0);
+    // Scene :world is registered and drew its text through dep/value 1.
+    try std.testing.expectEqual(@as(usize, 1), engine.scene.active.items.len);
+    try std.testing.expect(engine.draw.items.items.len >= 1);
+    try std.testing.expectEqual(true, try engine.evalBoolean("(= (dep/value) 1)"));
+
+    // A def from a separate eval survives the reload (env survives).
+    _ = try engine.eval("(def outside 7)");
+
+    // Script edits the module and asks for the reload mid-frame.
+    _ = try engine.eval(
+        "(spit \"assets/test/reload/scripts/dep.janet\" \"(defn value [] 2)\")",
+    );
+    _ = try engine.eval("(fbl.game/reload!)");
+    // Deferred: nothing moved until the next frame applies it.
+    try std.testing.expectEqual(true, try engine.evalBoolean("(= (dep/value) 1)"));
+    try engine.runFrame(1.0 / 60.0);
+
+    // The module cache dropped: a fresh import re-evaluated file.
+    try std.testing.expectEqual(true, try engine.evalBoolean("(= (dep/value) 2)"));
+    // The scene rebound: :world re-registered + re-created, drawing
+    // through the new module value.
+    try std.testing.expectEqual(@as(usize, 1), engine.scene.active.items.len);
+    try std.testing.expect(engine.draw.items.items.len >= 1);
+    // The environment survived.
+    try std.testing.expectEqual(@as(c_int, 7), c.janet_unwrap_integer(try engine.eval("outside")));
+    // And the engine keeps running frames afterwards.
+    try engine.runFrame(1.0 / 60.0);
+    // Leave the fixture file at its committed content.
+    _ = try engine.eval("(spit \"assets/test/reload/scripts/dep.janet\" \"(defn value [] 1)\")");
+}
+
+test "Phase 4 step 8 gate: the mtime watch re-evaluates changed scripts" {
+    const engine = try Engine.boot(.{ .repl = false, .scripts = "assets/test/reload/scripts" });
+    defer engine.shutdown();
+    const rld = engine.reload.?;
+    rld.poll_every = 1;
+    _ = try engine.eval("(array/insert module/paths 0 [\"assets/test/reload/scripts/:all:.janet\" :source nil])");
+    _ = try engine.eval("(spit \"assets/test/reload/scripts/dep.janet\" \"(defn value [] 1)\")");
+    _ = try engine.evalFile("assets/test/reload/scripts/main.janet");
+    // First poll builds the watch list (main + the dep module).
+    try engine.runFrame(1.0 / 60.0);
+    try std.testing.expect(rld.watch_built);
+    try std.testing.expect(rld.watched.items.len == 2);
+
+    // File change on disk, no reload! call: the watcher schedules it.
+    testSleep(reload_sleep_ms);
+    _ = try engine.eval("(spit \"assets/test/reload/scripts/dep.janet\" \"(defn value [] 3)\")");
+    try engine.runFrame(1.0 / 60.0);
+    try std.testing.expectEqual(true, try engine.evalBoolean("(= (dep/value) 3)"));
+
+    // A second frame with no further change does not reload again
+    // (module values and scene registration stay stable).
+    try engine.runFrame(1.0 / 60.0);
+    try std.testing.expectEqual(true, try engine.evalBoolean("(= (dep/value) 3)"));
+    // Leave the fixture file at its committed content.
+    _ = try engine.eval("(spit \"assets/test/reload/scripts/dep.janet\" \"(defn value [] 1)\")");
+}
+
+test "reload! without a scripts root fails as an eval error" {
+    const engine = try Engine.boot(.{});
+    defer engine.shutdown();
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.game/reload!)"));
+}
+
+test "Phase 4 step 8 gate: the reload failure message is sticky and heals" {
+    const engine = try Engine.boot(.{ .repl = false, .scripts = "assets/test/reload/scripts" });
+    defer engine.shutdown();
+    _ = try engine.eval("(array/insert module/paths 0 [\"assets/test/reload/scripts/:all:.janet\" :source nil])");
+    // Keep the committed main content for the heal step.
+    _ = try engine.eval("(def orig-main (slurp \"assets/test/reload/scripts/main.janet\"))");
+    _ = try engine.evalFile("assets/test/reload/scripts/main.janet");
+    const rld = engine.reload.?;
+    rld.poll_every = 1;
+    try engine.runFrame(1.0 / 60.0); // watch list built, everything healthy
+    try std.testing.expect(rld.failMsg() == null);
+
+    // A broken save applies on the next frame and fails that frame.
+    _ = try engine.eval(
+        "(spit \"assets/test/reload/scripts/main.janet\" (string orig-main \"\\n(error \\\"reload-hint-probe\\\")\"))",
+    );
+    try std.testing.expectError(error.EvalFailed, engine.runFrame(1.0 / 60.0));
+    const msg = rld.failMsg().?;
+    try std.testing.expect(std.mem.indexOf(u8, msg, "reload-hint-probe") != null);
+    // Sticky: later healthy frames keep showing it (a blank scene runs
+    // no failing callbacks, so a per-frame hint would vanish).
+    try engine.runFrame(1.0 / 60.0);
+    try std.testing.expect(rld.failMsg() != null);
+
+    // Fixing the file reloads cleanly and clears the message.
+    _ = try engine.eval("(spit \"assets/test/reload/scripts/main.janet\" orig-main)");
+    try engine.runFrame(1.0 / 60.0);
+    try std.testing.expect(rld.failMsg() == null);
 }

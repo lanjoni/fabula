@@ -274,8 +274,10 @@ Restart plan (session boundaries flex). NEXT SESSION starts at 2.
      default-configured editor client binds with zero config).
      Verified with a real spork-netrepl editor client session (connect
      + evals) and a client-emulation gate in the engine suite.
-8. Hot-reload (game/reload! + mtime watch + module-cache drop for
-   imported scripts — scripting.md hot-reload note).
+8. [x] Hot-reload (2026-12-08; details in docs/journal.md): fbl.game/
+   reload! + mtime watch + module-cache drop; scene teardown + fresh
+   register! makes re-definitions bind in the running game; watcher
+   rides -Dnetrepl (game releases strip both), cfun stays everywhere.
 9. Web netrepl (WebSocket bridge + browser verification).
 10. Proof targets from the protocol day: combat (sensors/triggers,
     health in ent/data, impulse knockback) and score (HUD). Their

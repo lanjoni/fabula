@@ -174,6 +174,29 @@ pub const State = struct {
         }
     }
 
+    // Hot-reload teardown (src/reload.zig): active scenes run :destroy
+    // in stack order, then everything resets so the re-evaluated main
+    // re-registers with the fresh definitions. A pending transition is
+    // dropped (its keys refer to cleared registrations; main re-queues
+    // its own switch). First destroy error propagates, matching the
+    // switch path.
+    pub fn reset(self: *State) fbl.Error!void {
+        for (self.active.items) |k| try self.call0(k, "destroy");
+        self.active.clearRetainingCapacity();
+        self.factors.clearRetainingCapacity();
+        self.pending = null;
+        self.indices.clearRetainingCapacity();
+        for (self.key_names.items) |n| self.allocator.free(n);
+        self.key_names.clearRetainingCapacity();
+        for (self.dep_names.items) |ds| {
+            for (ds) |dep| self.allocator.free(dep);
+            self.allocator.free(ds);
+        }
+        self.dep_names.clearRetainingCapacity();
+        for (self.defs.items) |d| _ = j.janet_gcunroot(d);
+        self.defs.clearRetainingCapacity();
+    }
+
     fn activate(self: *State, k: Key) fbl.Error!void {
         try self.call0(k, "preload");
         try self.call0(k, "create");

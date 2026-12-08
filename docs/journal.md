@@ -2444,3 +2444,99 @@ Agents read this first; the latest entry is the current truth.
   netrepl protocol, connectable by any spork-netrepl client (spork's
   own client is the usage example); journal history above keeps the
   original session wording.
+- Phase 4 step 8 (2026-12-08) — hot-reload.
+  - Ground truth won by probes before design (the scripting.md note
+    said "module cache" without saying WHERE it is): Janet 1.43's
+    cache is the `module/cache` env binding (boot.janet; the
+    `(dyn *module-cache* module/cache)` default falls back to it, and
+    the plain `dyn` is nil in this engine), keyed by canonical script
+    paths. Engine probes proved the stale-copy behavior directly:
+    rewrite `mod.janet`, `(import mod :as k2)` still binds the OLD
+    values. Also verified there: `os/mtime`/`os/stat` DO NOT exist in
+    Janet 1.43 (no stat at all), so the watcher stats through a libc
+    seam; dyns persist across engine evals (the `(setdyn ...)` guard
+    pattern is real); defs from a separate eval survive a main
+    re-evaluation (env survival is real).
+  - `src/reload.zig`: `fbl.game/reload!` (sets a pending flag, applied
+    at the NEXT runFrame start — same boundary as the netrepl poll, so
+    a script update's reload! call never re-enters mid-frame) + the
+    reload op + the mtime watcher.
+  - Reload op: (1) drop `module/cache` entries whose key starts with
+    the scripts root (game modules only; the `fbl/<ns>` stubs and
+    system modules stay cached), (2) `scene_api.reset()` — active
+    scenes run :destroy in stack order, pending transition dropped,
+    factors/registrations cleared so (3) the re-evaluated main's
+    `register!`/`switch!` commit the FRESH closures. Without the scene
+    teardown the re-registration would throw "already registered" and
+    the running scene would keep the old functions forever — the
+    reset is what makes "re-definitions replace" true in a running
+    game (agent decision flagged for veto in protocol.md game/).
+    Entities return through the re-created scenes' :create. Engine
+    failure semantics: a broken edit fails that one reload with the
+    error logged (harness red-hint frame) and the window keeps
+    running; fixing the file reloads cleanly (live-verified both
+    halves with an `(error ...)` append).
+  - Watcher: main + module-cache entries under the scripts root
+    (rebuilt after every reload, so newly imported modules join the
+    watched set), stat every 30 frames (~0.5 s), mtime change ->
+    pending -> the same reload path. Native only, and it RIDES
+    features.netrepl: `-Dnetrepl=false` (game releases) strips the
+    server AND the watcher together; the reload! cfun itself binds
+    always (it panics without a scripts root) so the regenerated
+    editor stubs advertise the surface uniformly. wasm: the comptime
+    gate removes the stat seam and the watcher entirely (the glibc
+    struct stat is only analyzed under the gate).
+  - Harness wiring: Engine.boot gained `.scripts`/`.main`; host.run
+    passes both. Engine tests: reload! path (cache drop proven by the
+    dep/value flip 1->2, scene rebind proven by the re-created :world,
+    env survival proven by a def from a separate eval), watcher path
+    (poll_every=1, file change with NO reload! call reloads, a second
+    quiet frame does not), no-root panic. Fixture scripts committed
+    under assets/test/reload/scripts (main that imports dep and
+    registers one scene; dep flips its value per edit; tests restore
+    the committed content).
+  - Docs: protocol.md game/ entry amended (reload semantics + watch,
+    flagged for veto), scripting.md gained a Hot reload section
+    (module-cache drop, what survives, state-reset rule, broken-edit
+    rule, netrepl workflow), stubs regenerated (fbl.game/reload!).
+  - Probes worth keeping: module bindings in a module env are
+    SYMBOLS, not keywords — a `(get (require "fbl/game") :reload!)`
+    lookup silently returns nil and wasted a debug cycle; use
+    `(get ... 'reload!)`. Janet top-level forms compile one at a
+    time, so `(do (import mod :as k) (k/v))` fails compile-time
+    (k/v isn't in the env yet) while the same two forms on separate
+    lines work — mirrors how scripts import at file scope.
+  - Live gates: fabula-input-demo over the real wire — (fbl.game/
+    frame) counting, (fbl.game/reload!) -> nil -> next frame applies,
+    frames + input bindings + stats all healthy after reload, console
+    shows ZERO script errors; broken-edit round (append (error ...)
+    to main): the watcher's reload fails with the console error line,
+    frames keep advancing, restored file reloads cleanly.
+  - Gates: zig build test 90/90, fmt clean, scripts/check green
+    (tests + ReleaseSafe native + all 10 wasm bundles + web-guard;
+    the link-time "unexpected LLD stderr" warnings predate this
+    session, verified by a stash A/B).
+- Same-day follow-up (user ask: "should we add an error message on
+  screen when script goes banana?") — sticky reload-failure hint.
+  - The one-frame red hint had a hole: while broken, no LATER frame
+    fails (no active scene runs callbacks), so the window went blank
+    with no on-screen explanation after the failing frame. The
+    message now persists: reload.State carries the last failure
+    (engine.lastError through the new evalFile capture; a
+    scene-callback failure falls back to a plain line), cleared by
+    the next applied reload that succeeds.
+  - Harness draws `hot-reload failed: <message>` in red below the
+    transient script-error hint. Engine.evalFile now captures via
+    captureEvalError (log + lastError) so the hint is the same text
+    the console gets.
+  - Verified: engine gate test (break main -> failing frame + sticky
+    message naming the probe error -> healthy frames keep it ->
+    healed reload clears it), live demo round: broken save logs the
+    parse error, window shows the sticky line, fixed save recovers
+    with no further console errors. scripts/check green (91 tests).
+- Same-day policy note (user question: shared game code across
+  projects): one scripts root per game. Imports resolving outside the
+  root (engine-owned scripts/lib, jpm-installed libs) run fine and
+  stay outside the reload boundary by design; `../` cross-project
+  imports are NOT a supported practice (docs/scripting.md Modules
+  section now says so).

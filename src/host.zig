@@ -797,6 +797,18 @@ fn frameOnce(h: *Harness) void {
         rl.DrawText("script error this frame (see console)", 10, opts.height - 30, 18, rl.RED);
     }
 
+    // Sticky hot-reload failure hint: while broken there are no failing
+    // frames afterwards (no active scene), so the message persists
+    // until the next successful reload clears it.
+    if (e.reload) |rld| {
+        if (rld.failMsg()) |msg| {
+            var hint_buf: [640]u8 = undefined;
+            const hint = std.fmt.bufPrintZ(&hint_buf, "hot-reload failed: {s}", .{msg}) catch
+                "hot-reload failed (see console)";
+            rl.DrawText(hint.ptr, 10, opts.height - 52, 16, rl.RED);
+        }
+    }
+
     e.draw.clear();
     e.render.endFrame(@intCast(@max(0, rl.GetFPS())));
 
@@ -805,10 +817,14 @@ fn frameOnce(h: *Harness) void {
 }
 
 pub fn run(opts: Opts) !void {
+    var mbuf: [1024]u8 = undefined;
+    const main_path = opts.main orelse (std.fmt.bufPrint(&mbuf, "{s}/main.janet", .{opts.scripts}) catch return error.OutOfMemory);
     const e = try eng.Engine.boot(.{
         .fbl_lib = opts.fbl_lib,
         .repl = replEnabled(),
         .repl_port = replPort(),
+        .scripts = opts.scripts,
+        .main = main_path,
     });
     e.cam.orbit = eng.camera.Orbit{ .dist = opts.camera_dist };
 
@@ -832,15 +848,14 @@ pub fn run(opts: Opts) !void {
 
     if (opts.setup) |setup| try setup(@constCast(&e));
 
-    // Imports resolve under the game's script root; main defaults there.
+    // Imports resolve under the game's script root; main is already
+    // computed above (the engine's reload state re-evaluates it).
     var pbuf: [1024]u8 = undefined;
     const path_insert = std.fmt.bufPrintZ(&pbuf, "(array/insert module/paths 0 [\"{s}/:all:.janet\" :source nil])", .{opts.scripts}) catch return error.OutOfMemory;
     _ = try e.eval(path_insert);
-    var mbuf: [1024]u8 = undefined;
-    const main = opts.main orelse (std.fmt.bufPrint(&mbuf, "{s}/main.janet", .{opts.scripts}) catch return error.OutOfMemory);
     // Script errors print their value through the engine's eval path and
     // surface here as an error — never as a crash.
-    _ = try e.evalFile(main);
+    _ = try e.evalFile(main_path);
 
     // Per-run state shared by the frame body. On web this lives on the
     // heap for the page's lifetime: the rAF main loop never returns from

@@ -103,13 +103,56 @@ magic path — modules resolve under that root and main defaults to
 - `(import ai/goblin)` loads `<scripts>/ai/goblin.janet` — the module
   path template `<scripts>/:all:.janet` is installed from the host's
   `.scripts` root (relative to the process cwd).
+- One scripts root per game: keep every `import` under it. Modules
+  resolving outside the root run fine but sit outside the reload
+  boundary (not file-watched, not dropped by a reload) — that class
+  is for engine-owned and vendor-installed scripts, not for sharing
+  game code across projects. Don't reach outside with `../` paths.
 - A module evaluates once per run — later imports hit the cache. A
   module-level `(var state @())` is a singleton shared game-wide; its
   top-level defs are its surface, reached as `goblin/update!`.
 - One module evaluates once; keep side effects (engine calls) out of
   module load except for the main's scene registration, or the reload
   story gets murky.
-- Hot-reload note: the engine re-evaluates evalFile-tracked scripts,
-  but imported modules stay in the module cache. When games need live
-  reload of imported modules, the reload path must drop the module
-  cache too — that lands with the hot-reload session, not before.
+
+## Hot reload
+
+The engine re-evaluates the engine-loaded scripts without restarting
+the game (docs/protocol.md game/):
+
+- `(fbl.game/reload!)` schedules a reload, applied at the start of
+  the next frame. Native builds also reload automatically (every
+  ~0.5 s) when a script file changes; the watcher covers main and
+  every module imported under the scripts root at boot or after the
+  last reload.
+- A reload drops the game script modules from Janet's module cache
+  (the `fbl/<ns>` stubs and system modules stay cached), tears the
+  scene graph down (active scenes run `:destroy`, entities clean up
+  through the origin/destroy conventions), then re-evaluates main in
+  the same environment. The fresh `register!`/`switch!` calls bind
+  the new closures, so edited behavior is live immediately.
+- The environment survives: top-level defs from other sources, dyn
+  bindings (netrepl `(setdyn ...)` values) and engine states (netrepl
+  server, asset store, live-tuned fbl cfuns) all stay.
+- Script-module state resets: main re-creating `(var speed 8)`
+  replaces the binding, so netrepl-tuned var values are lost — reload
+  re-evaluation is a restart of the data main owns. Engine states
+  (entities, physics bodies, mesh handles) survive unless the script's
+  own `:destroy` cleans them.
+- Keep side effects out of module load (nothing re-runs module bodies
+  except after a cache drop; make each behavior a named defn instead).
+- A broken edit fails the reload with the error logged and a sticky
+  red `hot-reload failed: <message>` line on the window (the harness
+  draws it until the next successful reload clears it); the game
+  keeps running on the old definitions. Fixing the file reloads
+  cleanly.
+- The watcher ships with netrepl: game-release builds
+  (`-Dnetrepl=false`) carry neither the netrepl server nor the
+  watcher. The `(fbl.game/reload!)` cfun stays everywhere (a game can
+  bind it to an in-game reload button); on web its re-evaluation
+  reads the baked script FS.
+
+Workflow (netrepl client connected): save the file — the native
+watcher applies it within about half a second; over the wire call
+`(fbl.game/reload!)` instead. Tune the reloaded behavior with var/set
+or `(setdyn ...)` values from the client.
