@@ -2269,3 +2269,15 @@ Agents read this first; the latest entry is the current truth.
   protocol render/ entry + veto flags, regenerated editor stubs, and
   the shadowmap/shadow-boxes scripts' cube-spec call sites; the
   engine-side GenSpec (host-hook data) survives any spec-shape change.
+
+- Post-item-6 flag, widened (user, 2026-12-08): not just gen-mesh!'s
+  spec — ALL tagged-tuple data shapes in the cfun surface go map-first
+  in the human's refactor (roadmap step 11). The audit so far finds
+  two: gen-mesh! spec (agent fill) and fbl.phys/body-add!'s :shape
+  prop ([:box hx hy hz] — signed-off protocol-day text, human's call).
+  Number tuples for transforms/colors stay tuples per the protocol
+  design rule; only variant encodings change. Scope: the shape/spec
+  parsers (render_assets_api genSpecOf, phys_api shape parse), the
+  protocol render/ + phys/ entries with veto flags, regenerated
+  editor stubs, and the port call sites (physics-shapes, nav-physics,
+  shadowmap, shadow-boxes).

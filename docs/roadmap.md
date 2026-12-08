@@ -261,16 +261,21 @@ Restart plan (session boundaries flex). NEXT SESSION starts at 2.
     health in ent/data, impulse knockback) and score (HUD). Their
     known gaps (text/HUD surface, sensor/trigger overlap) get a mini
     tuning round when they are reached.
-11. Human-refactor (flagged by the item-6 review, 2026-12-08): the
-    gen-mesh! spec is a tagged tuple `[:cube w h d]` — non-idiomatic
-    for the human. Reshape it map-first (e.g. `{:kind :cube :size
-    [...]}` or per-kind keys; the human picks the shape) across the
-    spec parser (src/render_assets_api.zig genSpecOf, one place), the
-    docs (protocol.md render/ entry + gen-mesh!/bake!/mesh-bounds
-    veto flags + regenerated editor stubs), and the three call sites
-    (shadowmap, shadow-boxes cube-spec helper, batch-view untouched —
-    it only calls bake!/mesh-bounds). Veto flag in protocol.md render/
-    is the tracking note for this decision.
+11. Human-refactor (flagged by the item-6 review, 2026-12-08): ALL
+    TAGGED-TUPLE data shapes in the cfun surface go map-first — the
+    human rejects tuple-as-variant encodings, not just gen-mesh!'s
+    spec. Known instances: gen-mesh! spec (`[:cube w h d]`, agent
+    fill) and fbl.phys/body-add!'s :shape prop (`[:box hx hy hz]`,
+    signed-off protocol text; the human's call either way). Reshape
+    to map form (e.g. `{:kind :cube :size [...]}` / `{:kind :box
+    :size [...]}`; the human picks the shape) across the spec/shape
+    parsers (genSpecOf in src/render_assets_api.zig; the shape parse
+    in src/phys_api.zig), the docs (protocol.md render/ + phys/
+    entries and their veto flags, regenerated editor stubs), and the
+    call sites (shadowmap, shadow-boxes cube-spec; physics-shapes,
+    nav-physics shape props). Number tuples (`[x y z]` positions,
+    `[x y z w]` rotations, `[r g b]` colors) stay tuples — the
+    protocol's transform-data rule; only VARIANT encodings change.
 
 The earlier attempt's engine-side learnings stay in journal.md history
 (Janet keyword-call dispatch, fixed-timestep accumulator design, host
