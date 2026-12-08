@@ -380,39 +380,55 @@ emcc "$TMP/batch-view.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" \
     --preload-file assets/test/croctile/waterfallGuide18.gltf@/waterfallGuide18.gltf \
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
 
+# Phase 4 item 6: shadowmap and shadow-boxes as pure Janet scripts over
+# the shared harness (features_off: no phys/nav archives; 8 MB stack for
+# janet boot recursion; BUNDLE_NO_ASYNC like the other port bundles).
 "$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
-    --dep raylib_h --dep camera --dep render_stats --dep lit_shader --dep render_shadow --dep em_alloc --dep raymath \
+    --dep host --dep engine \
     -Mroot=examples/shadow-boxes/main.zig \
-    -Mraylib_h=src/raylib_h.zig -Mcamera=src/camera.zig \
-    --dep raylib_h -Mrender_stats=src/render_stats.zig \
-    -Mem_alloc=src/em_alloc.zig \
-    --dep raylib_h -Mlit_shader=src/lit_shader.zig \
-    --dep raylib_h --dep raymath -Mrender_shadow=src/render_shadow.zig \
-    --dep raylib_h -Mraymath=src/raymath_h.zig \
+    --dep engine --dep raylib_h --dep raymath \
+    -Mhost=src/host.zig \
+    --dep raylib_h --dep raymath --dep features \
+    -Mengine=src/engine.zig \
+    -Mraylib_h=src/raylib_h.zig \
+    -Mraymath=src/raymath_h.zig \
+    -Mfeatures=$TMP/features_off.zig \
     -femit-bin="$TMP/shadow-boxes.o"
 
-emcc "$TMP/shadow-boxes.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" \
-    "$TMP/rtext.o" "$TMP/rmodels.o" \
+emcc "$TMP/shadow-boxes.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \
+    "$TMP/rtextures.o" "$TMP/rtext.o" "$TMP/rmodels.o" \
     -o "$OUT/fabula-shadow-boxes.html" \
     --shell-file "$R/minshell.html" \
-    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
+    --preload-file scripts/lib@/scripts/lib \
+    --preload-file examples/shadow-boxes/scripts@/examples/shadow-boxes/scripts \
+    --preload-file assets/examples/cube-ground.glb@/cube-ground.glb \
+    --preload-file assets/examples/cube-box.glb@/cube-box.glb \
+    -sSTACK_SIZE=8388608 \
+    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE_NO_ASYNC
 
 "$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
-    --dep raylib_h --dep camera --dep render_stats --dep lit_shader --dep render_shadow \
+    --dep host --dep engine \
     -Mroot=examples/shadowmap/main.zig \
-    -Mraylib_h=src/raylib_h.zig -Mcamera=src/camera.zig \
-    -Mrender_stats=src/render_stats.zig \
-    --dep raylib_h -Mlit_shader=src/lit_shader.zig \
-    --dep raylib_h --dep raymath -Mrender_shadow=src/render_shadow.zig \
-    --dep raylib_h -Mraymath=src/raymath_h.zig \
+    --dep engine --dep raylib_h --dep raymath \
+    -Mhost=src/host.zig \
+    --dep raylib_h --dep raymath --dep features \
+    -Mengine=src/engine.zig \
+    -Mraylib_h=src/raylib_h.zig \
+    -Mraymath=src/raymath_h.zig \
+    -Mfeatures=$TMP/features_off.zig \
     -femit-bin="$TMP/shadowmap.o"
 
-emcc "$TMP/shadowmap.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" \
-    "$TMP/rtext.o" "$TMP/rmodels.o" \
+emcc "$TMP/shadowmap.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \
+    "$TMP/rtextures.o" "$TMP/rtext.o" "$TMP/rmodels.o" \
     -o "$OUT/fabula-shadowmap.html" \
     --shell-file "$R/minshell.html" \
+    --preload-file scripts/lib@/scripts/lib \
+    --preload-file examples/shadowmap/scripts@/examples/shadowmap/scripts \
+    --preload-file assets/examples/cube-blue.glb@/cube-blue.glb \
+    --preload-file assets/examples/cube-white.glb@/cube-white.glb \
     --preload-file assets/examples/robot.glb@/robot.glb \
-    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
+    -sSTACK_SIZE=8388608 \
+    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE_NO_ASYNC
 
 # Phase 4 session 4: physics-shapes and nav-agents as pure Janet scripts
 # over the shared harness. Each bundle compiles the engine module with
