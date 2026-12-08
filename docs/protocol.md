@@ -287,13 +287,15 @@ from `:update`/`:create` freely). Colors are `[r g b]` 0–255 tuples or
   the re-created scenes. Top-level defs from other sources, dyn
   bindings and engine states survive — agent fill flagged for veto,
   amended right along with the code
-- The mtime watch (native builds netrepl-enabled only; the
-  reload! cfun stays everywhere) polls the engine-loaded scripts
+- The mtime watch (native: netrepl-enabled builds only; web dev
+  bundles: the shell poller mirrors saved scripts into the virtual
+  FS so the same watch fires — the reload! cfun stays everywhere)
+  polls the engine-loaded scripts
   (main + module-cache entries under the scripts root) and reloads
   on change. A broken edit fails that frame's reload (error logged,
   sticky `hot-reload failed: <message>` line on the window until the
   next successful reload; the window keeps running); fixing the file
-  reloads cleanly
+  reloads cleanly. Applied reloads log `fabula: hot reload applied`.
 
 ## fbl.level/ — Crocotile integration (Phase 5)
 

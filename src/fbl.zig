@@ -129,6 +129,7 @@ pub fn doStringZ(env: [*c]j.JanetTable, src: [:0]const u8) Error!j.Janet {
 // Writes to the host stderr; std.debug.print is not linkable on the
 // wasm32-freestanding build, libc's stderr is (emcc/libc native).
 extern var stderr: ?*anyopaque;
+extern var stdout: ?*anyopaque;
 extern fn fputs(s: [*:0]const u8, stream: ?*anyopaque) c_int;
 
 pub fn logError(what: []const u8, out: j.Janet) void {
@@ -142,6 +143,15 @@ pub fn logError(what: []const u8, out: j.Janet) void {
 
 // Writes a pre-formatted, NUL-terminated line to the host stderr (plain
 // messages; logError is for Janet error values).
+//
+// Web console levels: emscripten maps stdout to info and stderr to an
+// error entry in the browser console, so status lines (reload applied,
+// bridge state...) take stdout there — they must not read as failures.
+// Native keeps stderr, the engine's diagnostic channel.
 pub fn logLine(line: [:0]const u8) void {
+    if (@import("builtin").cpu.arch.isWasm()) {
+        _ = fputs(line.ptr, stdout);
+        return;
+    }
     _ = fputs(line.ptr, stderr);
 }

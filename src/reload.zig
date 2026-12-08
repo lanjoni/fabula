@@ -13,10 +13,11 @@
 // Applied at the START of the next frame (same netrepl poll shape), so
 // a reload! call from a script update never re-enters mid-frame.
 //
-// The watcher is native-only and rides features.netrepl (the
-// -Dnetrepl=false game-release switch strips it with the server); the
-// reload! cfun itself is a tiny Janet eval and stays everywhere. On
-// wasm there is no writable FS worth watching either way.
+// The watcher is dev-bundle tooling and never ships: native rides
+// features.netrepl (the -Dnetrepl=false game-release switch strips it
+// with the server); web dev bundles keep it on because the JS-side
+// poller in the web shell feeds its stat watch (see scripts/wasm).
+// The reload! cfun itself is a tiny Janet eval and stays everywhere.
 const std = @import("std");
 const fbl = @import("fbl.zig");
 const j = @import("janet_h.zig");
@@ -36,7 +37,7 @@ pub fn register(env: [*c]j.JanetTable, s: ?*State) fbl.Error!void {
         mod,
         "reload!",
         j.janet_wrap_cfunction(&cfunReload),
-        "(fbl.game/reload!)\n\nSchedule a hot reload, applied at the start of the next frame: game script modules are dropped from Janet's module cache, active scenes run :destroy and registration clears, then the engine-loaded main re-evaluates in the same environment (re-definitions replace). Native builds also reload automatically when an engine-loaded script file changes.",
+        "(fbl.game/reload!)\n\nSchedule a hot reload, applied at the start of the next frame: game script modules are dropped from Janet's module cache, active scenes run :destroy and registration clears, then the engine-loaded main re-evaluates in the same environment (re-definitions replace). Dev builds also reload automatically when an engine-loaded script file changes (native: mtime watch; web: the shell poller feeds the virtual FS).",
     );
     try fbl.merge(env, "game");
 }
@@ -154,6 +155,7 @@ pub const State = struct {
         try e.scene.reset();
 
         _ = try e.evalFile(self.main_path);
+        fbl.logLine("fabula: hot reload applied\n");
         if (comptime watcherOn()) {
             // New imports are part of the watched set from now on.
             self.watch_built = false;
@@ -236,19 +238,28 @@ fn cfunReload(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     return j.janet_wrap_nil();
 }
 
-// The -Dnetrepl switch is the dev-tooling knob: game releases strip
-// the watcher together with the server (the Phase 6 hot path is a
-// netrepl + native workflow).
+// The watcher is dev-bundle tooling: native rides features.netrepl
+// (the -Dnetrepl=false game-release switch strips it with the server);
+// web dev bundles keep it on — a JS-side poller in the web shell
+// re-fetches changed scripts into the virtual FS and the stat watch
+// reloads (Phase 4 step 9's web shape: save a script, the running
+// wasm re-evaluates it).
 fn watcherOn() bool {
     const features = @import("features");
-    return features.netrepl and !@import("builtin").cpu.arch.isWasm();
+    return if (@import("builtin").cpu.arch.isWasm()) true else features.netrepl;
 }
 
 // File mtime through the libc seam, like fbl.readFile's (std.Io
-// needs an io instance the engine does not carry). glibc x86_64/
-// aarch64 struct stat (bits/stat.h layout, 64-bit fields; only
-// st_mtim is read). Referenced solely under watcherOn, so wasm and
-// -Dnetrepl=false builds never analyze it.
+// needs an io instance the engine does not carry). Only st_mtim is
+// read; two layouts comptime-switched by platform (both probed with
+// offsetof, not derived by hand):
+// - native: glibc x86_64/aarch64 struct stat (bits/stat.h, 64-bit
+//   fields)
+// - wasm: Emscripten/musl struct stat, sizeof 96 (dev 0, mode 4,
+//   nlink 8, uid 12, gid 16, rdev 20, size 24, blksize 32, blocks 36,
+//   atim 40, mtim 56, ctim 72, ino 88)
+// Referenced solely under watcherOn; -Dnetrepl=false native builds
+// never analyze it.
 const GlibcStat = extern struct {
     dev: u64,
     ino: u64,
@@ -268,12 +279,40 @@ const GlibcStat = extern struct {
     reserved: [4]i64,
 };
 
-extern fn stat(path: [*:0]const u8, buf: *GlibcStat) c_int;
+const WasmStat = extern struct {
+    dev: u32,
+    mode: u32,
+    nlink: u32,
+    uid: u32,
+    gid: u32,
+    rdev: u32,
+    size: i64,
+    blksize: i32,
+    blocks: i32,
+    atim_sec: i64,
+    atim_nsec: i32,
+    mtim_sec: i64,
+    mtim_nsec: i32,
+    ctim_sec: i64,
+    ctim_nsec: i32,
+    ino: u64,
+};
+
+// One `stat` symbol for both libc variants (emcc's musl provides it
+// over the virtual FS, same as fopen in fbl.readFile).
+extern fn stat(path: [*:0]const u8, buf: *if (@import("builtin").cpu.arch.isWasm()) WasmStat else GlibcStat) c_int;
+
+const StatBuf = if (@import("builtin").cpu.arch.isWasm()) WasmStat else GlibcStat;
 
 fn statMtime(path: [*:0]const u8) ?i64 {
-    var st: GlibcStat = std.mem.zeroes(GlibcStat);
+    var st: StatBuf = std.mem.zeroes(StatBuf);
     if (stat(path, &st) != 0) return null;
-    return st.mtim *% 1_000_000_000 +% st.mtim_ns;
+    if (@import("builtin").cpu.arch.isWasm()) {
+        const w: *const WasmStat = @ptrCast(&st);
+        return w.mtim_sec *% 1_000_000_000 +% w.mtim_nsec;
+    }
+    const g: *const GlibcStat = @ptrCast(&st);
+    return g.mtim *% 1_000_000_000 +% g.mtim_ns;
 }
 
 test "statMtime reads the fixture" {

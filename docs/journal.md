@@ -2540,3 +2540,80 @@ Agents read this first; the latest entry is the current truth.
   stay outside the reload boundary by design; `../` cross-project
   imports are NOT a supported practice (docs/scripting.md Modules
   section now says so).
+- Phase 4 step 9 (2026-12-08) — Web script hot reload; the bridge netrepl
+  attempt REVERTED on the human's call.
+  - The first step-9 attempt (netrepl over one WebSocket to a
+    byte-transparent Python bridge piping Conjure's TCP) worked
+    end-to-end (gate + real nvim+conjure eval inside the browser
+    engine) but was rejected as the workflow: the human does not want
+    a proxy tool on the web dev path — editors stay on native games'
+    TCP netrepl, web gets the hot-reload loop instead. The three
+    bridge commits (feat 078385fd + two fixes) are reverted in
+    git history; this entry is the current truth for "web".
+  - Web shape: the bundle's shell (scripts/wasm → $TMP/hotreload.js
+    via emcc --post-js in BUNDLE/BUNDLE_NO_ASYNC) polls every game
+    scripts file over the plain repo-root server (1 s, If-Modified-
+    Since against python http.server's 304s), compares content with
+    the bundle's virtual-FS copy, and FS.writeFile's any save in.
+    The ENGINE side is the untouched native machinery: reload.zig's
+    mtime watcher now also runs on wasm (stat() over Emscripten's
+    libc/MEMFS, musl struct stat layout PROBED with offsetof — sizeof
+    96, dev 0/mode 4/nlink 8/uid 12/gid 16/rdev 20/size 24/blksize
+    32/blocks 36/atim 40/mtim 56/ctim 72/ino 88; watch the tv_nsec
+    u32-at-8-inside-timespec trap for hand-rollers) — MEMFS bumps
+    mtime on FS.writeFile, the watcher reloads, scenes rebind. No new
+    protocol surface, no JS→engine plumbing beyond the FS write.
+  - Semantics kept identical to native: applied at the next frame
+    start, module-cache drop + scene teardown + fresh register!,
+    sticky `hot-reload failed:` hint on broken edits, applied reloads
+    log `fabula: hot reload applied` (new, both platforms).
+    watcherOn(): native = features.netrepl (unchanged); web = always
+    on (dev bundles). -Dnetrepl=false native releases strip the
+    watcher as before; web watcher shipping policy lands with the
+    Phase 6 packaging session.
+  - Serving shape (README): `python3 -m http.server 8000` from the
+    REPO ROOT and open /zig-out/web/<bundle>.html — the poller
+    fetches the SOURCE files next to the bundle, so saves are picked
+    up without any build step; no copy staging, no proxy.
+  - Gate: scripts/web-hotreload (appends a probe print to
+    physics-shapes' main over the running page, asserts poller's
+    `hot reload source changed` + the re-evaluated main's print + two
+    `hot reload applied` (save and restore), restores the file, no
+    committed-content edits left). Physics-shapes chosen: NO_ASYNC
+    rAF loop (this chromium's headless never runs ASYNCIFY bundles).
+  - Gates: zig build test 91/91 (native watcher behavior unchanged),
+    fmt clean, scripts/wasm + web-guard green on all 10 bundles,
+    scripts/web-hotreload green save→reload→re-eval→fix→reload.
+    Native netrepl untouched: the revert restored it exactly; README
+    NetREPL section is native-only again and the Web section
+    documents the hot-reload loop.
+- Same-day follow-up (user's serve tooling): the user serves
+  `npx http-server zig-out/web -g` and does not want python anything
+  on the web path. The first hot-reload build polled /examples/...
+  which does not exist under a zig-out/web-rooted server (the user's
+  console screenshot: all polls 404) — fixes:
+  - scripts/wasm creates zig-out/web/examples -> ../../examples
+    (relative link): a zig-out/web-rooted server reaches the REAL
+    source files through it, so saves propagate without any build
+    step AND without copy staleness. Verified byte-level: node's
+    http-server serves through the link (200), python http.server
+    too, and serving the repo root also still works (link bypassed).
+  - In-browser verified with the USER's exact command
+    (npx http-server zig-out/web): save -> poller line -> probe print
+    from the re-evaluated main -> 2 applied reloads.
+  - README web section now documents the npx workflow; the gate
+    (scripts/web-hotreload) serves zig-out/web via npx http-server
+    (python dropped) and refuses to run without the link.
+- Same-day follow-up 2 (user screenshot: working reloads show
+  "fabula: hot reload applied" as a red ERROR entry in Firefox):
+  fbl.logLine went to stderr and emscripten maps stderr to the
+  browser console's error class — status lines read as failures.
+  logLine now takes stdout on web (info class: reload applied /
+  source changed / no bridge / sessions); logError stays stderr
+  (real failures stay red). Native unchanged (stderr diagnostic
+  channel, journal's redirection/stdbuf lessons). Verified in
+  chromium: INFO-class for both reload lines, zero error-classed
+  fabula lines, probe print intact. Also noted for the raylib-upgrade
+  session from the same screenshot: raylib's PLATFORM_WEB calls the
+  deprecated Element.setCapture() — another upstream cosmetic, with
+  the known ES2 vertexAttrib warnings.
