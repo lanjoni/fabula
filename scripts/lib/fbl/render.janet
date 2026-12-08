@@ -17,13 +17,13 @@ Apply a skinned-asset animation pose; call per frame with your own counting valu
 (def bake!
   "(fbl.render/bake! instances)
 
-Bake static geometry: instances is an array/tuple of {:mesh handle :pos [x y z]} (pos optional, default origin) and the result is ONE batched mesh handle, one mesh per material internally (a level's worth of repeated meshes in a handful of draw calls). Sources stay pinned until the baked handle releases. Static-only by design: the bake is an import-time data transform, not per-frame. Agent fill flagged for veto."
+Bake static geometry: instances is an array/tuple of {:mesh handle :pos [x y z]} (pos optional, default origin) and the result is ONE batched mesh handle, one mesh per material internally (a level's worth of repeated meshes in a handful of draw calls). Sources stay pinned until the baked handle releases. Static-only by design: the bake is an import-time data transform, not per-frame."
   nil)
 
 (def gen-mesh!
   "(fbl.render/gen-mesh! spec color?)
 
-Generate a primitive mesh from a spec -> a mesh handle (the same handle type load-gltf returns: lit, shadow-casting, attachable to :mesh entities). spec is a tuple [:cube w h d], [:plane w len resX resZ], [:sphere radius rings slices] or [:cylinder radius height slices]. Optional color [r g b] is the material albedo tint, floats 0-1 (default white). Agent fill flagged for veto."
+Generate a primitive mesh from a spec -> a mesh handle (the same handle type load-gltf returns: lit, shadow-casting, attachable to :mesh entities). spec is a map {:kind :cube :size [w h d]} (kinds: :cube [w h d], :plane [w len res-x res-z], :sphere [radius rings slices], :cylinder [radius height slices]). Optional color [r g b] is the material albedo tint, floats 0-1 (default white)."
   nil)
 
 (def gltf-nodes
@@ -59,7 +59,7 @@ Load a glTF/GLB asset and return an opaque mesh handle. Node data (names, transf
 (def mesh-bounds
   "(fbl.render/mesh-bounds handle)
 
-Scene-space bounds of a loaded/generated/baked mesh handle: {:min [x y z] :max [x y z]} or nil when unavailable. Read-only helper for instance layouts and camera framing. Agent fill flagged for veto."
+Scene-space bounds of a loaded/generated/baked mesh handle: {:min [x y z] :max [x y z]} or nil when unavailable. Read-only helper for instance layouts and camera framing."
   nil)
 
 (def set-ambient!

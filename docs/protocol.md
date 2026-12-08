@@ -130,14 +130,16 @@ characters once per fixed timestep (1/60, catch-up capped); scripts
 never step physics.
 
 - `(fbl.phys/body-add! props)` -> id — props: `:shape` (one of
-  `[:box hx hy hz]`, `[:sphere r]`, `[:capsule half-height r]`,
-  `[:cylinder half-height r]`, `[:mesh verts tris]`), `:pos`,
+  `{:kind :box :size [hx hy hz]}`, `{:kind :sphere :size [r]}`,
+  `{:kind :capsule :size [half-height r]}`,
+  `{:kind :cylinder :size [half-height r]}`), `:pos`,
   `:rot [x y z w]`, `:motion :dynamic` (default) | `:static` |
   `:kinematic`, `:mass`, `:friction`, `:restitution`,
   `:angular-damping`
-  - `:mesh` is for static terrain/level bodies only (Jolt MeshShape,
-    triangle soup); dynamic mesh props go through a convex hull shape
-    (to come with Phase 5 colliders).
+  - `{:kind :mesh ...}` (static terrain/level bodies only; Jolt
+    MeshShape, triangle soup) is not in the parse surface yet; dynamic
+    mesh props go through a convex hull shape (to come with Phase 5
+    colliders).
 - `(fbl.phys/body-remove! id)`, `(fbl.phys/body-pos id)`,
   `(fbl.phys/body-rot id)`, `(fbl.phys/set-pos! id [x y z])`,
   `(fbl.phys/set-velocity! id [x y z])`,
@@ -183,9 +185,10 @@ steps characters — scripts only set velocities:
     that the host wraps modulo the animation's keyframe count. Agent
     fill flagged for veto (the shadowmap port's dancing robot).
   - `(fbl.render/gen-mesh! spec color?)` -> mesh handle — a primitive
-    mesh from a spec tuple (`[:cube w h d]`, `[:plane w len resX
-    resZ]`, `[:sphere radius rings slices]`, `[:cylinder radius height
-    slices]`); optional `color` is the material albedo tint, floats
+    mesh from a spec map (`{:kind :cube :size [w h d]}`, `{:kind
+    :plane :size [w len res-x res-z]}`, `{:kind :sphere :size [radius
+    rings slices]}`, `{:kind :cylinder :size [radius height slices]}`);
+    optional `color` is the material albedo tint, floats
     0-1 (default white). The handle is the same type load-gltf
     returns: attachable to `:mesh` entities, lit, shadow-casting.
     Agent fill flagged for veto (replaces the cube-GLB stopgaps the

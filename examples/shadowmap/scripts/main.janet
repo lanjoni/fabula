@@ -1,4 +1,4 @@
-# Phase 4 item 6: shadowmap as a pure Janet script over the shared host
+# shadowmap as a pure Janet script over the shared host
 # harness. The platform + cube + robot.glb scene from the raylib example,
 # now script-owned: the directional light (with its shadow-caster flag)
 # comes from fbl.render/light-add!, arrow keys move it with light-set!
@@ -69,9 +69,9 @@
       # Platform spans the original example's 10x1x10 GenMeshCube, cube
       # the 1x1x1 one; robot sits on its y=0.5 origin. The tint colors
       # (BLUE platform, WHITE cube) are the gen-mesh! albedos.
-      (fbl.ent/new! :scene {:mesh (fbl.render/gen-mesh! [:cube 10 1 10] [0 (/ 121 255) (/ 241 255)])
+      (fbl.ent/new! :scene {:mesh (fbl.render/gen-mesh! {:kind :cube :size [10 1 10]} [0 (/ 121 255) (/ 241 255)])
                             :pos [0 0 0]})
-      (fbl.ent/new! :scene {:mesh (fbl.render/gen-mesh! [:cube 1 1 1]) :pos [1.5 1.0 -1.5]})
+      (fbl.ent/new! :scene {:mesh (fbl.render/gen-mesh! {:kind :cube :size [1 1 1]}) :pos [1.5 1.0 -1.5]})
       (fbl.ent/new! :scene {:mesh robot :pos [0 0.5 0]})
       (fbl.camera/set-mode! :orbit {:center [0 0 0] :distance 17.32
                                     :yaw 0.785 :pitch 0.615}))

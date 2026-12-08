@@ -1,4 +1,4 @@
-# Phase 4 session 4: Jolt Hello World port (pyramid from the perf
+# Jolt Hello World port (pyramid from the perf
 # test's PyramidScene) on fbl.phys — pure Janet over the host harness.
 # Physics is stepped by the engine (fixed 1/60, catch-up capped); the
 # script only reads poses and sets velocities. Visuals are script-drawn
@@ -8,11 +8,11 @@
 # Space jump, left-click launches a ball along the camera's forward.
 # Right-hold orbits, wheel zooms (harness feed).
 #
-# Gaps the port surfaced (docs/journal.md, session notes):
+# Notes:
 # - fbl.draw has no rotation knob: ramps draw as a solid staircase whose
 #   silhouette matches the tilted box (the physics shape is exact).
-# - Camera follow/picking + the full fbl.camera mode surface land
-#   next session; the port uses only pos/target (already protocol).
+# - Camera: the script uses only fbl.camera/pos + target (already
+#   protocol); the follow/picking mode surface is not exercised.
 
 (import fbl/input :as fbl.input)
 (import fbl/scene :as fbl.scene)
@@ -76,7 +76,7 @@
         (def z (+ (- pyramid-height) (* 1.0 k) shift))
         (array/push pyramid
                     (fbl.phys/body-add! {:origin :pyramid
-                                         :shape [:box box-half box-half box-half]
+                                         :shape {:kind :box :size [box-half box-half box-half]}
                                          :pos [x y z]
                                          :friction 0.6
                                          :restitution 0.05
@@ -87,31 +87,31 @@
 
 (defn spawn-statics []
   # HelloWorld floor: a large static box, top face at y = 0.
-  (fbl.phys/body-add! {:origin :level :shape [:box 30 1 30] :pos [0 -1 0]
+  (fbl.phys/body-add! {:origin :level :shape {:kind :box :size [30 1 30]} :pos [0 -1 0]
                        :motion :static :restitution 0})
   # North fence wall.
-  (array/push walls {:id (fbl.phys/body-add! {:origin :level :shape [:box 3 1 0.3]
+  (array/push walls {:id (fbl.phys/body-add! {:origin :level :shape {:kind :box :size [3 1 0.3]}
                                               :pos [5.6 1.0 10] :motion :static})
                      :he [3 1 0.3]})
   # Ramps east of the spawn, rising eastward: rotated static boxes.
   (defn ramp [he pos deg]
     (def h (* deg 0.5 (/ math/pi 180)))
     (def rot [0 0 (math/sin h) (math/cos h)])
-    (array/push ramps {:id (fbl.phys/body-add! {:origin :level :shape [:box (he 0) (he 1) (he 2)]
+    (array/push ramps {:id (fbl.phys/body-add! {:origin :level :shape {:kind :box :size [(he 0) (he 1) (he 2)]}
                                                 :pos pos :rot rot :motion :static})
                        :he he :deg deg}))
   (ramp [3 0.25 2.5] [10.5 0.80 -3.4] 20)  # walkable (max_slope 50)
   (ramp [2 0.25 2.5] [15.2 1.75 0.3] 60))  # refused: too steep
 
 (defn spawn-drops []
-  (def sphere-id (fbl.phys/body-add! {:origin :level :shape [:sphere 0.5]
+  (def sphere-id (fbl.phys/body-add! {:origin :level :shape {:kind :sphere :size [0.5]}
                                       :pos [-4 2 0] :mass 8 :restitution 0.5}))
   (fbl.phys/set-velocity! sphere-id [0 -5 0])
   (put drops :sphere sphere-id)
-  (put drops :capsule (fbl.phys/body-add! {:origin :level :shape [:capsule 0.4 0.3]
+  (put drops :capsule (fbl.phys/body-add! {:origin :level :shape {:kind :capsule :size [0.4 0.3]}
                                            :pos [3 3 2] :mass 8 :restitution 0.3
                                            :angular-damping 1}))
-  (put drops :cylinder (fbl.phys/body-add! {:origin :level :shape [:cylinder 0.5 0.35]
+  (put drops :cylinder (fbl.phys/body-add! {:origin :level :shape {:kind :cylinder :size [0.5 0.35]}
                                             :pos [-3 4 2] :mass 8 :restitution 0.3
                                             :angular-damping 1})))
 
@@ -124,7 +124,7 @@
                                  :max-slope-deg 50 :mass 20 :max-strength 300})))
 
 (defn launch-ball [from]
-  (def id (fbl.phys/body-add! {:origin :balls :shape [:sphere ball-radius]
+  (def id (fbl.phys/body-add! {:origin :balls :shape {:kind :sphere :size [ball-radius]}
                                :pos from :mass 4 :restitution 0.6}))
   (fbl.phys/set-velocity! id (tuple (* ball-speed (facing 0)) 0 (* ball-speed (facing 2))))
   (array/push balls id)
