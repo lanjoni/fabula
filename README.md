@@ -54,7 +54,7 @@ npx http-server zig-out/web -g
 
 Third-party code lives vendored and pinned under `vendor/`.
 
-## NetREPL (dev builds)
+## NetREPL (dev builds; native)
 
 Engine dev builds start a small netrepl server inside the running
 game. It speaks the spork netrepl wire protocol, and any
@@ -94,33 +94,3 @@ Retuning note:
 - netcat works too (line protocol): one line of Janet in, one line out —
   `= <printed result>` or `E <error>`; the spork netrepl framing
   (length-prefixed frames) is auto-detected per connection
-
-### Web bundles
-
-The engine in a browser tab speaks the same wire protocol over ONE
-WebSocket to a local dev bridge (`tools/repl-bridge.py`), which pipes
-editor TCP clients to the page byte-transparently. The editor workflow
-is unchanged: connect the editor to `127.0.0.1:9365` exactly like for
-a native game — it lands inside the browser's engine.
-
-```sh
-scripts/wasm                        # web bundles (netrepl riding along)
-python3 -m http.server 8000 -d zig-out/web   # serve (file:// blocks the fetch)
-tools/repl-bridge.py                # TCP 9365 <-> the page's WebSocket
-
-# open http://127.0.0.1:8000/fabula-physics-shapes.html, then connect
-# any spork netrepl client (editor or `janet -e ...`) to 127.0.0.1:9365
-```
-
-Notes:
-- The engine reconnects to the bridge with backoff while it is away
-  (the page can start before the bridge), and resets its session per
-  connection, so each editor client re-decides the dialect like on
-  native.
-- One editor client at a time (the page is one engine session). An
-  editor that connects before the page queues its bytes.
-- The bridge is a dev tool (Python 3, stdlib only); verification
-  without an editor: `scripts/web-repl` (bridge + headless Chromium +
-  `tools/repl-probe.py` over the real wire).
-- `FABULA_REPL=0` (web: bake it into `Module.ENV`) disables the
-  connect-out; `-Dnetrepl=false` still compiles the server code out.

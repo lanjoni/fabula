@@ -1,14 +1,6 @@
-// NetREPL server in-process (roadmap Phase 4 step 7): non-blocking,
-// polled once per engine frame. Never blocks; eval failures reply from
-// the engine's captured lastError.
-//
-// Transports (step 9 added the web half):
-// - native: a TCP listener on 9365, one session per connection
-// - web: ONE emscripten WebSocket OUT to the dev bridge
-//   (tools/repl-bridge.py), which pipes editor TCP clients (Conjure,
-//   netcat, spork) to the browser page byte-transparently; the engine
-//   reconnects with backoff while the bridge is away and resets the
-//   session per connection exactly like a native one
+// NetREPL server in-process (roadmap Phase 4 step 7): TCP on native,
+// non-blocking, polled once per engine frame. Never blocks; eval
+// failures reply from the engine's captured lastError.
 //
 // Two wire dialects, auto-detected per connection from the first bytes:
 //
@@ -23,10 +15,11 @@
 //   prompt] where RESULT = captured print output + the pretty-printed
 //   value (that merge is what makes `(doc ...)` reach Conjure).
 //
-// Implemented over raw Linux syscalls on native: std networking moved
-// behind the std.Io surface, which the engine does not carry. Builds
-// without the server code entirely when features.netrepl is off (game
-// releases; the engine repo builds are dev builds).
+// Implemented over raw Linux syscalls: std networking moved behind the
+// std.Io surface, which the engine does not carry; Linux is the primary
+// platform (architecture.md) and web gets the WebSocket bridge in step
+// 9. Builds without the server code entirely when features.netrepl is
+// off (game releases; the engine repo builds are dev builds).
 const std = @import("std");
 const j = @import("janet_h.zig");
 const eng = @import("engine.zig");
@@ -44,59 +37,122 @@ const test_port: u16 = 9366;
 
 pub const Server = if (is_web) WasmServer else LinuxServer;
 
-// --- shared wire protocol (both transports) ---
+// Wasm carries only this stub: engine boot starts the server on native
+// alone, so the Linux code below is never analyzed there.
+pub const WasmServer = struct {
+    pub const Error = error{Unsupported};
 
-// Guard against corrupt length prefixes from foreign clients.
-const max_frame: usize = 8 * 1024 * 1024;
+    pub fn start(_: std.mem.Allocator, _: u16) Error!WasmServer {
+        return error.Unsupported;
+    }
+    pub fn deinit(_: *WasmServer) void {}
+    pub fn poll(_: *WasmServer, _: anytype) void {}
+};
 
-// One connection's dialect + buffer state. The sender is a type with
-// `send(bytes: []const u8) bool` — native writes to the connection fd,
-// web emits a WebSocket binary message. Reply bytes are exactly the
-// wire bytes the native TCP connection would carry, so the web bridge
-// can stay byte-transparent.
-const Session = struct {
+pub const LinuxServer = struct {
+    const linux = std.os.linux;
+    const Self = @This();
+
+    const sockaddr_in = extern struct {
+        family: u16 = linux.AF.INET,
+        port: u16,
+        addr: u32,
+        zero: [8]u8 = @splat(0),
+    };
+
+    // Guard against corrupt length prefixes from foreign clients.
+    const max_frame: usize = 8 * 1024 * 1024;
+
+    pub const Conn = struct {
+        fd: i32,
+        buf: std.ArrayListUnmanaged(u8) = .empty,
+        // Dialect: still undecided until the first bytes decide. Text
+        // lines cannot look like spork frames (their byte 1..3 are
+        // ASCII, a frame's are zero).
+        framed: ?bool = null,
+        // Framed mode: the first bare payload is the client name
+        // (spork step 1); later bare payloads are code.
+        named: bool = false,
+    };
+
     alloc: std.mem.Allocator,
-    buf: std.ArrayListUnmanaged(u8) = .empty,
-    // Dialect: still undecided until the first bytes decide. Text
-    // lines cannot look like spork frames (their byte 1..3 are ASCII,
-    // a frame's are zero).
-    framed: ?bool = null,
-    // Framed mode: the first bare payload is the client name (spork
-    // step 1); later bare payloads are code.
-    named: bool = false,
-    // Protocol-level failure (OOM, corrupt stream): drop the session.
-    closed: bool = false,
+    fd: i32,
+    conns: std.ArrayListUnmanaged(Conn) = .empty,
 
-    fn deinit(self: *Session) void {
-        self.buf.deinit(self.alloc);
+    fn errOf(rc: usize) bool {
+        return @as(isize, @bitCast(rc)) < 0;
     }
 
-    // Per-connection identity resets: the web transport reuses the
-    // same session struct across reconnections.
-    fn reset(self: *Session) void {
-        self.buf.clearRetainingCapacity();
-        self.framed = null;
-        self.named = false;
-        self.closed = false;
-    }
-
-    fn append(self: *Session, chunk: []const u8) void {
-        self.buf.appendSlice(self.alloc, chunk) catch {
-            self.closed = true;
-        };
-    }
-
-    // Dialect detection needs the first four bytes (or a newline);
-    // shorter undecided prefixes stay buffered until the next feed.
-    fn process(self: *Session, e: eng.Engine, out: anytype) void {
-        if (self.framed == null) {
-            if (detectDialect(self.buf.items)) |framed| self.framed = framed;
+    pub fn start(alloc: std.mem.Allocator, port: u16) !Self {
+        const fd: i32 = @intCast(linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.NONBLOCK, linux.IPPROTO.TCP));
+        if (fd < 0) return error.SocketFailed;
+        // Rebind while old connections sit in TIME_WAIT.
+        _ = linux.setsockopt(fd, linux.SOL.SOCKET, linux.SO.REUSEADDR, @ptrCast(&@as(c_int, 1)), 4);
+        const sa = sockaddr_in{ .port = @byteSwap(port), .addr = 0x0100007f };
+        if (errOf(linux.bind(fd, @ptrCast(&sa), @sizeOf(sockaddr_in)))) return error.BindFailed;
+        if (errOf(linux.listen(fd, 8))) {
+            _ = linux.close(fd);
+            return error.ListenFailed;
         }
-        if (self.framed == null) return;
-        self.closed = if (self.framed.?)
-            self.drainFramed(e, out)
-        else
-            self.drainLines(e, out);
+        return .{ .alloc = alloc, .fd = fd };
+    }
+
+    pub fn deinit(self: *Self) void {
+        for (self.conns.items) |c| _ = linux.close(c.fd);
+        self.conns.deinit(self.alloc);
+        _ = linux.close(self.fd);
+    }
+
+    // One per-frame poll: accept, drain readable bytes, process
+    // complete lines / frames.
+    pub fn poll(self: *Self, e: eng.Engine) void {
+        self.accept();
+        var i: usize = 0;
+        while (i < self.conns.items.len) {
+            const c = &self.conns.items[i];
+            var closed = false;
+            var chunk: [4096]u8 = undefined;
+            while (true) {
+                const rc = linux.read(c.fd, &chunk, chunk.len);
+                const sc: isize = @bitCast(rc);
+
+                if (sc < 0) {
+                    // -EAGAIN: no data this frame; other errors drop.
+                    if (sc == -11) break;
+                    closed = true;
+                    break;
+                }
+                if (rc == 0) {
+                    closed = true;
+                    break;
+                }
+                c.buf.appendSlice(self.alloc, chunk[0..rc]) catch {
+                    closed = true;
+                    break;
+                };
+                // Undecided connections wait for four prefix bytes or a
+                // newline; decided connections drain until EAGAIN (a
+                // frame may span socket reads across polls otherwise).
+                if (c.framed == null and std.mem.indexOfScalar(u8, c.buf.items, '\n') == null and
+                    c.buf.items.len < 4) continue;
+                break;
+            }
+            if (closed) {
+                _ = linux.close(c.fd);
+                _ = self.conns.swapRemove(i);
+                continue;
+            }
+            if (c.framed == null) c.framed = detectDialect(c.buf.items);
+            if (c.framed) |framed| {
+                closed = if (framed) self.drainFramed(e, c) else self.drainLines(e, c);
+            }
+            if (closed) {
+                _ = linux.close(c.fd);
+                _ = self.conns.swapRemove(i);
+                continue;
+            }
+            i += 1;
+        }
     }
 
     // Framed iff the first four bytes are a sane spork length prefix:
@@ -113,29 +169,45 @@ const Session = struct {
             plen > 0 and plen <= max_frame;
     }
 
+    fn accept(self: *Self) void {
+        while (true) {
+            const rc = linux.accept4(self.fd, null, null, linux.SOCK.NONBLOCK);
+            if (@as(isize, @bitCast(rc)) < 0) return;
+
+            self.conns.append(self.alloc, .{ .fd = @intCast(rc) }) catch {
+                _ = linux.close(@intCast(rc));
+                return;
+            };
+        }
+    }
+
     // --- line mode (netcat) ---
 
-    fn drainLines(self: *Session, e: eng.Engine, out: anytype) bool {
-        while (std.mem.indexOfScalar(u8, self.buf.items, '\n')) |nl| {
+    fn drainLines(self: *Self, e: eng.Engine, c: *Conn) bool {
+        while (std.mem.indexOfScalar(u8, c.buf.items, '\n')) |nl| {
             var line_buf: [1025]u8 = undefined;
             if (nl <= line_buf.len - 1) {
-                @memcpy(line_buf[0..nl], self.buf.items[0..nl]);
+                @memcpy(line_buf[0..nl], c.buf.items[0..nl]);
                 line_buf[nl] = 0; // janet_dostring scans for NUL
                 const line = std.mem.trim(u8, line_buf[0..nl :0], " \r\t");
-                evalLine(e, line_buf[0..line.len :0], out);
+                const tail = self.alloc.dupe(u8, c.buf.items[nl + 1 ..]) catch return true;
+                c.buf.clearRetainingCapacity();
+                c.buf.appendSlice(self.alloc, tail) catch {};
+                self.alloc.free(tail);
+                evalLine(e, c.fd, line_buf[0..line.len :0]);
             } else {
                 // Oversized form: reject instead of stalling.
-                _ = out.send("E form too long (max 1024 bytes)\n");
+                sendAll(c.fd, "E form too long (max 1024 bytes)\n");
+                const tail = self.alloc.dupe(u8, c.buf.items[nl + 1 ..]) catch return true;
+                c.buf.clearRetainingCapacity();
+                c.buf.appendSlice(self.alloc, tail) catch {};
+                self.alloc.free(tail);
             }
-            const tail = self.alloc.dupe(u8, self.buf.items[nl + 1 ..]) catch return true;
-            self.buf.clearRetainingCapacity();
-            self.buf.appendSlice(self.alloc, tail) catch {};
-            self.alloc.free(tail);
         }
         return false;
     }
 
-    fn evalLine(e: eng.Engine, line: [:0]const u8, out: anytype) void {
+    fn evalLine(e: eng.Engine, fd: i32, line: [:0]const u8) void {
         if (line.len == 0) return;
         var reply: [560]u8 = undefined;
         const result = e.eval(line) catch {
@@ -145,7 +217,7 @@ const Session = struct {
             const n = @min(last.len, reply.len - 3);
             @memcpy(reply[2 .. 2 + n], last[0..n]);
             reply[2 + n] = '\n';
-            _ = out.send(reply[0 .. 3 + n]);
+            sendAll(fd, reply[0 .. 3 + n]);
             return;
         };
         // Janet's own pretty printer (what the REPL shows): structs/
@@ -155,14 +227,14 @@ const Session = struct {
         j.janet_buffer_push_u8(b, ' ');
         _ = j.janet_pretty(b, 4, j.JANET_PRETTY_ONELINE | j.JANET_PRETTY_NOTRUNC, result);
         j.janet_buffer_push_u8(b, '\n');
-        _ = out.send(b.data[0..@intCast(b.count)]);
+        sendAll(fd, b.data[0..@intCast(b.count)]);
     }
 
     // --- spork framing (Conjure) ---
 
-    fn drainFramed(self: *Session, e: eng.Engine, out: anytype) bool {
-        while (self.buf.items.len >= 4) {
-            const b = self.buf.items;
+    fn drainFramed(self: *Self, e: eng.Engine, c: *Conn) bool {
+        while (c.buf.items.len >= 4) {
+            const b = c.buf.items;
             const plen: u32 = @as(u32, b[0]) | (@as(u32, b[1]) << 8) |
                 (@as(u32, b[2]) << 16) | (@as(u32, b[3]) << 24);
             if (plen > max_frame) return true; // corrupt stream: drop
@@ -174,10 +246,10 @@ const Session = struct {
             };
             // Spork-sized payloads drain by hand: a range-free clear on
             // the live buffer leaves it un-drained.
-            self.buf.clearRetainingCapacity();
-            self.buf.appendSlice(self.alloc, tail) catch {};
+            c.buf.clearRetainingCapacity();
+            c.buf.appendSlice(self.alloc, tail) catch {};
             self.alloc.free(tail);
-            self.handleFrame(e, payload, out);
+            self.handleFrame(e, c, payload);
             self.alloc.free(payload);
         }
         return false;
@@ -189,45 +261,33 @@ const Session = struct {
     // meta command (source path / :cancel — we do not track the parser
     // context, but the two alignment chunks its cycle expects still go
     // out). Bare payload: the client name on connect, then code.
-    fn handleFrame(self: *Session, e: eng.Engine, payload: []const u8, out: anytype) void {
+    fn handleFrame(self: *Self, e: eng.Engine, c: *Conn, payload: []const u8) void {
         if (payload.len == 0) return;
         switch (payload[0]) {
             0xFF => {
                 const code = std.mem.trim(u8, payload[1..], " \r\t\n");
                 const reply = self.evalWrapped(e, code);
                 defer self.alloc.free(reply);
-                sendFrame(out, reply);
+                sendFrame(c.fd, reply);
             },
             0xFE => {
                 // The outbuf flush (empty here) + the next prompt: the
                 // two chunks Conjure's queue expects for this cycle.
-                sendFrame(out, "");
-                sendFrame(out, "fbl> ");
+                sendFrame(c.fd, "");
+                sendFrame(c.fd, "fbl> ");
             },
             else => {
-                if (!self.named) {
-                    self.named = true;
-                    sendFrame(out, "fbl> ");
+                if (!c.named) {
+                    c.named = true;
+                    sendFrame(c.fd, "fbl> ");
                     return;
                 }
                 const reply = self.evalWrapped(e, std.mem.trim(u8, payload, " \r\t\n"));
                 defer self.alloc.free(reply);
-                sendFrame(out, reply);
-                sendFrame(out, "fbl> ");
+                sendFrame(c.fd, reply);
+                sendFrame(c.fd, "fbl> ");
             },
         }
-    }
-
-    // 4-byte little-endian length + payload (spork msg.janet), split
-    // across two send calls like the native fd writes.
-    fn sendFrame(out: anytype, payload: []const u8) void {
-        var header: [4]u8 = undefined;
-        header[0] = @truncate(payload.len);
-        header[1] = @truncate(payload.len >> 8);
-        header[2] = @truncate(payload.len >> 16);
-        header[3] = @truncate(payload.len >> 24);
-        _ = out.send(&header);
-        _ = out.send(payload);
     }
 
     // Evaluates code and renders the reply chunk: captured print
@@ -240,7 +300,7 @@ const Session = struct {
     // replies carry the message and Zig-side stderr logging stays quiet
     // (every Conjure eval sends an out-of-band 0xFF form that errors
     // here). Caller frees.
-    fn evalWrapped(self: *Session, e: eng.Engine, code: []const u8) []u8 {
+    fn evalWrapped(self: *Self, e: eng.Engine, code: []const u8) []u8 {
         if (code.len == 0) return self.alloc.dupe(u8, "") catch @panic("netrepl oom");
         const lit = self.janetStringLiteral(code);
         defer self.alloc.free(lit);
@@ -316,7 +376,7 @@ const Session = struct {
 
     // Janet-escapes code bytes into a string literal body (\xHH for
     // control bytes, so any chunk content survives the embed).
-    fn janetStringLiteral(self: *Session, bytes: []const u8) []u8 {
+    fn janetStringLiteral(self: *Self, bytes: []const u8) []u8 {
         const buf = self.alloc.alloc(u8, 4 * bytes.len + 2) catch @panic("netrepl oom");
         var w: usize = 0;
         buf[w] = '"';
@@ -341,130 +401,18 @@ const Session = struct {
         buf[w] = '"';
         return buf[0 .. w + 1];
     }
-};
-
-// --- native transport: raw Linux TCP listener ---
-
-pub const LinuxServer = struct {
-    const linux = std.os.linux;
-    const Self = @This();
-
-    const sockaddr_in = extern struct {
-        family: u16 = linux.AF.INET,
-        port: u16,
-        addr: u32,
-        zero: [8]u8 = @splat(0),
-    };
-
-    pub const Conn = struct {
-        fd: i32,
-        session: Session,
-    };
-
-    // Reply sink for one native connection.
-    const FdSender = struct {
-        fd: i32,
-        fn send(self: @This(), bytes: []const u8) bool {
-            sendAll(self.fd, bytes);
-            return true;
-        }
-    };
-
-    alloc: std.mem.Allocator,
-    fd: i32,
-    conns: std.ArrayListUnmanaged(Conn) = .empty,
-
-    fn errOf(rc: usize) bool {
-        return @as(isize, @bitCast(rc)) < 0;
-    }
-
-    pub fn start(alloc: std.mem.Allocator, port: u16) !Self {
-        const fd: i32 = @intCast(linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.NONBLOCK, linux.IPPROTO.TCP));
-        if (fd < 0) return error.SocketFailed;
-        // Rebind while old connections sit in TIME_WAIT.
-        _ = linux.setsockopt(fd, linux.SOL.SOCKET, linux.SO.REUSEADDR, @ptrCast(&@as(c_int, 1)), 4);
-        const sa = sockaddr_in{ .port = @byteSwap(port), .addr = 0x0100007f };
-        if (errOf(linux.bind(fd, @ptrCast(&sa), @sizeOf(sockaddr_in)))) return error.BindFailed;
-        if (errOf(linux.listen(fd, 8))) {
-            _ = linux.close(fd);
-            return error.ListenFailed;
-        }
-        return .{ .alloc = alloc, .fd = fd };
-    }
-
-    pub fn deinit(self: *Self) void {
-        for (self.conns.items) |c| {
-            _ = linux.close(c.fd);
-            var s = c.session;
-            s.deinit();
-        }
-        self.conns.deinit(self.alloc);
-        _ = linux.close(self.fd);
-    }
-
-    // One per-frame poll: accept, drain readable bytes, process
-    // complete lines / frames.
-    pub fn poll(self: *Self, e: eng.Engine) void {
-        self.accept();
-        var i: usize = 0;
-        while (i < self.conns.items.len) {
-            const c = &self.conns.items[i];
-            var closed = false;
-            var chunk: [4096]u8 = undefined;
-            while (true) {
-                const rc = linux.read(c.fd, &chunk, chunk.len);
-                const sc: isize = @bitCast(rc);
-
-                if (sc < 0) {
-                    // -EAGAIN: no data this frame; other errors drop.
-                    if (sc == -11) break;
-                    closed = true;
-                    break;
-                }
-                if (rc == 0) {
-                    closed = true;
-                    break;
-                }
-                c.session.append(chunk[0..rc]);
-                if (c.session.closed) {
-                    closed = true;
-                    break;
-                }
-                // Undecided connections wait for four prefix bytes or a
-                // newline; decided connections drain until EAGAIN (a
-                // frame may span socket reads across polls otherwise).
-                if (c.session.framed == null and c.session.buf.items.len < 4 and
-                    std.mem.indexOfScalar(u8, c.session.buf.items, '\n') == null) continue;
-                break;
-            }
-            if (!closed) {
-                c.session.process(e, FdSender{ .fd = c.fd });
-                closed = c.session.closed;
-            }
-            if (closed) {
-                _ = linux.close(c.fd);
-                var s = c.session;
-                s.deinit();
-                _ = self.conns.swapRemove(i);
-                continue;
-            }
-            i += 1;
-        }
-    }
-
-    fn accept(self: *Self) void {
-        while (true) {
-            const rc = linux.accept4(self.fd, null, null, linux.SOCK.NONBLOCK);
-            if (@as(isize, @bitCast(rc)) < 0) return;
-
-            self.conns.append(self.alloc, .{ .fd = @intCast(rc), .session = .{ .alloc = self.alloc } }) catch {
-                _ = linux.close(@intCast(rc));
-                return;
-            };
-        }
-    }
 
     // --- low-level IO ---
+
+    fn sendFrame(fd: i32, payload: []const u8) void {
+        var header: [4]u8 = undefined;
+        header[0] = @truncate(payload.len);
+        header[1] = @truncate(payload.len >> 8);
+        header[2] = @truncate(payload.len >> 16);
+        header[3] = @truncate(payload.len >> 24);
+        sendAll(fd, &header);
+        sendAll(fd, payload);
+    }
 
     fn sendAll(fd: i32, bytes: []const u8) void {
         var off: usize = 0;
@@ -475,187 +423,6 @@ pub const LinuxServer = struct {
             off += rc;
         }
     }
-};
-
-// --- web transport: one WebSocket out to the dev bridge ---
-
-// Native semantics mapped onto browsers: the engine holds ONE
-// connection, reconnects with backoff while the bridge (tools/repl-
-// bridge.py) is away, and resets the session per connection so a new
-// editor client re-decides the dialect. Emscripten's websocket.h
-// surface (hand-written externs: translate-c committed headers only
-// cover janet/raylib/raymath).
-pub const WasmServer = struct {
-    const Self = @This();
-    pub const Error = error{OutOfMemory};
-
-    const calling_thread: usize = 0x2; // EM_CALLBACK_THREAD_CONTEXT_CALLING_THREAD
-    const ws_open: u16 = 1;
-
-    const Ws = struct {
-        const Attributes = extern struct {
-            url: [*:0]const u8,
-            protocols: ?[*:0]const u8 = null,
-            create_on_main_thread: bool = false,
-        };
-        const MessageEvent = extern struct {
-            socket: c_int,
-            data: ?[*]const u8,
-            num_bytes: c_uint,
-            is_text: bool,
-        };
-        const OpenEvent = extern struct { socket: c_int };
-        const CloseEvent = extern struct {
-            socket: c_int,
-            was_clean: bool,
-            code: u16,
-            reason: [512]u8,
-        };
-        const ErrorEvent = extern struct { socket: c_int };
-
-        extern fn emscripten_websocket_new(attrs: *Attributes) c_int;
-        extern fn emscripten_websocket_send_binary(socket: c_int, data: [*]const u8, len: c_uint) c_int;
-        extern fn emscripten_websocket_get_ready_state(socket: c_int, state: *u16) c_int;
-        extern fn emscripten_websocket_delete(socket: c_int) c_int;
-        extern fn emscripten_websocket_set_onopen_callback_on_thread(socket: c_int, userData: ?*anyopaque, cb: *const fn (c_int, *const OpenEvent, ?*anyopaque) callconv(.c) bool, thread: usize) c_int;
-        extern fn emscripten_websocket_set_onmessage_callback_on_thread(socket: c_int, userData: ?*anyopaque, cb: *const fn (c_int, *const MessageEvent, ?*anyopaque) callconv(.c) bool, thread: usize) c_int;
-        extern fn emscripten_websocket_set_onerror_callback_on_thread(socket: c_int, userData: ?*anyopaque, cb: *const fn (c_int, *const ErrorEvent, ?*anyopaque) callconv(.c) bool, thread: usize) c_int;
-        extern fn emscripten_websocket_set_onclose_callback_on_thread(socket: c_int, userData: ?*anyopaque, cb: *const fn (c_int, *const CloseEvent, ?*anyopaque) callconv(.c) bool, thread: usize) c_int;
-    };
-
-    alloc: std.mem.Allocator,
-    session: Session,
-    port: u16,
-    url_buf: [24]u8 = undefined,
-    ws: c_int = 0,
-    open: bool = false,
-    // frames until the next connect attempt (boot connects on frame 1;
-    // absent bridge and silent handshakes retry with backoff)
-    retry_in: u32 = 0,
-    attempts: u32 = 0,
-    fail_logged: bool = false,
-
-    pub fn start(alloc: std.mem.Allocator, port: u16) Error!Self {
-        var self = Self{ .alloc = alloc, .session = .{ .alloc = alloc }, .port = port };
-        // The URL lives in self.url_buf; it is read fresh at every
-        // connect (start's result is value-copied into Engine.repl).
-        _ = std.fmt.bufPrintZ(&self.url_buf, "ws://127.0.0.1:{d}/", .{port}) catch unreachable;
-        return self;
-    }
-
-    pub fn deinit(self: *Self) void {
-        if (self.ws != 0) {
-            _ = Ws.emscripten_websocket_delete(self.ws);
-            self.ws = 0;
-        }
-        self.session.deinit();
-    }
-
-    pub fn poll(self: *Self, e: eng.Engine) void {
-        if (self.open) {
-            self.session.process(e, WsSender{ .ws = self.ws });
-            if (self.session.closed) {
-                // Protocol-level drop: the socket survives (unlike
-                // native), a fresh dialect detection on the same client
-                // stream is accepted as-is (match native by resetting
-                // only on reconnection; this keeps a live client live).
-                self.session.reset();
-                eng.fbl.logLine("fabula: netrepl session dropped\n");
-            }
-            return;
-        }
-        if (self.retry_in > 0) self.retry_in -= 1;
-        if (self.retry_in == 0) self.connect();
-    }
-
-    // Registered on the first poll: by then Engine.boot has installed
-    // the server at its final address, which the callbacks capture.
-    fn connect(self: *Self) void {
-        self.attempts += 1;
-        self.session.reset();
-        if (self.ws != 0) {
-            _ = Ws.emscripten_websocket_delete(self.ws);
-            self.ws = 0;
-        }
-        var attrs = Ws.Attributes{ .url = @ptrCast(&self.url_buf) };
-        const ws = Ws.emscripten_websocket_new(&attrs);
-        if (ws < 0) {
-            self.logUnavailable();
-            self.retry_in = self.backoff();
-            return;
-        }
-        self.ws = ws;
-        const ctx: ?*anyopaque = @ptrCast(self);
-        _ = Ws.emscripten_websocket_set_onopen_callback_on_thread(ws, ctx, onOpen, calling_thread);
-        _ = Ws.emscripten_websocket_set_onmessage_callback_on_thread(ws, ctx, onMessage, calling_thread);
-        _ = Ws.emscripten_websocket_set_onerror_callback_on_thread(ws, ctx, onError, calling_thread);
-        _ = Ws.emscripten_websocket_set_onclose_callback_on_thread(ws, ctx, onClose, calling_thread);
-        // Watchdog: a handshake that neither opens nor errors retries.
-        self.retry_in = 300;
-    }
-
-    fn backoff(self: *Self) u32 {
-        // attempts 0/1 share the fast lane (post-open reconnects).
-        const n: u32 = if (self.attempts == 0) 0 else self.attempts - 1;
-        const frames: u32 = @as(u32, 30) << @as(u5, @intCast(@min(n, 6)));
-        return @min(frames, 1800);
-    }
-
-    fn logUnavailable(self: *Self) void {
-        if (self.fail_logged) return;
-        self.fail_logged = true;
-        var msg_buf: [176]u8 = undefined;
-        const msg = std.fmt.bufPrintZ(&msg_buf, "fabula: netrepl: no bridge at {s} (tools/repl-bridge.py; FABULA_REPL=0 disables)\n", .{std.mem.sliceTo(&self.url_buf, 0)}) catch return;
-        eng.fbl.logLine(msg);
-    }
-
-    fn onOpen(_: c_int, _: *const Ws.OpenEvent, userData: ?*anyopaque) callconv(.c) bool {
-        const self: *Self = @ptrCast(@alignCast(userData.?));
-        self.open = true;
-        self.retry_in = 0;
-        eng.fbl.logLine("fabula: netrepl attached\n");
-        return true;
-    }
-
-    fn onMessage(_: c_int, ev: *const Ws.MessageEvent, userData: ?*anyopaque) callconv(.c) bool {
-        const self: *Self = @ptrCast(@alignCast(userData.?));
-        if (ev.is_text) return true; // the bridge sends binary only
-        const data = ev.data orelse return true;
-        self.session.append(data[0..ev.num_bytes]);
-        return true;
-    }
-
-    fn onError(_: c_int, _: *const Ws.ErrorEvent, userData: ?*anyopaque) callconv(.c) bool {
-        const self: *Self = @ptrCast(@alignCast(userData.?));
-        self.open = false;
-        self.logUnavailable();
-        self.retry_in = self.backoff();
-        return true;
-    }
-
-    fn onClose(_: c_int, _: *const Ws.CloseEvent, userData: ?*anyopaque) callconv(.c) bool {
-        const self: *Self = @ptrCast(@alignCast(userData.?));
-        const was_open = self.open;
-        self.open = false;
-        self.session.reset();
-        // Bridge restarts reconnect from the fast lane; repeated failed
-        // boots back off per attempt.
-        if (was_open) self.attempts = 0;
-        self.retry_in = self.backoff();
-        return true;
-    }
-
-    const WsSender = struct {
-        ws: c_int,
-        fn send(self: @This(), bytes: []const u8) bool {
-            // Not OPEN throws in the browser; the reply is dropped like
-            // a native RST.
-            var state: u16 = 0;
-            if (Ws.emscripten_websocket_get_ready_state(self.ws, &state) < 0) return false;
-            if (state != ws_open) return false;
-            return Ws.emscripten_websocket_send_binary(self.ws, bytes.ptr, @intCast(bytes.len)) == 0;
-        }
-    };
 };
 
 test "netrepl line round-trip: connect, eval, error, result" {

@@ -278,14 +278,7 @@ Restart plan (session boundaries flex). NEXT SESSION starts at 2.
    reload! + mtime watch + module-cache drop; scene teardown + fresh
    register! makes re-definitions bind in the running game; watcher
    rides -Dnetrepl (game releases strip both), cfun stays everywhere.
-9. [x] Web netrepl (2026-12-08; details in docs/journal.md): the
-   engine's web build speaks the same spork wire protocol over ONE
-   emscripten WebSocket to a local dev bridge (tools/repl-bridge.py,
-   byte-transparent TCP<->WS pair, one editor at a time); the shared
-   Session code keeps native and web on one protocol implementation;
-   gate: scripts/web-repl (bridge + headless Chromium bundle + probe
-   over the real wire, both dialects) + a real headless nvim+conjure
-   eval round trip through the bridge into the browser engine.
+9. Web netrepl (WebSocket bridge + browser verification).
 10. Proof targets from the protocol day: combat (sensors/triggers,
     health in ent/data, impulse knockback) and score (HUD). Their
     known gaps (text/HUD surface, sensor/trigger overlap) get a mini
