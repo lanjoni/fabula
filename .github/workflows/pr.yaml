@@ -16,6 +16,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - uses: actions/cache@v4
+        with:
+          path: tools/zig
+          key: zig-toolchain-${{ hashFiles('tools/install.sh', 'tools/UPSTREAM') }}
+
       - run: tools/install.sh zig
 
       - run: tools/zig/zig fmt build.zig src/ --check
@@ -26,7 +31,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - uses: actions/cache@v4
+        with:
+          path: tools/zig
+          key: zig-toolchain-${{ hashFiles('tools/install.sh', 'tools/UPSTREAM') }}
+
       - run: tools/install.sh zig
+
+      # The compile graph (raylib/janet objects + the Debug test
+      # binary of every suite) dominates this job; restore-keys keep
+      # the cache warm across PRs since zig invalidates by content.
+      - uses: actions/cache@v4
+        with:
+          path: .zig-cache
+          key: zig-test-${{ runner.os }}-${{ hashFiles('build.zig', 'build.zig.zon') }}
+          restore-keys: zig-test-${{ runner.os }}-
 
       - run: tools/zig/zig build test --summary all
 
@@ -36,7 +55,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - run: tools/install.sh zig
+      - uses: actions/cache@v4
+        with:
+          path: tools/zig
+          key: zig-toolchain-${{ hashFiles('tools/install.sh', 'tools/UPSTREAM') }}
 
       - name: Install raylib system dependencies
         run: |
@@ -44,6 +66,18 @@ jobs:
           sudo apt-get install -y \
             libgl1-mesa-dev libx11-dev libxext-dev libxcursor-dev \
             libxrandr-dev libxinerama-dev libxi-dev
+
+      - run: tools/install.sh zig
+
+      # Separate key from the test job so the ReleaseSafe link graph
+      # does not thrash the Debug one (each PR adds examples, which is
+      # where the 11-minute growth came from).
+      - name: Cache ReleaseSafe compile graph
+        uses: actions/cache@v4
+        with:
+          path: .zig-cache
+          key: zig-native-${{ runner.os }}-${{ hashFiles('build.zig', 'build.zig.zon') }}
+          restore-keys: zig-native-${{ runner.os }}-
 
       - run: tools/zig/zig build -Doptimize=ReleaseSafe --summary all
 
@@ -53,8 +87,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - run: tools/install.sh zig
-
       - name: Cache emsdk 7.0.1
         id: emsdk-cache
         uses: actions/cache@v4
@@ -63,6 +95,24 @@ jobs:
           key: emsdk-7.0.1
 
       - run: tools/install.sh emsdk
+
+      - uses: actions/cache@v4
+        with:
+          path: tools/zig
+          key: zig-toolchain-${{ hashFiles('tools/install.sh', 'tools/UPSTREAM') }}
+
+      - run: tools/install.sh zig
+
+      # scripts/wasm caches its emcc objects/archives (raylib, joltc.a,
+      # zrecast.a, janet.o) under zig-out/web/tmp; the key pins the
+      # whole emcc input set, so flag/vendor changes rebuild from
+      # scratch (deliberate: a stale .o under changed flags would ship
+      # the wrong bundle).
+      - name: Cache emcc objects + archives
+        uses: actions/cache@v4
+        with:
+          path: zig-out/web/tmp
+          key: wasm-cc-${{ hashFiles('scripts/wasm', 'vendor/**/*.c', 'vendor/**/*.cpp', 'vendor/**/*.h') }}
 
       - run: ./scripts/wasm
 

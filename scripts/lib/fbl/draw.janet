@@ -9,13 +9,13 @@ Queue a solid capsule."
   nil)
 
 (def cube!
-  "(fbl.draw/cube! pos he color)
+  "(fbl.draw/cube! pos he color) / (fbl.draw/cube! pos he color rot)
 
-Queue a solid cube: pos [x y z], he [hx hy hz] half-extents, color [r g b] or [r g b a] 0-255."
+Queue a solid cube: pos [x y z], he [hx hy hz] half-extents, color [r g b] or [r g b a] 0-255, optional rot quaternion [x y z w]."
   nil)
 
 (def cube-wires!
-  "(fbl.draw/cube-wires! pos he color)
+  "(fbl.draw/cube-wires! pos he color) / + optional rot
 
 Queue a wire cube. Same argument shapes as fbl.draw/cube!."
   nil)
@@ -30,6 +30,12 @@ Queue a solid cylinder."
   "(fbl.draw/grid! rows spacing)
 
 Queue the debug grid rows x rows."
+  nil)
+
+(def line!
+  "(fbl.draw/line! from to color)
+
+Queue a 3D line segment from to."
   nil)
 
 (def plane!

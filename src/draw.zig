@@ -18,6 +18,7 @@ pub const Kind = enum {
     plane,
     grid,
     text,
+    line,
 };
 
 pub const Item = struct {
@@ -27,9 +28,12 @@ pub const Item = struct {
     // params[0] = radius; capsule/cylinder: params[0] = half-height,
     // params[1] = radius; plane: params[0] = hx, params[1] = hz;
     // grid: params[0] = rows, params[1] = spacing; text: params[0] = x,
-    // params[1] = y, params[2] = size.
+    // params[1] = y, params[2] = size; line: 3D end point.
     params: [3]f32 = .{ 0, 0, 0 },
     color: [4]u8 = .{ 255, 255, 255, 255 },
+    // Optional rotation for cube/cube-wires (quaternion [x y z w]);
+    // identity draws axis-aligned.
+    rot: [4]f32 = .{ 0, 0, 0, 1 },
     // Text bytes with a trailing NUL for raylib's DrawText. .text
     // items own their bytes (allocated with the queue's allocator and
     // freed by clear()); producers pass copies, never GC-managed Janet

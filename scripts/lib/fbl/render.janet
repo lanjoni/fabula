@@ -8,6 +8,24 @@
 Node tables for a loaded glTF: {:name :extras :pos :rot :scale} in file order (name/extras/pos/rot/scale are nil when the node omits them). extras is a table of the glTF node's custom properties (Crocotile objects export them)."
   nil)
 
+(def light-add!
+  "(fbl.render/light-add! props) -> id
+
+Add a light: :kind :directional | :point | :spot (required), :cast-shadows (default false), :enabled (default true), :pos [x y z], :color [r g b] floats, :intensity (default 1). Over MAX lights throws; over-budget lights are admitted with a one-time latch warning (the budget is a floor, not a ceiling)."
+  nil)
+
+(def light-remove!
+  "(fbl.render/light-remove! id)
+
+Remove a light by id (from light-add!)."
+  nil)
+
+(def light-set!
+  "(fbl.render/light-set! id props)
+
+Update a light's props. Only the given keys change; kind/shadow/enabled changes recompute the budget rig."
+  nil)
+
 (def load-gltf
   "(fbl.render/load-gltf path)
 

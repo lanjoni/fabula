@@ -1,7 +1,8 @@
 // Shared host harness (docs/protocol.md "Host harness"): the only Zig a
 // game writes is one host.run call. Owns window + present, device feeds
-// (keys/buttons/axes -> fbl.input, pointer deltas -> the harness orbit
-// camera until the fbl.camera cfuns land), the engine boot, the
+// (keys/buttons/axes -> fbl.input, pointer deltas + pose feeds ->
+// fbl.camera, camera pose published by the mode state),
+// wall-clock dt, the engine boot, the
 // per-frame engine loop (game hook -> scene updates -> deferred
 // transitions -> input post-update), the auto-draw of :mesh entities
 // under the engine lit shader (with the default one-caster shadow rig),
@@ -46,8 +47,8 @@ pub const Opts = struct {
     width: c_int = 960,
     height: c_int = 600,
     clear_color: rl.Color = rl.SKYBLUE,
-    // Harness orbit camera start distance; auto-framed to entity mesh
-    // bounds once meshes exist (fbl.camera cfuns land in session 5).
+    // Harness orbit camera start distance; the fbl.camera mode surface
+    // (set-mode!/update!) owns the pose from session 5 on.
     camera_dist: f32 = 20,
     // Which mouse button orbits the camera while held. Games that bind
     // the left button to an action (physics-shapes fires on click) pass
@@ -193,7 +194,6 @@ pub const Harness = struct {
     e: eng.Engine,
     store: *GltfStore,
     lit: rl.Shader,
-    orbit: eng.camera.Orbit = undefined,
     did_frame: bool = false,
     shot: ?Shot = null,
     frames: usize = 0,
@@ -240,7 +240,6 @@ fn frameOnce(h: *Harness) void {
     const opts = h.opts;
     const lit = h.lit;
     const store = h.store;
-    const orbit = &h.orbit;
 
     var key_count: usize = 0;
     for (0..h.held_keys.len) |code| {
@@ -272,14 +271,23 @@ fn frameOnce(h: *Harness) void {
         .axes = &h.axes,
     });
 
-    // Pointer deltas feed the harness orbit camera (fbl.camera
-    // cfuns land later; the feed is already harness-owned per the
-    // protocol's device-feed contract).
+    // Pointer deltas feed fbl.camera's orbit state when the mode is
+    // orbit (scripts drive fp/follow pointers via the mode surface).
+    // Wheel zoom is the same story.
     if (rl.IsMouseButtonDown(opts.orbit_button)) {
         const d = rl.GetMouseDelta();
-        orbit.rotate(d.x, d.y);
+        e.cam.rotatePointer(d.x, d.y);
     }
-    orbit.zoom(rl.GetMouseWheelMove());
+    e.cam.zoomPointer(rl.GetMouseWheelMove());
+
+    // Device feed for the camera surface: pointer pixel position and
+    // viewport back the screen-ray picking cfun.
+    const mouse = rl.GetMousePosition();
+    e.cam.pointer = .{ mouse.x, mouse.y };
+    e.cam.viewport = .{
+        @floatFromInt(rl.GetScreenWidth()),
+        @floatFromInt(rl.GetScreenHeight()),
+    };
 
     // Engine loop: game hook -> scene updates + deferred
     // transitions -> physics fixed-timestep steps. While the window
@@ -288,13 +296,16 @@ fn frameOnce(h: *Harness) void {
     // accumulator gains nothing. Script errors fail the frame, not
     // the engine.
     const dt: f64 = if (rl.IsWindowHidden()) 0 else @floatCast(rl.GetFrameTime());
-    // Publish the harness camera state for fbl.camera/pos,target
-    // (scripts derive the camera basis from these).
-    const cp = orbit.position();
-    e.cam.pos = .{ cp[0], cp[1], cp[2] };
-    e.cam.target = orbit.target;
+    // Camera pose publish: the mode state owns it (orbit/follow/
+    // first-person); follow damp needs the frame dt.
+    e.cam.tick(@floatCast(dt));
 
-    e.runFrame(dt) catch return;
+    // A per-frame script error must NOT skip the present: an aborted
+    // frame here used to freeze the window (and starve FABULA_SHOT's
+    // frame counter — see the session-5 journal note). The frame still
+    // renders and carries a red hint; engine-side logs carry details.
+    var script_error = false;
+    if (e.runFrame(dt)) |_| {} else |_| script_error = true;
 
     // Protocol: just-pressed flags clear at end of frame, after the
     // update callbacks.
@@ -334,8 +345,8 @@ fn frameOnce(h: *Harness) void {
     }
 
     const cam = rl.Camera{
-        .position = toV3(orbit.position()),
-        .target = toV3(orbit.target),
+        .position = toV3(e.cam.pos),
+        .target = toV3(e.cam.target),
         .up = .{ .x = 0, .y = 1, .z = 0 },
         .fovy = 50.0,
         .projection = rl.CAMERA_PERSPECTIVE,
@@ -351,8 +362,32 @@ fn frameOnce(h: *Harness) void {
     for (e.draw.items.items) |item| {
         const col = toColor(item.color);
         switch (item.kind) {
-            .cube => rl.DrawCube(toV3(item.pos), item.params[0] * 2, item.params[1] * 2, item.params[2] * 2, col),
-            .cube_wires => rl.DrawCubeWires(toV3(item.pos), item.params[0] * 2, item.params[1] * 2, item.params[2] * 2, col),
+            .cube, .cube_wires => {
+                // Non-identity rotation draws through the ECS matrix
+                // path (column-major quat -> matrix, same rule the
+                // body-draw lesson established).
+                const rotated = item.rot[0] != 0 or item.rot[1] != 0 or
+                    item.rot[2] != 0 or item.rot[3] != 1;
+                if (rotated) {
+                    const m = eng.ecs.toMat(.{
+                        .pos = item.pos,
+                        .rot = item.rot,
+                        .scale = .{ 1, 1, 1 },
+                    });
+                    rlPushMatrix();
+                    rlMultMatrixf(@ptrCast(&m));
+                    if (item.kind == .cube) {
+                        rl.DrawCube(.{ .x = 0, .y = 0, .z = 0 }, item.params[0] * 2, item.params[1] * 2, item.params[2] * 2, col);
+                    } else {
+                        rl.DrawCubeWires(.{ .x = 0, .y = 0, .z = 0 }, item.params[0] * 2, item.params[1] * 2, item.params[2] * 2, col);
+                    }
+                    rlPopMatrix();
+                } else if (item.kind == .cube) {
+                    rl.DrawCube(toV3(item.pos), item.params[0] * 2, item.params[1] * 2, item.params[2] * 2, col);
+                } else {
+                    rl.DrawCubeWires(toV3(item.pos), item.params[0] * 2, item.params[1] * 2, item.params[2] * 2, col);
+                }
+            },
             .sphere => rl.DrawSphere(toV3(item.pos), item.params[0], col),
             .sphere_wires => rl.DrawSphereWires(toV3(item.pos), item.params[0], 16, 16, col),
             .capsule => rl.DrawCapsule(
@@ -366,22 +401,25 @@ fn frameOnce(h: *Harness) void {
             .cylinder => rl.DrawCylinder(toV3(item.pos), item.params[1], item.params[1], item.params[0] * 2, 16, col),
             .plane => rl.DrawPlane(toV3(item.pos), .{ .x = item.params[0] * 2, .y = item.params[1] * 2 }, col),
             .grid => rl.DrawGrid(@intFromFloat(item.params[0]), item.params[1]),
+            .line => rl.DrawLine3D(toV3(item.pos), toV3(item.params), col),
             .text => {}, // 2D overlay pass below
         }
     }
     rl.EndMode3D();
     rlEnableBackfaceCulling();
 
-    // Camera framing: orbit around the mesh bounds once (the
-    // fbl.camera cfuns will own this from session 5).
-    if (drawn > 0 and !h.did_frame and h.have_bounds) {
+    // Camera framing: orbit around the mesh bounds once, deferring to
+    // script camera ownership (set-mode!/update! set script-driven).
+    if (drawn > 0 and !h.did_frame and h.have_bounds and
+        e.cam.mode == .orbit and !e.cam.script_driven)
+    {
         const center: [3]f32 = .{
             (h.bounds_min[0] + h.bounds_max[0]) / 2.0,
             (h.bounds_min[1] + h.bounds_max[1]) / 2.0,
             (h.bounds_min[2] + h.bounds_max[2]) / 2.0,
         };
         const size = @max(@max(h.bounds_max[0] - h.bounds_min[0], h.bounds_max[1] - h.bounds_min[1]), h.bounds_max[2] - h.bounds_min[2]);
-        orbit.frame(center, size);
+        e.cam.orbit.frame(center, size);
         h.did_frame = true;
     }
 
@@ -404,6 +442,9 @@ fn frameOnce(h: *Harness) void {
         const fps_w = rl.MeasureText(fps_label.ptr, 18);
         rl.DrawText(fps_label.ptr, opts.width - fps_w - 10, 10, 18, rl.DARKGREEN);
     }
+    if (script_error) {
+        rl.DrawText("script error this frame (see console)", 10, opts.height - 30, 18, rl.RED);
+    }
 
     e.draw.clear();
     e.render.endFrame(@intCast(@max(0, rl.GetFPS())));
@@ -414,6 +455,7 @@ fn frameOnce(h: *Harness) void {
 
 pub fn run(opts: Opts) !void {
     const e = try eng.Engine.boot(.{ .fbl_lib = opts.fbl_lib });
+    e.cam.orbit = eng.camera.Orbit{ .dist = opts.camera_dist };
 
     // Window first: load-gltf runs from scripts and needs a live GL
     // context behind the loader hook.
@@ -452,7 +494,6 @@ pub fn run(opts: Opts) !void {
         .e = e,
         .store = store,
         .lit = lit,
-        .orbit = eng.camera.Orbit{ .dist = opts.camera_dist },
         .shadow_on = render_shadow.knobEnabled(),
         .shadow_locs = lit_shader.shadowLocs(lit),
         .shot = if (is_web) null else shotArgs(),
