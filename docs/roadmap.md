@@ -222,6 +222,16 @@ Restart plan (session boundaries flex). NEXT SESSION starts at 2.
    overlay gaps they carry in the journal. triangle stays a pre-Janet
    build gate by design, not a port. One session each, or batched as
    capacity allows.
+   [x] Partial (2026-12-07): the light-cfun shader hookup (directional
+   + point + spot + the shadow-caster slot, per-frame from the
+   fbl.render rig) + shadowmap and shadow-boxes as pure Janet scripts,
+   including the animation surface the dancing robot forced
+   (fbl.render/anim-count + anim-frame! over host anim hooks);
+   details/docs/veto flags in docs/journal.md and the protocol render/
+   section. OPEN: the batch-view port needs a protocol question first —
+   scripts cannot read mesh vertex/index data nor upload a baked mesh,
+   so static-geometry batching is unreachable from Janet without a
+   mesh/batching cfun set the human must sign off.
 7. NetREPL (native, line protocol; round-trip test learned the hard
    way in the prior attempt is in journal history).
 8. Hot-reload (game/reload! + mtime watch + module-cache drop for

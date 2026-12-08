@@ -177,6 +177,11 @@ steps characters — scripts only set velocities:
     `{:name :extras :pos :rot :scale}` — names + custom properties as
     data for the feles-tales-style adapter pattern (glb scene ->
     entities). The full level/ mapping lands with Phase 5.
+  - `(fbl.render/anim-count handle)` -> n — skinned animations on the
+    asset (0 when none); `(fbl.render/anim-frame! handle anim frame)`
+    — apply a pose per frame; `frame` is a script-owned counting value
+    that the host wraps modulo the animation's keyframe count. Agent
+    fill flagged for veto (the shadowmap port's dancing robot).
   - GPU resources free when the last entity referencing the mesh is
     destroyed (engine-side refcount; shutdown releases stragglers) —
     the implementable reading of the origin-teardown guarantee for
