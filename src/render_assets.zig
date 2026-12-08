@@ -20,6 +20,19 @@ pub const Loader = struct {
     unload: *const fn (ctx: *anyopaque, handle: u32) void,
 };
 
+// Skinned-asset animations (protocol render/, agent fill flagged for
+// veto): the host loads the ModelAnimations at load time and applies
+// poses; the engine only validates handles and forwards.
+pub const AnimHooks = struct {
+    ctx: *anyopaque,
+    // 0 when the asset has no animations.
+    count: *const fn (ctx: *anyopaque, handle: u32) callconv(.c) c_int,
+    // Applies a pose; `frame` may be any count-up value — the host
+    // wraps it modulo the animation's keyframe count (the demo
+    // semantics).
+    frame: *const fn (ctx: *anyopaque, handle: u32, anim: c_int, frame: c_int) callconv(.c) void,
+};
+
 pub const Entry = struct {
     doc: gltf_nodes.Doc,
     refs: u32 = 0,
@@ -32,6 +45,7 @@ pub const State = struct {
     next_handle: u32 = 1,
     entries: std.AutoHashMapUnmanaged(u32, Entry) = .empty,
     loader: ?Loader = null,
+    anims: ?AnimHooks = null,
 
     pub fn init(allocator: std.mem.Allocator) State {
         return .{ .allocator = allocator };
@@ -52,6 +66,10 @@ pub const State = struct {
 
     pub fn setLoader(self: *State, l: Loader) void {
         self.loader = l;
+    }
+
+    pub fn setAnimHooks(self: *State, a: AnimHooks) void {
+        self.anims = a;
     }
 
     // Parses node data and pulls the GPU side through the loader hook.

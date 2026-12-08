@@ -2,21 +2,24 @@ const std = @import("std");
 const fbl = @import("fbl.zig");
 const j = @import("janet_h.zig");
 const lighting = @import("lighting.zig");
+const lit_shader = @import("lit_shader.zig");
 
 // The fbl.render light cfuns (docs/protocol.md render/): the light rig
 // with the budget policy (one shadow-caster + 4 point/spot, floors not
-// ceilings). Per-light pos/color/intensity are stored here and reach
-// the lit shader with Phase 5's shader hookup; today the harness keeps
-// its default directional config.
+// ceilings). Per-light pos/dir/color/intensity reach the lit shader
+// through the harness hookup each frame (pure hookup data below; the
+// script-facing cfuns stay raylib-free).
 
 var registered: ?*State = null;
 
 pub fn register(env: [*c]j.JanetTable, s: *State) fbl.Error!void {
     registered = s;
     const mod = try fbl.module(env, "render");
-    j.janet_def(mod, "light-add!", j.janet_wrap_cfunction(&cfunAdd), "(fbl.render/light-add! props) -> id\n\nAdd a light: :kind :directional | :point | :spot (required), :cast-shadows (default false), :enabled (default true), :pos [x y z], :color [r g b] floats, :intensity (default 1). Over MAX lights throws; over-budget lights are admitted with a one-time latch warning (the budget is a floor, not a ceiling).");
+    j.janet_def(mod, "light-add!", j.janet_wrap_cfunction(&cfunAdd), "(fbl.render/light-add! props) -> id\n\nAdd a light: :kind :directional | :point | :spot (required), :cast-shadows (default false), :enabled (default true), :pos [x y z] (bulb position; unused by directional), :dir [x y z] (directional: the to-light vector; spot: aim direction, normalized engine-side), :color [r g b] floats, :intensity (default 1), :range (point/spot falloff distance, default 10), :inner-deg / :outer-deg (spot cone angles in degrees, defaults 30/35), :shadow-bias (default per kind: directional 0.002, spot 0.0009), :shadow-strength (shadow attenuation, default 0.4). Over MAX lights throws; over-budget lights are admitted with a one-time latch warning (the budget is a floor, not a ceiling).");
     j.janet_def(mod, "light-remove!", j.janet_wrap_cfunction(&cfunRemove), "(fbl.render/light-remove! id)\n\nRemove a light by id (from light-add!).");
-    j.janet_def(mod, "light-set!", j.janet_wrap_cfunction(&cfunSet), "(fbl.render/light-set! id props)\n\nUpdate a light's props. Only the given keys change; kind/shadow/enabled changes recompute the budget rig.");
+    j.janet_def(mod, "light-set!", j.janet_wrap_cfunction(&cfunSet), "(fbl.render/light-set! id props)\n\nUpdate a light's props (same keys as light-add!; light-set! per frame drives moving lights). Only the given keys change; kind/shadow/enabled changes recompute the budget rig.");
+    j.janet_def(mod, "set-ambient!", j.janet_wrap_cfunction(&cfunSetAmbient), "(fbl.render/set-ambient! [r g b])\n\nScene ambient color the lit shader adds to every fragment (default from the engine's tuned viewer config).");
+    j.janet_def(mod, "set-gamma!", j.janet_wrap_cfunction(&cfunSetGamma), "(fbl.render/set-gamma! on)\n\nGamma-correct output (pow 1/2.2): the brighter, warmed raylib-example look. Default off.");
     try fbl.merge(env, "render");
 }
 
@@ -30,8 +33,18 @@ pub const Entry = struct {
     casts_shadow: bool = false,
     enabled: bool = true,
     pos: [3]f32 = .{ 0, 0, 0 },
+    // Directional: the to-light vector (the engine's lightDir
+    // convention); spot: aim direction (bulb -> target).
+    dir: [3]f32 = .{ 0, 1, 0 },
     color: [3]f32 = .{ 1, 1, 1 },
     intensity: f32 = 1,
+    range: f32 = 10,
+    inner_deg: f32 = 30,
+    outer_deg: f32 = 35,
+    // null = the kind default (directional 0.002, spot 0.0009) and
+    // the shader's 0.4 strength.
+    shadow_bias: ?f32 = null,
+    shadow_strength: ?f32 = null,
 };
 
 pub const State = struct {
@@ -39,6 +52,12 @@ pub const State = struct {
     rig: lighting.Rig = .{},
     entries: std.ArrayListUnmanaged(Entry) = .empty,
     next_id: u32 = 1,
+    ambient: [3]f32 = .{
+        lit_shader.default_config.ambient[0],
+        lit_shader.default_config.ambient[1],
+        lit_shader.default_config.ambient[2],
+    },
+    gamma: bool = false,
 
     pub fn deinit(self: *State) void {
         self.entries.deinit(self.allocator);
@@ -136,6 +155,30 @@ fn fillEntry(v: j.Janet, entry: *Entry) void {
         if (j.janet_checktype(iv, j.JANET_NUMBER) == 0) j.janet_panic("fbl.render/light-add!: :intensity must be a number");
         entry.intensity = @floatCast(j.janet_unwrap_number(iv));
     }
+    const kd = j.janet_ckeywordv("dir");
+    const dv = j.janet_get(v, kd);
+    if (j.janet_checktype(dv, j.JANET_NIL) == 0) entry.dir = readVec3(dv, "light-add!", ":dir");
+    const kr = j.janet_ckeywordv("range");
+    const rv = j.janet_get(v, kr);
+    if (j.janet_checktype(rv, j.JANET_NIL) == 0) entry.range = numberKey(rv, "light-add!", "range", "");
+    const kcon = j.janet_ckeywordv("inner-deg");
+    const inv = j.janet_get(v, kcon);
+    if (j.janet_checktype(inv, j.JANET_NIL) == 0) entry.inner_deg = numberKey(inv, "light-add!", "inner-deg", "");
+    const kou = j.janet_ckeywordv("outer-deg");
+    const ouv = j.janet_get(v, kou);
+    if (j.janet_checktype(ouv, j.JANET_NIL) == 0) entry.outer_deg = numberKey(ouv, "light-add!", "outer-deg", "");
+    const kb = j.janet_ckeywordv("shadow-bias");
+    const bv = j.janet_get(v, kb);
+    if (j.janet_checktype(bv, j.JANET_NIL) == 0) entry.shadow_bias = numberKey(bv, "light-add!", "shadow-bias", "");
+    const kstr = j.janet_ckeywordv("shadow-strength");
+    const sv2 = j.janet_get(v, kstr);
+    if (j.janet_checktype(sv2, j.JANET_NIL) == 0) entry.shadow_strength = numberKey(sv2, "light-add!", "shadow-strength", "");
+}
+
+fn numberKey(v: j.Janet, fname: []const u8, what: []const u8, _: []const u8) f32 {
+    if (j.janet_checktype(v, j.JANET_NUMBER) == 0)
+        fbl.panicFmt(&msg_buf, "fbl.render/{s}: :{s} must be a number", .{ fname, what });
+    return @floatCast(j.janet_unwrap_number(v));
 }
 
 fn idOf(v: j.Janet, comptime fname: []const u8) u32 {
@@ -208,10 +251,146 @@ fn cfunSet(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
         if (j.janet_checktype(iv, j.JANET_NUMBER) == 0) j.janet_panic("fbl.render/light-set!: :intensity must be a number");
         entry.intensity = @floatCast(j.janet_unwrap_number(iv));
     }
+    const kd = j.janet_ckeywordv("dir");
+    const dv = j.janet_get(props, kd);
+    if (j.janet_checktype(dv, j.JANET_NIL) == 0) entry.dir = readVec3(dv, "light-set!", ":dir");
+    const kr = j.janet_ckeywordv("range");
+    const rv = j.janet_get(props, kr);
+    if (j.janet_checktype(rv, j.JANET_NIL) == 0) entry.range = numberKey(rv, "light-set!", "range", "");
+    const kcon = j.janet_ckeywordv("inner-deg");
+    const inv = j.janet_get(props, kcon);
+    if (j.janet_checktype(inv, j.JANET_NIL) == 0) entry.inner_deg = numberKey(inv, "light-set!", "inner-deg", "");
+    const kou = j.janet_ckeywordv("outer-deg");
+    const ouv = j.janet_get(props, kou);
+    if (j.janet_checktype(ouv, j.JANET_NIL) == 0) entry.outer_deg = numberKey(ouv, "light-set!", "outer-deg", "");
+    const kb = j.janet_ckeywordv("shadow-bias");
+    const bv = j.janet_get(props, kb);
+    if (j.janet_checktype(bv, j.JANET_NIL) == 0) entry.shadow_bias = numberKey(bv, "light-set!", "shadow-bias", "");
+    const kstr = j.janet_ckeywordv("shadow-strength");
+    const sv2 = j.janet_get(props, kstr);
+    if (j.janet_checktype(sv2, j.JANET_NIL) == 0) entry.shadow_strength = numberKey(sv2, "light-set!", "shadow-strength", "");
     st.entries.items[i] = entry;
     // Budget rig only changes when the admission-relevant flags change.
     if (entry.kind != before.kind or entry.casts_shadow != before.casts_shadow or entry.enabled != before.enabled) st.rebuild();
     return j.janet_wrap_nil();
+}
+
+fn cfunSetAmbient(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 1);
+    state().ambient = readVec3(argv[0], "set-ambient!", "ambient");
+    return j.janet_wrap_nil();
+}
+
+fn cfunSetGamma(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 1);
+    state().gamma = j.janet_truthy(argv[0]) != 0;
+    return j.janet_wrap_nil();
+}
+
+// --- shader hookup (pure; the harness uploads it into the fixed slots) ---
+
+// The budgeted shadow-caster slot: which light casts and how its map
+// compares. Directional casters frame scene bounds (host-side data),
+// spot casters raster from the bulb.
+pub const Caster = union(enum) {
+    directional: struct { dir: [3]f32, bias: f32, strength: f32 },
+    spot: struct { pos: [3]f32, range: f32, bias: f32, strength: f32 },
+};
+
+// One frame's shader inputs from the light rig. null (hookupOf) means
+// "no script lights": the harness keeps its boot shader config (the
+// default viewer directional), so scripts that never call light cfuns
+// see byte-identical rendering to pre-hookup sessions.
+pub const Hookup = struct {
+    dir: [3]f32,
+    light_color: [4]f32,
+    ambient: [4]f32,
+    points: [4]lit_shader.Point = undefined,
+    point_count: usize = 0,
+    point_range: f32 = 10,
+    spot: ?lit_shader.Spot = null,
+    caster: ?Caster = null,
+    gamma: bool = false,
+};
+
+fn cosOf(deg: f32) f32 {
+    const rad = deg * std.math.pi / 180.0;
+    return @cos(rad);
+}
+
+fn defaultBias(kind: lighting.Kind) f32 {
+    // NDc bias scales hyperbolically: perspective (spot) maps use the
+    // smaller base the shadow-boxes session proved (0.0009).
+    return if (kind == .spot) 0.0009 else 0.002;
+}
+
+pub fn hookupOf(s: *State) ?Hookup {
+    if (s.entries.items.len == 0) return null;
+    var h = Hookup{
+        .dir = .{ 0, 1, 0 },
+        .light_color = .{ 0, 0, 0, 1 },
+        .ambient = .{ s.ambient[0], s.ambient[1], s.ambient[2], 1 },
+        .gamma = s.gamma,
+    };
+    var have_dir = false;
+    for (s.entries.items) |e| {
+        if (!e.enabled) continue;
+        switch (e.kind) {
+            .directional => {
+                if (h.caster == null and e.casts_shadow) {
+                    h.caster = .{ .directional = .{
+                        .dir = norm3(e.dir),
+                        .bias = e.shadow_bias orelse defaultBias(.directional),
+                        .strength = e.shadow_strength orelse 0.4,
+                    } };
+                }
+                // First enabled directional owns the shader's single
+                // directional slot.
+                if (!have_dir) {
+                    have_dir = true;
+                    h.dir = norm3(e.dir);
+                    h.light_color = .{ e.color[0] * e.intensity, e.color[1] * e.intensity, e.color[2] * e.intensity, 1 };
+                }
+            },
+            .point => {
+                if (h.point_count < 4) {
+                    h.points[h.point_count] = .{
+                        .pos = e.pos,
+                        .color = .{ e.color[0], e.color[1], e.color[2], e.intensity },
+                    };
+                    if (h.point_count == 0) h.point_range = e.range;
+                    h.point_count += 1;
+                }
+            },
+            .spot => {
+                if (h.caster == null and e.casts_shadow) {
+                    h.caster = .{ .spot = .{
+                        .pos = e.pos,
+                        .range = e.range,
+                        .bias = e.shadow_bias orelse defaultBias(.spot),
+                        .strength = e.shadow_strength orelse 0.4,
+                    } };
+                }
+                // First enabled spot owns the shader's single spot slot.
+                if (h.spot == null) {
+                    h.spot = .{
+                        .pos = e.pos,
+                        .dir = norm3(e.dir),
+                        .color = .{ e.color[0], e.color[1], e.color[2], e.intensity },
+                        .range = e.range,
+                        .inner_cos = cosOf(e.inner_deg),
+                        .outer_cos = cosOf(e.outer_deg),
+                    };
+                }
+            },
+        }
+    }
+    return h;
+}
+
+fn norm3(v: [3]f32) [3]f32 {
+    const l = @sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    return if (l > 0) .{ v[0] / l, v[1] / l, v[2] / l } else v;
 }
 
 // --- tests ---
@@ -258,4 +437,64 @@ test "light cfuns: add, set, remove and budget admission" {
     _ = try engine.eval("(fbl.render/light-set! 3 {:intensity 1})");
     _ = try engine.eval("(fbl.render/light-remove! 3)");
     try testing.expectEqual(@as(usize, lighting.MAX_LIGHTS - 2), engine.lights.entries.items.len);
+}
+
+test "hookupOf: no entries is null; props map onto the shader slots" {
+    const engine = try test_engine.Engine.boot(.{});
+    defer engine.shutdown();
+
+    try testing.expectEqual(@as(?Hookup, null), hookupOf(engine.lights));
+
+    _ = try engine.eval("(fbl.render/set-ambient! [0.1 0.1 0.1])");
+    _ = try engine.eval("(fbl.render/set-gamma! true)");
+    // sun id 1, lamp id 2, spot id 3 (ids increment from boot).
+    _ = try engine.eval(
+        \\(do (fbl.render/light-add! {:kind :directional :cast-shadows true
+        \\                            :dir [0 2 0] :color [0.5 0.6 0.7] :intensity 2})
+        \\   (fbl.render/light-add! {:kind :point :pos [1 2 3] :color [1 1 1] :range 7})
+        \\   (fbl.render/light-add! {:kind :spot :pos [0 8 0] :dir [0 -1 0]
+        \\                           :cast-shadows true :range 24 :inner-deg 0 :outer-deg 90
+        \\                           :shadow-bias 0.001 :shadow-strength 0.25})
+        \\   nil)
+    );
+
+    // The enabled directional owns the dir/color slots (intensity folded
+    // into rgb) and carries the caster slot; ambient/gamma ride along.
+    var hk = hookupOf(engine.lights).?;
+    try testing.expectApproxEqAbs(@as(f64, 1), @as(f64, hk.dir[1]), 0.0001);
+    try testing.expectApproxEqAbs(@as(f64, 1.0), @as(f64, hk.light_color[0]), 0.0001);
+    try testing.expectApproxEqAbs(@as(f64, 1.2), @as(f64, hk.light_color[1]), 0.0001);
+    try testing.expectApproxEqAbs(@as(f64, 0.1), @as(f64, hk.ambient[0]), 0.0001);
+    try testing.expect(hk.gamma);
+    try testing.expectEqual(@as(usize, 1), hk.point_count);
+    try testing.expectApproxEqAbs(@as(f64, 1), @as(f64, hk.points[0].pos[0]), 0.0001);
+    try testing.expectEqual(@as(f32, 7), hk.point_range);
+    try testing.expect(hk.caster.? == .directional);
+    try testing.expectEqual(@as(f32, 0.002), hk.caster.?.directional.bias);
+
+    // Spot slots fill from the degrees: cos(0)=1 inner, cos(90)=0 outer.
+    if (hk.spot) |sp| {
+        try testing.expectApproxEqAbs(@as(f64, 1), @as(f64, sp.inner_cos), 0.0001);
+        try testing.expectApproxEqAbs(@as(f64, 0), @as(f64, sp.outer_cos), 0.0001);
+        try testing.expectApproxEqAbs(@as(f64, -1), @as(f64, sp.dir[1]), 0.0001);
+        try testing.expectEqual(@as(f32, 24), sp.range);
+    } else return error.TestUnexpectedResult;
+
+    // Disabling the directional hands the caster slot to the spot; the
+    // explicit :shadow-bias wins over the kind default.
+    _ = try engine.eval("(fbl.render/light-set! 1 {:enabled false})");
+    hk = hookupOf(engine.lights).?;
+    try testing.expect(hk.caster.? == .spot);
+    try testing.expectEqual(@as(f32, 0.001), hk.caster.?.spot.bias);
+    try testing.expectEqual(@as(f32, 0.25), hk.caster.?.spot.strength);
+    try testing.expectEqual(@as(f64, 0), @as(f64, hk.light_color[0]));
+}
+
+test "spot caster bias defaults to the perspective base" {
+    const engine = try test_engine.Engine.boot(.{});
+    defer engine.shutdown();
+    _ = try engine.eval("(fbl.render/light-add! {:kind :spot :cast-shadows true})");
+    const hk = hookupOf(engine.lights).?;
+    try testing.expect(hk.caster.? == .spot);
+    try testing.expectEqual(defaultBias(.spot), hk.caster.?.spot.bias);
 }

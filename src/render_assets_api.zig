@@ -27,6 +27,18 @@ pub fn register(env: [*c]j.JanetTable, s: *render_assets.State) fbl.Error!void {
         j.janet_wrap_cfunction(&cfunNodes),
         "(fbl.render/gltf-nodes handle)\n\nNode tables for a loaded glTF: {:name :extras :pos :rot :scale} in file order (name/extras/pos/rot/scale are nil when the node omits them). extras is a table of the glTF node's custom properties (Crocotile objects export them).",
     );
+    j.janet_def(
+        mod,
+        "anim-count",
+        j.janet_wrap_cfunction(&cfunAnimCount),
+        "(fbl.render/anim-count mesh-handle) -> n\n\nNumber of skinned glTF animations on the asset (0 when none).",
+    );
+    j.janet_def(
+        mod,
+        "anim-frame!",
+        j.janet_wrap_cfunction(&cfunAnimFrame),
+        "(fbl.render/anim-frame! mesh-handle anim frame)\n\nApply a skinned-asset animation pose; call per frame with your own counting value, the host wraps it modulo the animation's keyframe count. Unknown handles/animations raise.",
+    );
     // Re-merge so the merged prefix bindings see the cfuns just bound.
     try fbl.merge(env, "render");
 }
@@ -36,6 +48,7 @@ pub fn clearRegistered(s: *render_assets.State) void {
 }
 
 var err_buf: [1024]u8 = undefined;
+var msg_buf: [256]u8 = undefined;
 
 fn cfunLoad(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     j.janet_fixarity(argc, 1);
@@ -88,6 +101,48 @@ fn cfunNodes(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     }
     _ = j.janet_gcunroot(outv);
     return outv;
+}
+
+fn cfunAnimCount(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 1);
+    const st = registered orelse j.janet_panic("asset state not initialized");
+    if (j.janet_checktype(argv[0], j.JANET_NUMBER) == 0)
+        j.janet_panic("fbl.render/anim-count expects a mesh handle");
+    const id = readHandle(argv[0], "anim-count");
+    if (!st.exists(id)) j.janet_panic("fbl.render/anim-count: unknown mesh handle");
+    const hooks = st.anims orelse return j.janet_wrap_integer(0);
+    return j.janet_wrap_integer(hooks.count(hooks.ctx, id));
+}
+
+fn cfunAnimFrame(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 3);
+    const st = registered orelse j.janet_panic("asset state not initialized");
+    const id = readHandle(argv[0], "anim-frame!");
+    if (!st.exists(id)) j.janet_panic("fbl.render/anim-frame!: unknown mesh handle");
+    const anim = indexArg(argv[1], "anim");
+    const frame = indexArg(argv[2], "frame");
+    const hooks = st.anims orelse j.janet_panic("fbl.render/anim-frame!: no animations in this build (no host hook installed)");
+    hooks.frame(hooks.ctx, id, anim, frame);
+    return j.janet_wrap_nil();
+}
+
+fn indexArg(v: j.Janet, what: []const u8) c_int {
+    if (j.janet_checktype(v, j.JANET_NUMBER) == 0) {
+        fbl.panicFmt(&msg_buf, "fbl.render/anim-frame!: :{s} must be a non-negative integer", .{what});
+    }
+    const n = j.janet_unwrap_number(v);
+    if (!(n >= 0 and @floor(n) == n))
+        fbl.panicFmt(&msg_buf, "fbl.render/anim-frame!: :{s} must be a non-negative integer", .{what});
+    return @intFromFloat(n);
+}
+
+fn readHandle(v: j.Janet, comptime fname: []const u8) u32 {
+    if (j.janet_checktype(v, j.JANET_NUMBER) == 0)
+        fbl.panicFmt(&msg_buf, "fbl.render/{s} expects a mesh handle", .{fname});
+    const id = j.janet_unwrap_number(v);
+    if (!(id >= 1 and @floor(id) == id and id <= std.math.maxInt(u32)))
+        fbl.panicFmt(&msg_buf, "fbl.render/{s}: unknown mesh handle", .{fname});
+    return @intFromFloat(id);
 }
 
 fn stringOrNull(s: ?[]const u8) j.Janet {
@@ -183,4 +238,42 @@ test "asset cfuns load the fixture and expose nodes" {
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/load-gltf \"examples/missing.gltf\")"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/gltf-nodes 999)"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/load-gltf)"));
+}
+
+test "anim cfuns forward to the host hooks, validate handles" {
+    const engine = try @import("engine.zig").Engine.boot(.{});
+    defer engine.shutdown();
+    const st = engine.assets;
+
+    // No hooks: anim-count is 0 and anim-frame! raises.
+    _ = try st.load("assets/test/croctile/waterfallGuide18.gltf");
+    const none = try engine.eval("(fbl.render/anim-count 1)");
+    try std.testing.expectEqual(@as(c_int, 0), j.janet_unwrap_integer(none));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/anim-frame! 1 0 3)"));
+
+    // Hook-backed handle: count returns the hook's value; frame passes
+    // (handle, anim, frame) through.
+    const H = struct {
+        var last: [3]c_int = .{ 0, 0, 0 };
+        fn count(_: *anyopaque, h: u32) callconv(.c) c_int {
+            return if (h == 2) 1 else 0;
+        }
+        fn frame(_: *anyopaque, h: u32, a: c_int, f: c_int) callconv(.c) void {
+            last = .{ @intCast(h), a, f };
+        }
+    };
+    st.setAnimHooks(.{ .ctx = @ptrCast(st), .count = H.count, .frame = H.frame });
+    _ = try st.load("assets/test/croctile/waterfallGuide18.gltf"); // handle 2 exists
+    const n = try engine.eval("(fbl.render/anim-count 2)");
+    try std.testing.expectEqual(@as(c_int, 1), j.janet_unwrap_integer(n));
+    _ = try engine.eval("(fbl.render/anim-frame! 2 0 7)");
+    try std.testing.expectEqual(@as(c_int, 2), H.last[0]);
+    try std.testing.expectEqual(@as(c_int, 0), H.last[1]);
+    try std.testing.expectEqual(@as(c_int, 7), H.last[2]);
+
+    // Unknown handles and bad indices raise without touching the hook.
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/anim-count 99)"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/anim-frame! 99 0 3)"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/anim-frame! 2 -1 3)"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/anim-frame! 2 0 1.5)"));
 }

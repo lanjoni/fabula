@@ -271,6 +271,21 @@ const zero_point_range: f32 = 1000;
 const zero_points_pos = [4][3]f32{ .{ 0, 0, 0 }, .{ 0, 0, 0 }, .{ 0, 0, 0 }, .{ 0, 0, 0 } };
 const zero_points_color = [4][4]f32{ .{ 0, 0, 0, 0 }, .{ 0, 0, 0, 0 }, .{ 0, 0, 0, 0 }, .{ 0, 0, 0, 0 } };
 
+// Per-frame light hookup (light_api.Hookup): the directional slots with
+// the scene ambient, leaving the point/spot/shadow slots untouched.
+pub fn setDirLight(shader: rl.Shader, dir: [3]f32, color: [4]f32, ambient: [4]f32) void {
+    rl.SetShaderValue(shader, rl.GetShaderLocation(shader, "lightDir"), &dir, rl.SHADER_UNIFORM_VEC3);
+    rl.SetShaderValue(shader, rl.GetShaderLocation(shader, "lightColor"), &color, rl.SHADER_UNIFORM_VEC4);
+    rl.SetShaderValue(shader, rl.GetShaderLocation(shader, "ambient"), &ambient, rl.SHADER_UNIFORM_VEC4);
+}
+
+// No spot in the rig: the fixed slot evaluates the spot term off this
+// frame (same always-present-uniform pattern as shadowEnabled).
+pub fn disableSpot(shader: rl.Shader) void {
+    var off: f32 = 0.0;
+    rl.SetShaderValue(shader, rl.GetShaderLocation(shader, "spotEnabled"), &off, rl.SHADER_UNIFORM_FLOAT);
+}
+
 // Per-frame light updates (e.g. moving lights) reuse the same locations.
 // range: world-space falloff distance, squared smooth falloff.
 // Fixed-slot shadow term: the uniforms above always exist (no shader
