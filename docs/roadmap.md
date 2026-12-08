@@ -278,7 +278,7 @@ Restart plan (session boundaries flex). NEXT SESSION starts at 2.
    reload! + mtime watch + module-cache drop; scene teardown + fresh
    register! makes re-definitions bind in the running game; watcher
    rides -Dnetrepl (game releases strip both), cfun stays everywhere.
-9. Web script hot reload (2026-12-08; details in docs/journal.md).
+9. [x] Web script hot reload (2026-12-08; details in docs/journal.md).
    PIVOT on the human's call after the first attempt: the netrepl
    WebSocket-bridge shape (a local proxy tool piping editor TCP to
    the page) was reverted — the editor netrepl workflow stays
