@@ -261,6 +261,16 @@ Restart plan (session boundaries flex). NEXT SESSION starts at 2.
     health in ent/data, impulse knockback) and score (HUD). Their
     known gaps (text/HUD surface, sensor/trigger overlap) get a mini
     tuning round when they are reached.
+11. Human-refactor (flagged by the item-6 review, 2026-12-08): the
+    gen-mesh! spec is a tagged tuple `[:cube w h d]` — non-idiomatic
+    for the human. Reshape it map-first (e.g. `{:kind :cube :size
+    [...]}` or per-kind keys; the human picks the shape) across the
+    spec parser (src/render_assets_api.zig genSpecOf, one place), the
+    docs (protocol.md render/ entry + gen-mesh!/bake!/mesh-bounds
+    veto flags + regenerated editor stubs), and the three call sites
+    (shadowmap, shadow-boxes cube-spec helper, batch-view untouched —
+    it only calls bake!/mesh-bounds). Veto flag in protocol.md render/
+    is the tracking note for this decision.
 
 The earlier attempt's engine-side learnings stay in journal.md history
 (Janet keyword-call dispatch, fixed-timestep accumulator design, host

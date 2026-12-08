@@ -2260,3 +2260,12 @@ Agents read this first; the latest entry is the current truth.
     surfaces remain host-debug (no mesh-overlay draw path), and the
     port's camera fovy is the harness 50 vs the old demo's 45 (framing
     knobs stay harness data, not protocol).
+
+- Post-item-6 flag (user, 2026-12-08): the gen-mesh! spec shape
+  (tagged tuple [:cube w h d]) reads non-idiomatic to the human; a
+  map-first reshape is THEIR refactor, tracked as roadmap item 6.x ->
+  step 11 (next session may not touch it). Scope when reached: the
+  spec parser (one place, src/render_assets_api.zig genSpecOf), the
+  protocol render/ entry + veto flags, regenerated editor stubs, and
+  the shadowmap/shadow-boxes scripts' cube-spec call sites; the
+  engine-side GenSpec (host-hook data) survives any spec-shape change.
