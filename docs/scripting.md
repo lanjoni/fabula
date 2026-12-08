@@ -61,6 +61,21 @@ A reference Janet implementation ships with the engine (`scripts/lib/fsm.janet`)
 Query actions only. Key/gamepad mappings are data in one place. If you
 find raw key codes in gameplay code, move them to the input config.
 
+## Live tuning (netrepl)
+
+Values the game reads every frame can be retuned live from Conjure
+(`:ConjureConnect`), with one Janet rule to respect:
+
+- Declare tunables as `(var speed 10)` in the script and retune with
+  `(set speed 8)` — `set` mutates the cell already-compiled code reads.
+- `(def speed 8)` from the REPL creates a NEW binding: the REPL sees
+  the new value, but the game keeps the old one (Janet semantics —
+  compiled references hold the original cell). Not an engine bug; the
+  same holds in spork's netrepl.
+- Grouped tunables often read better as one mutable table:
+  `(def cfg @{:speed 10 :range 20})`, read `(:speed cfg)`, retune with
+  `(put cfg :speed 8)`. Tables mutate in place.
+
 ## Testing
 
 - Pure functions get tests (Janet test runner via `jpm`); scripts and

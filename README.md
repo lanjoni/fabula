@@ -77,6 +77,13 @@ tools/zig/zig build run-input-demo &   # any host-run game exposes this
 `print` output from an eval merges into its result, so `(doc
 fbl.render/gen-mesh!)` and friends read fine in the Conjure log.
 
+Retuning note:
+- `(var speed 10)` in scripts + `(set speed 8)` from the REPL = live
+  tune (works). `(def speed 8)` re-defs a NEW binding: the REPL shows
+  it, the already-compiled game code keeps the old cell (Janet
+  semantics). Grouped tunables as `@{...}` tables + `(put ...)` avoid
+  the question.
+
 - `FABULA_REPL_PORT=<n>` — rebinding port (default 9365, the
   spork/Conjure client default; `:ConjureConnect <port>` overrides)
 - `FABULA_REPL=0` — run without the server

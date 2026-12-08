@@ -2427,3 +2427,14 @@ Agents read this first; the latest entry is the current truth.
     correctly over the real wire with ZERO stderr lines, and real
     headless nvim + conjure: (set rp-speed 55) -> 55, rp-speed -> 55
     in the conjure log.
+- Same-day follow-up (user: "(def speed 8) redefs the var but the game
+  never fetches it"): Janet cell semantics, documented, not fixed by
+  design. Probe: (set speed 9) on a var reaches the game's
+  already-compiled fn (same cell) — (def speed 8) allocates a NEW
+  binding (repl sees 8, compiled code keeps 9) — (setdyn 'speed 7) no-
+  ops on module bindings. Standard Janet REPL behavior, same in spork;
+  no honest way to re-route compiled refs. Live-tuning convention
+  documented in README (netrepl section) and scripting.md ("Live
+  tuning"): tunables are (var ...) retuned with (set ...), or grouped
+  @{...} tables retuned with (put ...). Docs-only change; gates rerun
+  not needed (no code), fmt not applicable.
