@@ -53,3 +53,24 @@ npx http-server zig-out/web -g
 ```
 
 Third-party code lives vendored and pinned under `vendor/`.
+
+## NetREPL (native)
+
+Engine builds start a small REPL server on `localhost:9360` (line
+protocol, netcat-friendly). Eval a Janet form live against the running
+game — the same `fbl.*` surface the scripts use:
+
+```sh
+tools/zig/zig build run-gltf-view &
+# in another terminal:
+python3 -c "import socket;s=socket.create_connection(('127.0.0.1',9360));\
+s.sendall(b'(fbl.render/stats)\\n');print(s.recv(400))"
+# => = {:fps 60 :draw-calls 2 :triangles 28384 :meshes 2}
+```
+
+Replies: `= <printed result>` or `E <error message>`, one line each.
+
+- `FABULA_REPL_PORT=<n>` — rebinding port (default 9360)
+- `FABULA_REPL=0` — run without the server
+- `zig build -Dnetrepl=false` — compile the server code out entirely
+  (what shipped games do; the Phase 6 game template defaults to this)

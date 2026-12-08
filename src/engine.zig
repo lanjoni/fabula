@@ -31,6 +31,7 @@ pub const render_batch = @import("render_batch.zig");
 pub const render_shadow = @import("render_shadow.zig");
 pub const physics = @import("physics.zig");
 pub const nav = @import("nav.zig");
+pub const netrepl = @import("netrepl.zig");
 // Build feature switches (native build.zig sets both on; the wasm
 // script compiles script-only bundles with phys/nav off so those
 // bundles stay jolt/zrecast archive-free).
@@ -44,10 +45,36 @@ test {
 
 pub const Error = error{ JanetInitFailed, EvalFailed, OutOfMemory, PhysicsInitFailed };
 
+// Last eval failure message, captured for the netrepl's error replies
+// (one environment at a time; the engine is single-threaded).
+var last_error_buf: [256]u8 = undefined;
+var last_error_len: usize = 0;
+
+pub fn lastError() ?[]const u8 {
+    return if (last_error_len == 0) null else last_error_buf[0..last_error_len];
+}
+
+fn captureEvalError(what: []const u8, out: c.Janet) void {
+    fbl.logError(what, out);
+    const s = c.janet_to_string(out);
+    const head = c.janet_string_head(s);
+    const slice = s[0..@intCast(head.*.length)];
+    // Copy before the next eval: janet_to_string's buffer is GC-managed.
+    const n = @min(slice.len, last_error_buf.len);
+    last_error_len = n;
+    @memcpy(last_error_buf[0..n], slice[0..n]);
+}
+
 pub const BootOpts = struct {
     // Engine-owned editor stubs for the fbl.<ns> tree (vendored engine
     // files, not game scripts); overridable so games control the layout.
     fbl_lib: []const u8 = "scripts/lib",
+    // NetREPL: builds carry the server code only behind -Dnetrepl
+    // (features.netrepl, the phys/nav pattern); at runtime the host
+    // harness knobs FABULA_REPL=0 / FABULA_REPL_PORT turn it off or
+    // rebind it per run.
+    repl: bool = true,
+    repl_port: u16 = netrepl.default_port,
 };
 
 pub const Engine = struct {
@@ -66,6 +93,10 @@ pub const Engine = struct {
     // wasm bundles compile with them off and stay jolt/zrecast-free.
     phys: ?*phys_api.State = null,
     nav: ?*nav_api.State = null,
+    // NetREPL server (native only; web gets the WebSocket bridge in
+    // roadmap step 9). Null unless the build carries the feature and
+    // the boot opts enable it.
+    repl: ?*netrepl.Server = null,
 
     pub fn boot(opts: BootOpts) Error!Engine {
         if (c.janet_init() != 0) return error.JanetInitFailed;
@@ -127,7 +158,23 @@ pub const Engine = struct {
             out_nav = null;
         }
         try render_assets_api.register(env, ra);
-        const out = Engine{ .env = env, .input = st, .render = rs, .scene = sc, .draw = dq, .game = gm, .cam = cm, .ent = en, .assets = ra, .lights = lg, .phys = out_phys, .nav = out_nav };
+        var out_repl: ?*netrepl.Server = null;
+        if (comptime features.netrepl) {
+            if (opts.repl) {
+                const sp = fbl.allocator.create(netrepl.Server) catch return error.OutOfMemory;
+                if (netrepl.Server.start(fbl.allocator, opts.repl_port)) |started| {
+                    sp.* = started;
+                    out_repl = sp;
+                } else |err| {
+                    fbl.allocator.destroy(sp);
+                    var rbuf: [192]u8 = undefined;
+                    const msg = std.fmt.bufPrintZ(&rbuf, "fabula: netrepl unavailable: {} (port {d})\n", .{ err, opts.repl_port }) catch
+                        "fabula: netrepl unavailable\n";
+                    fbl.logLine(msg);
+                }
+            }
+        }
+        const out = Engine{ .env = env, .input = st, .render = rs, .scene = sc, .draw = dq, .game = gm, .cam = cm, .ent = en, .assets = ra, .lights = lg, .phys = out_phys, .nav = out_nav, .repl = out_repl };
         return out;
     }
 
@@ -177,6 +224,12 @@ pub const Engine = struct {
         render_assets_api.clearRegistered(self.assets);
         self.assets.deinit();
         fbl.allocator.destroy(self.assets);
+        if (comptime features.netrepl) {
+            if (self.repl) |srv| {
+                srv.deinit();
+                fbl.allocator.destroy(srv);
+            }
+        }
         c.janet_deinit();
     }
 
@@ -187,6 +240,11 @@ pub const Engine = struct {
     // store). Script errors surface as eval errors.
     pub fn runFrame(self: Engine, dt_raw: f64) Error!void {
         self.game.frame += 1;
+        // NetREPL polls before the frame's script work, so erroring
+        // frames still feed it and eval'd lines affect this frame.
+        if (comptime features.netrepl) {
+            if (self.repl) |srv| srv.poll(self);
+        }
         try self.game.tick(self.game.frame, dt_raw);
         try self.scene.step(self.game.frame, dt_raw);
         if (comptime features.phys) {
@@ -201,7 +259,7 @@ pub const Engine = struct {
     pub fn eval(self: Engine, source: [:0]const u8) Error!c.Janet {
         var out: c.Janet = undefined;
         if (c.janet_dostring(self.env, source.ptr, "eval", &out) != 0) {
-            fbl.logError(source, out);
+            captureEvalError(source, out);
             return error.EvalFailed;
         }
         return out;

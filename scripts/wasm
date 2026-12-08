@@ -277,18 +277,22 @@ EOF
 cat > "$TMP/features_off.zig" <<'EOF'
 pub const phys = false;
 pub const nav = false;
+pub const netrepl = false;
 EOF
 cat > "$TMP/features_phys.zig" <<'EOF'
 pub const phys = true;
 pub const nav = false;
+pub const netrepl = false;
 EOF
 cat > "$TMP/features_nav.zig" <<'EOF'
 pub const phys = false;
 pub const nav = true;
+pub const netrepl = false;
 EOF
 cat > "$TMP/features_phys_nav.zig" <<'EOF'
 pub const phys = true;
 pub const nav = true;
+pub const netrepl = false;
 EOF
 
 if [ ! -f "$TMP/joltc.a" ]; then

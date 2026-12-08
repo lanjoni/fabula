@@ -82,6 +82,19 @@ fn fpsDebugEnabled() bool {
     return std.mem.eql(u8, std.mem.span(v), "1");
 }
 
+// NetREPL runtime knobs (harness level like the other FABULA_*): the
+// server code itself is a build-time feature (-Dnetrepl=false compiles
+// none of it); these only gate/bind it inside a netrepl-capable build.
+fn replEnabled() bool {
+    const v = getenv("FABULA_REPL") orelse return true;
+    return !std.mem.eql(u8, std.mem.span(v), "0");
+}
+
+fn replPort() u16 {
+    const v = getenv("FABULA_REPL_PORT") orelse return eng.netrepl.default_port;
+    return std.fmt.parseInt(u16, std.mem.span(v), 10) catch eng.netrepl.default_port;
+}
+
 fn envFlag(name: [*:0]const u8) bool {
     const v = getenv(name) orelse return false;
     return std.mem.eql(u8, std.mem.span(v), "1");
@@ -792,7 +805,11 @@ fn frameOnce(h: *Harness) void {
 }
 
 pub fn run(opts: Opts) !void {
-    const e = try eng.Engine.boot(.{ .fbl_lib = opts.fbl_lib });
+    const e = try eng.Engine.boot(.{
+        .fbl_lib = opts.fbl_lib,
+        .repl = replEnabled(),
+        .repl_port = replPort(),
+    });
     e.cam.orbit = eng.camera.Orbit{ .dist = opts.camera_dist };
 
     // Window first: load-gltf runs from scripts and needs a live GL

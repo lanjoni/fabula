@@ -252,8 +252,16 @@ Restart plan (session boundaries flex). NEXT SESSION starts at 2.
    RED tint stays impossible (tints live in materials).
    [x] (2026-12-08) One session each, batched: the two shadow demos and
    the batch-view port plus the mesh surface all landed in this pass.
-7. NetREPL (native, line protocol; round-trip test learned the hard
-   way in the prior attempt is in journal history).
+7. [x] NetREPL native (2026-12-08; details in docs/journal.md):
+   src/netrepl.zig server over raw Linux syscalls (std networking behind
+   std.Io, which the engine does not carry), non-blocking, polled from
+   runFrame; line protocol (netcat/telnet) `= result` / `E error` with
+   Janet's own pretty printer for replies; dev-tooling build switch
+   `-Dnetrepl=false` compiles zero server code (features.netrepl, the
+   phys/nav pattern — down the Phase 6 game template defaults the
+   shipped artifact off); runtime knobs FABULA_REPL=0/FABULA_REPL_PORT.
+   Gate: socket round-trip in the engine suite (connect, eval, result,
+   error) + live netcat probe against a running demo binary.
 8. Hot-reload (game/reload! + mtime watch + module-cache drop for
    imported scripts — scripting.md hot-reload note).
 9. Web netrepl (WebSocket bridge + browser verification).

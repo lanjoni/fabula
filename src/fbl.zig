@@ -139,3 +139,9 @@ pub fn logError(what: []const u8, out: j.Janet) void {
         return;
     _ = fputs(line.ptr, stderr);
 }
+
+// Writes a pre-formatted, NUL-terminated line to the host stderr (plain
+// messages; logError is for Janet error values).
+pub fn logLine(line: [:0]const u8) void {
+    _ = fputs(line.ptr, stderr);
+}

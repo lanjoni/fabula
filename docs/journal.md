@@ -2282,3 +2282,50 @@ Agents read this first; the latest entry is the current truth.
   protocol render/ + phys/ entries with veto flags, regenerated
   editor stubs, and the port call sites (physics-shapes, nav-physics,
   shadowmap, shadow-boxes).
+- Phase 4 step 7 (2026-12-08) — NetREPL native.
+  - src/netrepl.zig: non-blocking TCP listener threaded into
+    Engine.runFrame (accept + drain per frame, polled BEFORE the frame's
+    script work so erroring frames still feed it and eval'd lines affect
+    the same frame). Never blocks. Line protocol (netcat/telnet
+    friendly): form + \n -> "= <printed result>" or "E <message>".
+    Implemented over raw Linux syscalls: std networking moved behind the
+    std.Io surface, which the engine does not carry; Linux-primary per
+    architecture.md, web gets the WebSocket bridge in step 9 (wasm side
+    is a stub; all wasm bundles compile netrepl=off).
+  - Reply printing: janet_pretty (the REPL's own printer, one-line,
+    NOTRUNC) with an "= " prefix; janet_to_string/janet_description both
+    print structs as "<struct 0x...>" heap pointers, useless over a
+    line protocol — verified empirically against a live eval of
+    (fbl.render/stats). E replies come from a new engine.lastError()
+    capture (module-level buf, set by Engine.eval alongside the
+    existing fbl.logError).
+  - TOGGLE DESIGN (user drove): "a gamer pays for nothing they don't
+    use" -> the server is a build-time feature, not runtime cruft.
+    features.netrepl (build.zig -Dnetrepl, default true in this repo —
+    dev+tests+demos all use it; scripts/wasm feature stubs all false).
+    false compiles ZERO server code (comptime gate in boot/runFrame/
+    shutdown; the Engine.repl field remains as an 8-byte null pointer —
+    no analyzed code behind it). Proof of absence: the netrepl protocol
+    string literal is present in the on-binary and absent from a
+    -Dnetrepl=false build. Phase 6 game template defaults the shipped
+    artifact to off (packaging session). Runtime knobs live at the
+    harness level like the other FABULA_*: FABULA_REPL=0 disables the
+    listener this run, FABULA_REPL_PORT rebinds (default 9360).
+  - Gotchas recovered from the prior (reset) attempt's journal record
+    (found in an unreachable commit's journal.md — the live repo journal
+    had lost it with the reset; kept the lessons verbatim): network
+    byte order for sin_addr (0x0100007f not 0x7f000001), SO_REUSEADDR
+    for TIME_WAIT rebinds, janet_dostring scans for NUL (line buffer
+    terminated by hand), and range-free buffer clears leave the inbound
+    buffer un-drained (drain by hand via dupe-tail).
+  - Zig-side notes for this session: Engine.eval takes [:0]const u8, so
+    the trimmed line is re-based to buffer start with copyForwards
+    (trim may overlap its source) and re-terminated before eval.
+  - Gates: zig build test (engine suite all pass, incl. the socket
+    round-trip: connect / eval result / error path / connection stays
+    usable; fmt clean), scripts/check green (ReleaseSafe native + all
+    10 wasm bundles + web-guard), and a LIVE probe against
+    fabula-input-demo: (+ 40 2) -> "= 42", (fbl.render/stats) ->
+    "= {:draw-calls 0 :fps 60 :meshes 0 :triangles 0}",
+    (error "probe-boom") -> "E probe-boom"; FABULA_REPL=0 and
+    -Dnetrepl=false both refuse connections with the listener absent.
