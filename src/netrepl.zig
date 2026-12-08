@@ -534,6 +534,14 @@ pub const WasmServer = struct {
     retry_in: u32 = 0,
     attempts: u32 = 0,
     fail_logged: bool = false,
+    gave_up: bool = false,
+
+    // Bounded retries: the browser logs a console error per refused
+    // WebSocket attempt (not rate-limitable from wasm), so retrying
+    // forever would spam e.g. Firefox's console. Six attempts cover a
+    // bridge started within ~18 s of the page booting; after that the
+    // give-up line tells the user to reload.
+    const max_attempts: u32 = 6;
 
     pub fn start(alloc: std.mem.Allocator, port: u16) Error!Self {
         var self = Self{ .alloc = alloc, .session = .{ .alloc = alloc }, .port = port };
@@ -564,6 +572,7 @@ pub const WasmServer = struct {
             }
             return;
         }
+        if (self.gave_up) return;
         if (self.retry_in > 0) self.retry_in -= 1;
         if (self.retry_in == 0) self.connect();
     }
@@ -572,6 +581,13 @@ pub const WasmServer = struct {
     // the server at its final address, which the callbacks capture.
     fn connect(self: *Self) void {
         self.attempts += 1;
+        if (self.attempts > max_attempts) {
+            self.gave_up = true;
+            var msg_buf: [192]u8 = undefined;
+            const msg = std.fmt.bufPrintZ(&msg_buf, "fabula: netrepl: giving up on {s} after {d} attempts (start tools/repl-bridge.py and reload the page)\n", .{ std.mem.sliceTo(&self.url_buf, 0), self.attempts - 1 }) catch return;
+            eng.fbl.logLine(msg);
+            return;
+        }
         self.session.reset();
         if (self.ws != 0) {
             _ = Ws.emscripten_websocket_delete(self.ws);
@@ -615,6 +631,10 @@ pub const WasmServer = struct {
         const self: *Self = @ptrCast(@alignCast(userData.?));
         self.open = true;
         self.retry_in = 0;
+        // Post-open closures (bridge restart) get a fresh retry budget
+        // and one fresh "no bridge" log.
+        self.attempts = 0;
+        self.fail_logged = false;
         eng.fbl.logLine("fabula: netrepl attached\n");
         return true;
     }
