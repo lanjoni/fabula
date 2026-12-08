@@ -266,18 +266,16 @@ Restart plan (session boundaries flex). NEXT SESSION starts at 2.
     in the cfun surface go map-first — the human rejects
     tuple-as-variant encodings, not just gen-mesh!'s spec. Known
     instances: gen-mesh! spec (`[:cube w h d]`, agent fill) and
-    fbl.phys/body-add!'s :shape prop (`[:box hx hy hz]`, signed-off
-    protocol text — reshape carries a protocol.md amendment for the
-    human to sign off in review). New shape (agent fill until
-    sign-off): `{:kind :cube :size [w h d]}` / `{:kind :box :size
+    fbl.phys/body-add!'s :shape prop (`[:box hx hy hz]`). New shape
+    (agent fill): `{:kind :cube :size [w h d]}` / `{:kind :box :size
     [hx hy hz]}`. Touch the spec/shape parsers (render_assets_api
     genSpecOf; the shape parse in phys_api), the docs (protocol.md
-    render/ + phys/ entries with veto flags, regenerated editor
-    stubs), and the call sites (shadowmap, shadow-boxes cube-spec;
-    physics-shapes, nav-physics shape props). Number tuples (`[x y
-    z]` positions, `[x y z w]` rotations, `[r g b]` colors) stay
-    tuples — the protocol's transform-data rule; only VARIANT
-    encodings change.
+    render/ + phys/ entries and their veto flags — amended right
+    along with the code, regenerated editor stubs), and the call
+    sites (shadowmap, shadow-boxes cube-spec; physics-shapes,
+    nav-physics shape props). Number tuples (`[x y z]` positions,
+    `[x y z w]` rotations, `[r g b]` colors) stay tuples — the
+    protocol's transform-data rule; only VARIANT encodings change.
 
 The earlier attempt's engine-side learnings stay in journal.md history
 (Janet keyword-call dispatch, fixed-timestep accumulator design, host

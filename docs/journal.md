@@ -2274,8 +2274,8 @@ Agents read this first; the latest entry is the current truth.
   spec — ALL tagged-tuple data shapes in the cfun surface go map-first
   (roadmap step 11; the AGENT refactors, human reviews). The audit so far finds
   two: gen-mesh! spec (agent fill) and fbl.phys/body-add!'s :shape
-  prop ([:box hx hy hz] — signed-off protocol-day text, so the
-  reshape doubles as a protocol.md amendment for the human to approve).
+  prop ([:box hx hy hz] — the user's later call: amend protocol.md's
+  phys entry right along with the code, no approval ceremony).
   Number tuples for transforms/colors stay tuples per the protocol
   design rule; only variant encodings change. Scope: the shape/spec
   parsers (render_assets_api genSpecOf, phys_api shape parse), the
