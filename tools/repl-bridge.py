@@ -20,11 +20,9 @@ same way. An editor that connects before a page queues its bytes.
 Editor disconnect closes the page connection, so the engine resets its
 session and the next client re-decides the dialect (native semantics).
 
-Usage: tools/repl-bridge.py [--port N] [--host H]
-Defaults: 9365 (spork netrepl / Conjure default), 127.0.0.1. Run it on
-the same machine as the browser (the engine dials ws://127.0.0.1, the
-browser's own localhost). Keep the port in sync with FABULA_REPL_PORT
-when rebinding either side.
+Usage: tools/repl-bridge.py [--port N]
+Default 9365 (spork netrepl / Conjure default). Keep it in sync with
+FABULA_REPL_PORT when rebinding either side.
 """
 
 import argparse
@@ -100,7 +98,7 @@ class WsStream:
 
 
 class State:
-    FRESH = "fresh"          # first bytes not seen yet
+    FRESH = "fresh"        # first bytes not seen yet
     HANDSHAKE = "handshake"  # HTTP upgrade in progress
     PAGE = "page"
     EDITOR = "editor"
@@ -114,8 +112,8 @@ class State:
         self.queue = b""  # editor bytes waiting for the page
 
 
-def drop(states, sock, why):
-    st = states.pop(sock, None)
+def drop(srv_states, sock, why):
+    st = srv_states.pop(sock, None)
     if st is None:
         return
     try:
@@ -136,6 +134,7 @@ def main():
     srv.bind((args.host, args.port))
     srv.listen(4)
     srv.setblocking(False)
+    import time  # noqa: F401  (loop-local monotonic clock)
     log(f"listening on {args.host}:{args.port} (TCP editor clients <-> WebSocket page)")
 
     states = {}
@@ -157,113 +156,14 @@ def main():
         drop(states, page, why)
         page = None
 
-    def replace_editor(sock):
-        nonlocal editor
-        if editor is not None:
-            old = editor
-            editor = None  # drop() must not close_page on old's eof
-            drop(states, old, "superseded by a newer editor")
-        editor = sock
-
-    def read_chunk(sock):
-        return sock.recv(1 << 16)
-
-    def handle_read(sock, st, data):
-        nonlocal page, editor
-
-        if not data:
-            # EOF: editors detach the page (engine resets its session);
-            # pages just drop.
-            if sock is editor:
-                editor = None
-                close_page("editor disconnected")
-            drop(states, sock, "eof")
-            return
-
-        if st.kind == State.FRESH:
-            if data[:2] != b"GE":
-                st.kind = State.EDITOR
-                replace_editor(sock)
-                log(f"editor connected {st.name}")
-                if data:
-                    if page is not None:
-                        page.sendall(ws_frame(data))
-                    else:
-                        st.queue += data
-                return
-            st.kind = State.HANDSHAKE
-            st.http = b""
-            st.since = time.monotonic()
-
-        if st.kind == State.HANDSHAKE:
-            st.http += data
-            end = st.http.find(b"\r\n\r\n")
-            if end < 0:
-                if time.monotonic() - st.since > IDLE_TIMEOUT:
-                    drop(states, sock, "slow http upgrade")
-                return
-            key = ""
-            for line in st.http[:end].split(b"\r\n"):
-                if line.lower().startswith(b"sec-websocket-key:"):
-                    key = line.split(b":", 1)[1].strip().decode("ascii")
-                    break
-            if not key:
-                drop(states, sock, "missing websocket key")
-                return
-            accept = base64.b64encode(
-                hashlib.sha1((key + GUID).encode("ascii")).digest()
-            ).decode("ascii")
-            resp = (
-                "HTTP/1.1 101 Switching Protocols\r\n"
-                "Upgrade: websocket\r\n"
-                "Connection: Upgrade\r\n"
-                f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
-            ).encode("ascii")
-            sock.sendall(resp)
-            st.kind = State.PAGE
-            close_page("superseded by a newer page")
-            page = sock
-            log(f"page connected {st.name}")
-            if editor is not None and states.get(editor) is not None and states[editor].queue:
-                queued = states[editor].queue
-                states[editor].queue = b""
-                page.sendall(ws_frame(queued))
-            return
-
-        if st.kind == State.PAGE:
-            st.ws.feed(data)
-            for opcode, payload, fin in st.ws.pop_frames():
-                if opcode == 0x8:
-                    drop(states, sock, "page close frame")
-                    if page is sock:
-                        page = None
-                    return
-                if opcode == 0x9:  # ping -> pong
-                    pong = bytes([0x8A]) + bytes(
-                        [(0x80 | len(payload)) if len(payload) < 126 else 126]
-                    ) + (payload if len(payload) < 126 else b"")
-                    sock.sendall(pong)
-                if opcode in (0x1, 0x2, 0x0):
-                    if editor is None:
-                        continue  # page bytes with no editor: dropped
-                    editor.sendall(payload)
-            return
-
-        # State.EDITOR
-        if page is None:
-            st.queue += data
-            if len(st.queue) > 1 << 20:
-                log("editor queue overflow: keeping the tail")
-                st.queue = st.queue[-4096:]
-        else:
-            page.sendall(ws_frame(data))
+    # The engine reconnects after a page close; nothing more to do.
 
     try:
         while True:
             try:
                 readable, _, _ = select.select([srv] + list(states), [], [], 0.5)
-            except (OSError, ValueError):
-                # A socket died mid-select: prune by fileno/registration.
+            except OSError:
+                # A socket died mid-select: prune by fileno liveness.
                 for sock in list(states):
                     try:
                         sock.fileno()
@@ -271,13 +171,10 @@ def main():
                         states.pop(sock, None)
                 continue
             if srv in readable:
-                try:
-                    conn, addr = srv.accept()
-                    conn.setblocking(False)
-                    states[conn] = State(f"{addr[0]}:{addr[1]}")
-                    states[conn].since = time.monotonic()
-                except OSError:
-                    pass
+                conn, addr = srv.accept()
+                conn.setblocking(False)
+                states[conn] = State(f"{addr[0]}:{addr[1]}")
+                states[conn].since = time.monotonic()
             for sock in readable:
                 if sock is srv:
                     continue
@@ -285,29 +182,121 @@ def main():
                 if st is None:
                     continue
                 try:
-                    data = read_chunk(sock)
-                    handle_read(sock, st, data)
+                    data = sock.recv(1 << 16)
                 except BlockingIOError:
                     continue
-                except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError) as e:
-                    # One bad socket must never kill the bridge; the
-                    # pairing vars are reset along with the socket.
+                except OSError:
+                    drop(states, sock, "recv error")
+                    continue
+                if not data:
+                    # EOF: editors detach the page (engine resets its
+                    # session); pages just drop.
                     if sock is editor:
                         editor = None
-                        close_page("editor socket error")
-                        drop(states, sock, "socket error")
-                    elif sock is page:
-                        page = None
-                        drop(states, sock, f"page socket error: {e!r}")
-                    else:
-                        drop(states, sock, f"socket error: {e!r}")
-            try:
-                # Prune sockets closed by their handlers (fileno -1).
-                for sock in list(states):
-                    if sock.fileno() == -1:
-                        states.pop(sock, None)
-            except (OSError, ValueError):
-                pass
+                        close_page("editor disconnected")
+                    drop(states, sock, "eof")
+                    continue
+
+                if st.kind == State.FRESH:
+                    if data[:2] != b"GE":
+                        st.kind = State.EDITOR
+                        if editor is not None:
+                            old = editor
+                            editor = None
+                            drop(states, old, "superseded by a newer editor")
+                        editor = sock
+                        log(f"editor connected {st.name}")
+                        if data:
+                            if page is not None:
+                                try:
+                                    page.sendall(ws_frame(data))
+                                except OSError:
+                                    close_page("page closed")
+                            else:
+                                st.queue += data
+                        continue
+                    st.kind = State.HANDSHAKE
+                    st.http = b""
+                    st.since = time.monotonic()
+
+                if st.kind == State.HANDSHAKE:
+                    st.http += data
+                    end = st.http.find(b"\r\n\r\n")
+                    if end < 0:
+                        if time.monotonic() - st.since > IDLE_TIMEOUT:
+                            drop(states, sock, "slow http upgrade")
+                        continue
+                    key = ""
+                    for line in st.http[:end].split(b"\r\n"):
+                        if line.lower().startswith(b"sec-websocket-key:"):
+                            key = line.split(b":", 1)[1].strip().decode("ascii")
+                            break
+                    if not key:
+                        drop(states, sock, "missing websocket key")
+                        continue
+                    accept = base64.b64encode(
+                        hashlib.sha1((key + GUID).encode("ascii")).digest()
+                    ).decode("ascii")
+                    resp = (
+                        "HTTP/1.1 101 Switching Protocols\r\n"
+                        "Upgrade: websocket\r\n"
+                        "Connection: Upgrade\r\n"
+                        f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
+                    ).encode("ascii")
+                    try:
+                        sock.sendall(resp)
+                    except OSError:
+                        drop(states, sock, "handshake send failed")
+                        continue
+                    st.kind = State.PAGE
+                    close_page("superseded by a newer page")
+                    page = sock
+                    log(f"page connected {st.name}")
+                    st_e = states.get(editor) if editor is not None else None
+                    if st_e is not None and st_e.queue:
+                        try:
+                            sock.sendall(ws_frame(st_e.queue))
+                        except OSError:
+                            close_page("page closed")
+                        st_e.queue = b""
+                    continue
+
+                if st.kind == State.PAGE:
+                    st.ws.feed(data)
+                    for opcode, payload, fin in st.ws.pop_frames():
+                        if opcode == 0x8:
+                            drop(states, sock, "page close frame")
+                            page = None
+                            break
+                        if opcode == 0x9:  # ping -> pong
+                            try:
+                                sock.sendall(bytes([0x8A]) + bytes([
+                                    (0x80 | len(payload)) if len(payload) < 126 else 126
+                                ]) + (payload if len(payload) < 126 else b""))
+                            except OSError:
+                                close_page("page closed")
+                        if opcode in (0x1, 0x2, 0x0):
+                            if editor is None:
+                                continue  # page bytes with no editor: dropped
+                            try:
+                                editor.sendall(payload)
+                            except OSError:
+                                old = editor
+                                editor = None
+                                drop(states, old, "send error")
+                    continue
+
+                # State.EDITOR
+                if page is None:
+                    st.queue += data
+                    if len(st.queue) > 1 << 20:
+                        log("editor queue overflow: keeping the tail")
+                        st.queue = st.queue[-4096:]
+                else:
+                    try:
+                        page.sendall(ws_frame(data))
+                    except OSError:
+                        close_page("page closed")
     except KeyboardInterrupt:
         log("bye")
     finally:

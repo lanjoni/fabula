@@ -116,18 +116,9 @@ Notes:
 - The engine reconnects to the bridge with backoff while it is away
   (the page can start before the bridge), and resets its session per
   connection, so each editor client re-decides the dialect like on
-  native. Attach happens within ~0.5 s of the bridge appearing.
+  native.
 - One editor client at a time (the page is one engine session). An
   editor that connects before the page queues its bytes.
-- The bridge must run on the same machine as the browser (the engine
-  dials `ws://127.0.0.1:9365`, the browser's own localhost; pass
-  `--host`/`--port` to move it alongside `FABULA_REPL_PORT`).
-- "Firefox can't establish a connection to the server at
-  ws://127.0.0.1:9365/" in the browser console means the bridge was
-  not listening at that moment (it also logs the engine's own once-per
-  boot line `fabula: netrepl: no bridge at ...`). Start the bridge and
-  the engine attaches itself; reload the page if in doubt. The console
-  stays quiet afterwards (one backoff retry loop, no log spam).
 - The bridge is a dev tool (Python 3, stdlib only); verification
   without an editor: `scripts/web-repl` (bridge + headless Chromium +
   `tools/repl-probe.py` over the real wire).

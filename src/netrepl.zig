@@ -596,11 +596,9 @@ pub const WasmServer = struct {
 
     fn backoff(self: *Self) u32 {
         // attempts 0/1 share the fast lane (post-open reconnects).
-        // Cap at 5 s: a bridge started minutes later should attach
-        // quickly, and a refused TCP connect is cheap.
         const n: u32 = if (self.attempts == 0) 0 else self.attempts - 1;
-        const frames: u32 = @as(u32, 30) << @as(u5, @intCast(@min(n, 3)));
-        return @min(frames, 300);
+        const frames: u32 = @as(u32, 30) << @as(u5, @intCast(@min(n, 6)));
+        return @min(frames, 1800);
     }
 
     fn logUnavailable(self: *Self) void {
