@@ -78,11 +78,12 @@ tools/zig/zig build run-input-demo &   # any host-run game exposes this
 fbl.render/gen-mesh!)` and friends read fine in the Conjure log.
 
 Retuning note:
-- `(var speed 10)` in scripts + `(set speed 8)` from the REPL = live
-  tune (works). `(def speed 8)` re-defs a NEW binding: the REPL shows
-  it, the already-compiled game code keeps the old cell (Janet
-  semantics). Grouped tunables as `@{...}` tables + `(put ...)` avoid
-  the question.
+- From the REPL, `(set speed 8)`, `(def speed 8)` and
+  `(var speed 8)` all retune a declared var in place (the netrepl
+  rewrites def/var to set when the symbol is already a var; plain
+  Janet clients would need `(set ...)`). Scripts declare tunables as
+  `(var ...)`; grouped tunables in `@{...}` tables + `put` work as
+  well.
 
 - `FABULA_REPL_PORT=<n>` — rebinding port (default 9365, the
   spork/Conjure client default; `:ConjureConnect <port>` overrides)

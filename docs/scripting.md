@@ -68,10 +68,11 @@ Values the game reads every frame can be retuned live from Conjure
 
 - Declare tunables as `(var speed 10)` in the script and retune with
   `(set speed 8)` — `set` mutates the cell already-compiled code reads.
-- `(def speed 8)` from the REPL creates a NEW binding: the REPL sees
-  the new value, but the game keeps the old one (Janet semantics —
-  compiled references hold the original cell). Not an engine bug; the
-  same holds in spork's netrepl.
+- `(def speed 8)` and `(var speed 8)` from the REPL on an
+  already-var-bound symbol also retune: the netrepl rewrites them to
+  `(set sym v)` (a raw def would fork a new binding the game cannot
+  see — that is plain Janet, and the rule for any other client).
+  Defs of new symbols and `defn` redefs keep normal behavior.
 - Grouped tunables often read better as one mutable table:
   `(def cfg @{:speed 10 :range 20})`, read `(:speed cfg)`, retune with
   `(put cfg :speed 8)`. Tables mutate in place.
