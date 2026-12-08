@@ -65,7 +65,10 @@ find raw key codes in gameplay code, move them to the input config.
 
 Values the game reads every frame can be retuned live from a
 connected netrepl client (the server speaks the spork netrepl
-protocol), with one Janet rule to respect:
+protocol; engine dev builds start it inside the running game on
+127.0.0.1:9365, `FABULA_REPL_PORT` rebinds, `FABULA_REPL=0` or
+`-Dnetrepl=false` ships without it — netcat's line protocol works
+too). One Janet rule to respect:
 
 - Declare tunables as `(var speed 10)` in the script and retune with
   `(set speed 8)` — `set` mutates the cell already-compiled code reads.
