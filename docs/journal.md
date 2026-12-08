@@ -2067,3 +2067,106 @@ Agents read this first; the latest entry is the current truth.
     vertexAttribPointer noise; headless canvas capture still flaky —
     console + native screenshots carry the gate; real-browser check
     pending for the human as usual).
+
+- Phase 4 item 6 (2026-12-07) — light-cfun shader hookup + shadowmap &
+  shadow-boxes ports (the item's "one session each" rule: the two
+  shadow demos share the hookup work; the batch-view port stays for its
+  own session, see the gap list).
+  - `src/light_api.zig` grew the hookup (PURE, raylib-free — engine
+    suite tests it): `hookupOf(state)` maps the rig onto the lit
+    shader's fixed slots -> first enabled directional owns the
+    directional slot (:dir -> lightDir, :color * :intensity folded into
+    rgb), up to 4 enabled points fill the point slots (first entry's
+    :range wins; the shader's shared pointRange is per-frame), first
+    enabled spot owns the single spot slot (cone from :inner-deg/
+    :outer-deg via cos, intensity into spotColor.a). Null when the rig
+    is empty: scripts that never touch light cfuns keep the boot
+    default viewer directional — the pre-hookup demos (gltf-view et
+    al.) are untouched by construction. Light entries gained the props
+    the shader terms need, ALL AGENT FILLS FLAGGED FOR VETO in
+    docs/protocol.md: `:dir` (directional to-light vector; spot aim
+    direction), `:range` (point/spot falloff, default 10),
+    `:inner-deg`/`:outer-deg` (spot cone, defaults 30/35),
+    `:shadow-bias` (per-kind default 0.002 directional / 0.0009
+    spot), `:shadow-strength` (default 0.4); plus scene-global
+    `(fbl.render/set-ambient! [r g b])` and `(fbl.render/set-gamma!
+    on)` (the demo tones needed both). Harness hookup: per-frame
+    uploads (setDirLight/setPoints/setSpot or disableSpot/setGamma)
+    after runFrame; `hookupOf` re-derives every frame so light-set! IS
+    the moving-light protocol (the shadowmap arrow keys and the
+    shadow-boxes sweep both flow through light-set!).
+  - The shadow pass now owns the rig's caster slot: hookup casters
+    build the renderer caster per frame — directional fromBounds along
+    the light dir, spot fromSpot rastering STRAIGHT DOWN at the bulb's
+    ground point with a 150 deg frustum (the shadow-boxes coverage
+    pattern, recorded in the session-5 notes: aim down, not along the
+    axis, whenever the lit region is omni-ish). Per-frame setShadow +
+    setShadowStrength after the pass (the session's set-once-trap
+    rule); a removed caster degrades the compare to shadowless. The
+    default static rig path (no script lights) keeps its set-once
+    latch and is pixel-verified unchanged (gltf-view).
+  - `src/lit_shader.zig`: setDirLight (directional slots + ambient,
+    leaving point/spot/shadow untouched) and disableSpot (fixed-slot
+    off path, no recompiles). `src/camera_api.zig`: orbit props accept
+    :yaw/:pitch (agent fill flagged for veto; the ports' initial
+    framing needed it).
+  - ANIMATION surfaced by the shadowmap port (agent fill flagged for
+    veto): `fbl.render/anim-count` + `fbl.render/anim-frame!` over new
+    optional asset-store AnimHooks — the host (GltfStore) loads
+    ModelAnimations at load time and applies poses; frame is a
+    script-owned counting value the host wraps at keyframeCount (the
+    demo's per-frame advance). Engine suite covers the cfuns with
+    stub hooks (count 0 without hooks; panics; invalid handles/
+    indices). The harness also gained the robot.glb texcoord fixup
+    (zeroed texcoord VBOs for meshes without TEXCOORD_0 — the
+    shadowmap session's ES2 no-VAO fix, now harness-side so any
+    asset gets it on web).
+  - Ports: examples/shadowmap and examples/shadow-boxes are pure
+    Janet scripts (Zig side = one host.run call; shadow-boxes passes
+    its dark clear_color as host Opts data). Platform/cube/ground/box
+    meshes are four generated unit-cube GLBs
+    (assets/examples/cube-*.glb, tools/gen-cube-glbs.py committed for
+    provenance; sizes/tints via entity :scale + baseColorFactor).
+    GLB gotcha earned: the chunk header is (length, type) — the first
+    generator wrote (type, length) and cgltf rejected every file.
+    FABULA_SHOT verified: shadowmap = platform + cube + animated
+    robot + shadow tracking the light (240 vs 241-frame diff 4.5k px
+    in the robot region = the dance runs); shadow-boxes = dark room +
+    sweeping spot pool + shadows + bulb marker, dark clear restored.
+    FABULA_SHADOWS=0 differs in both (9.7k / 27k px). Web: bundles
+    rebuilt no-asyncify with the ports' assets preloaded; headless
+    Chromium screenshot VERIFIED for both (shadow-boxes pool +
+    shadows; shadowmap robot lit over the platform) — the web-model
+    console lines show all five Robot_* animations loading. Bench
+    numbers for the hookups not taken yet — the ports run the same
+    fixed-slot uploads the earlier demos did; no per-frame
+    allocations added.
+  - Engine gates: zig build test (2 hookup suites + 1 anim suite),
+    pinned zig fmt clean, ReleaseSafe native, scripts/wasm + web-guard
+    green; native screenshots re-verified for gltf-view/input-demo/
+    physics-shapes (unchanged).
+  - Gaps the ports surfaced (journal-recorded, not worked around):
+    - Batch-view port DEFFERED to its own session: static geometry
+      batching has no protocol surface. A script can load glTF meshes
+      but cannot read their vertex/index data nor upload a baked
+      mesh — needs the human's sign-off on a mesh/batching cfun set
+      (the pre-Phase-4 Zig demo keeps proving the rig meanwhile).
+    - DrawModelEx tints (the raylib example colored platform/cube/
+      robot per draw) have no protocol knob: colors live in the GLB
+      materials. The robot renders its own glTF colors, not the RED
+      tint.
+    - FABULA_SHADOWDBG depth-map overlay stays host-debug (the
+      shadow-boxes port has no mesh-overlay draw path; same gap
+      class as the navmesh debug surface).
+    - Engine hookup picks ONE directional/ONE spot (the shader has
+      single slots; the budget default rig holds). Scripts adding
+      several directionals get first-enabled-wins, documented.
+
+- Post-item-6 decision (user call, 2026-12-07): the cube GLB assets
+  shipped with the ports are a rejected workaround. Because Janet has
+  no mesh-generation surface, the port demos needed committed baked
+  files to draw boxes — exactly the boilerplate the reset kills. The
+  roadmap item 6 now carries a NEXT block: a primitive-mesh protocol
+  surface (fbl.render/gen-mesh! spec + optional color over a harness
+  hook) that makes the ports look/behave like the Zig originals, then
+  deletes assets/examples/cube-*.glb and its generator tool.

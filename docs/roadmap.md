@@ -222,6 +222,34 @@ Restart plan (session boundaries flex). NEXT SESSION starts at 2.
    overlay gaps they carry in the journal. triangle stays a pre-Janet
    build gate by design, not a port. One session each, or batched as
    capacity allows.
+   [x] Partial (2026-12-07): the light-cfun shader hookup (directional
+   + point + spot + the shadow-caster slot, per-frame from the
+   fbl.render rig) + shadowmap and shadow-boxes as pure Janet scripts,
+   including the animation surface the dancing robot forced
+   (fbl.render/anim-count + anim-frame! over host anim hooks);
+   details/docs/veto flags in docs/journal.md and the protocol render/
+   section. OPEN: the batch-view port needs a protocol question first —
+   scripts cannot read mesh vertex/index data nor upload a baked mesh,
+   so static-geometry batching is unreachable from Janet without a
+   mesh/batching cfun set the human must sign off.
+   [ ] NEXT (user call, 2026-12-07): next session = batch-view port
+   AND the primitive-mesh surface, before session 7.
+   - `fbl.render/gen-mesh!` (spec + optional color) -> mesh handle
+     (same handle type load-gltf returns: :mesh entities, lit,
+     shadow-casting; raylib GenMesh* behind a harness hook like the
+     loader hook, engine stays raylib-free, engine suite testable via
+     stub hooks). The shadowmap/shadow-boxes ports then spawn their
+     box geometry directly — as the Zig demos did — and the committed
+     cube GLB stopgaps (assets/examples/cube-*.glb +
+     tools/gen-cube-glbs.py) get deleted. Ports must look/behave like
+     the Zig originals, not like baked-file workarounds.
+   - The batch-view port lands in the same session: its protocol
+     question (scripts cannot read mesh vertex/index data of loaded
+     glTFs nor upload a baked mesh) gets its surface designed/answered
+     there — batching is an import-time data transform, so the likely
+     shape is a high-level bake call over mesh handles with
+     instances, not raw vertex plumbing; agent fills flagged for
+     veto.
 7. NetREPL (native, line protocol; round-trip test learned the hard
    way in the prior attempt is in journal history).
 8. Hot-reload (game/reload! + mtime watch + module-cache drop for

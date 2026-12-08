@@ -93,6 +93,32 @@ fn toColor(c: [4]u8) rl.Color {
     return .{ .r = c[0], .g = c[1], .b = c[2], .a = c[3] };
 }
 
+// The hookup's caster as a renderer caster: directional rig frames the
+// scene bounds along the light; spot rigs raster from the bulb with the
+// shadow-boxes coverage pattern (aim straight down at the ground point
+// with a wide frustum, so shadows survive behind the bulb too).
+fn casterFor(h: *Harness, cs: eng.light_api.Caster) render_shadow.Caster {
+    return switch (cs) {
+        .directional => |d| render_shadow.Caster.fromBounds(d.dir, h.bounds_min, h.bounds_max, .{
+            .bias = d.bias,
+        }),
+        .spot => |sp| render_shadow.Caster.fromSpot(sp.pos, .{ sp.pos[0], 0, sp.pos[2] }, 150, sp.range),
+    };
+}
+
+fn onSetShadow(lit: rl.Shader, h: *Harness, cs: eng.light_api.Caster, light_vp: rl.Matrix) void {
+    switch (cs) {
+        .directional => |d| lit_shader.setShadow(lit, h.shadow_locs, light_vp, d.bias, true),
+        .spot => |sp| lit_shader.setShadow(lit, h.shadow_locs, light_vp, sp.bias, true),
+    }
+    // setShadow resets the strength slot; per-frame uploads must keep
+    // the light's own tone (the shadow-boxes rule).
+    lit_shader.setShadowStrength(lit, h.shadow_locs, switch (cs) {
+        .directional => |d| d.strength,
+        .spot => |sp| sp.strength,
+    });
+}
+
 // Host GLTF store backing the engine's render_assets loader hook: the
 // engine parses node data, the harness owns the raylib models plus the
 // lit-shader application. Models unload through the same hook when a
@@ -100,11 +126,65 @@ fn toColor(c: [4]u8) rl.Color {
 const GltfStore = struct {
     lit: rl.Shader,
     models: std.AutoHashMapUnmanaged(u32, rl.Model) = .empty,
+    // Per-handle skinned-asset animations (protocol render/, agent
+    // fill flagged for veto): the robot.glb dance in the shadowmap
+    // port, and any future skinned prop.
+    anims: std.AutoHashMapUnmanaged(u32, AnimSet) = .empty,
+
+    const AnimSet = struct {
+        ptr: [*]rl.ModelAnimation,
+        count: c_int,
+    };
+
+    fn animCount(ctx: *anyopaque, handle: u32) callconv(.c) c_int {
+        const self: *GltfStore = @ptrCast(@alignCast(ctx));
+        const a = self.anims.get(handle) orelse return 0;
+        return a.count;
+    }
+
+    fn animFrame(ctx: *anyopaque, handle: u32, anim: c_int, frame: c_int) callconv(.c) void {
+        const self: *GltfStore = @ptrCast(@alignCast(ctx));
+        const model = self.models.get(handle) orelse return;
+        const a = self.anims.get(handle) orelse return;
+        if (anim < 0 or anim >= a.count) return;
+        const kf = a.ptr[@intCast(anim)].keyframeCount;
+        if (kf <= 0) return;
+        // The demo's per-frame advance: frame wraps at the keyframes.
+        rl.UpdateModelAnimation(model, a.ptr[@intCast(anim)], @floatFromInt(@mod(frame, kf)));
+    }
+
+    // rlgl state fns compiled into raylib but absent from raylib.h
+    // (the robot.glb texcoord fixup needs the vertex-buffer upload).
+    extern fn malloc(size: usize) ?*anyopaque;
+    extern fn free(ptr: ?*anyopaque) void;
+    extern fn rlLoadVertexBuffer(data: ?*const anyopaque, size: c_int, dynamic: bool) c_uint;
+
+    // Zeroed texcoord VBOs for glTF meshes without TEXCOORD_0: the ES2
+    // non-VAO draw path enables the texcoord attribute unconditionally
+    // and WebGL drops every draw with no buffer bound (the robot.glb
+    // session's fix, now harness-side so any asset gets it).
+    fn fixupTexcoords(model: *rl.Model) void {
+        var i: usize = 0;
+        while (i < @as(usize, @intCast(model.meshCount))) : (i += 1) {
+            const mesh = &model.meshes[i];
+            if (mesh.vboId == null or mesh.texcoords != null) continue;
+            if (mesh.vboId[1] != 0) continue;
+            const floats: usize = @intCast(mesh.vertexCount * 2);
+            const bytes = floats * @sizeOf(f32);
+            const mem = malloc(bytes) orelse return;
+            const zeros: [*]f32 = @ptrCast(@alignCast(mem));
+            @memset(zeros[0..floats], 0);
+            mesh.vboId[1] = rlLoadVertexBuffer(mem, @intCast(bytes), false);
+            free(mem);
+        }
+    }
 
     fn load(ctx: *anyopaque, handle: u32, path: [:0]const u8) bool {
         const self: *GltfStore = @ptrCast(@alignCast(ctx));
-        const model = rl.LoadModel(path.ptr);
-        if (!rl.IsModelValid(model)) return false;
+        const model_v = rl.LoadModel(path.ptr);
+        if (!rl.IsModelValid(model_v)) return false;
+        var model = model_v;
+        fixupTexcoords(&model);
         var mi: usize = 0;
         while (mi < @as(usize, @intCast(model.materialCount))) : (mi += 1) {
             model.materials[mi].shader = self.lit;
@@ -113,11 +193,21 @@ const GltfStore = struct {
             rl.UnloadModel(model);
             return false;
         };
+        // Skinned assets with animations load them alongside the model
+        // (the engine anim cfuns forward through the anim hooks).
+        var anim_count: c_int = 0;
+        const anims = rl.LoadModelAnimations(path.ptr, &anim_count);
+        if (anim_count > 0) {
+            self.anims.put(fblAlloc(), handle, .{ .ptr = anims, .count = anim_count }) catch {
+                rl.UnloadModelAnimations(anims, anim_count);
+            };
+        }
         return true;
     }
 
     fn unload(ctx: *anyopaque, handle: u32) void {
         const self: *GltfStore = @ptrCast(@alignCast(ctx));
+        if (self.anims.fetchRemove(handle)) |kv| rl.UnloadModelAnimations(kv.value.ptr, kv.value.count);
         if (self.models.fetchRemove(handle)) |kv| rl.UnloadModel(kv.value);
     }
 
@@ -210,6 +300,9 @@ pub const Harness = struct {
     shadow_pass: ?render_shadow.Pass = null,
     shadow_set: bool = false,
     caster: render_shadow.Caster = undefined,
+    // FABULA_UNLIT=1 compares against the lit default (flat texture
+    // colors); the light hookup stays off so the A/B is clean.
+    unlit: bool = false,
 
     bounds_min: [3]f32 = .{ 0, 0, 0 },
     bounds_max: [3]f32 = .{ 0, 0, 0 },
@@ -311,12 +404,29 @@ fn frameOnce(h: *Harness) void {
     // update callbacks.
     e.input.endFrame();
 
-    // Caster once mesh bounds exist.
+    // Caster once mesh bounds exist: the shadow pass owns real meshes
+    // (no meshes = nothing to shadow). The pass is created once; its
+    // caster is rebuilt per frame below (the moving-light rule).
     if (h.shadow_on and h.shadow_pass == null and h.have_bounds) {
-        h.caster = render_shadow.Caster.fromBounds(lit_shader.default_config.dir, h.bounds_min, h.bounds_max, h.shadow_settings);
         if (render_shadow.Pass.init(h.shadow_settings)) |p| {
             h.shadow_pass = p;
         } else |_| {}
+    }
+
+    // Script-owned lights: the fixed-slot shader terms take the rig
+    // every frame (light-set! per frame is the moving-light pattern).
+    // No entries = the boot config stays (the pre-hookup demos). Unlit
+    // dominance keeps the lit/unlit A/B exact.
+    const hookup = if (h.unlit) null else eng.light_api.hookupOf(e.lights);
+    if (hookup) |hk| {
+        lit_shader.setDirLight(lit, hk.dir, hk.light_color, hk.ambient);
+        lit_shader.setPoints(lit, hk.points[0..hk.point_count], hk.point_range);
+        if (hk.spot) |sp| {
+            lit_shader.setSpot(lit, sp);
+        } else {
+            lit_shader.disableSpot(lit);
+        }
+        lit_shader.setGamma(lit, h.shadow_locs, hk.gamma);
     }
 
     e.render.beginFrame();
@@ -331,16 +441,37 @@ fn frameOnce(h: *Harness) void {
     rlDisableBackfaceCulling();
 
     // PASS 1: depth from the light. stats=false: the pass is
-    // engine-internal, render/stats counts the scene draw only.
+    // engine-internal, render/stats counts the scene draw only. Shadow
+    // uniforms upload EVERY frame when the caster can move (journal
+    // rule); the default static rigs keep their set-once latch.
     if (h.shadow_pass) |*pass| {
         store.setShader(pass.depth_shader);
-        const light_vp = pass.begin(h.caster);
+        var light_vp: ?rl.Matrix = null;
+        if (hookup) |hk| {
+            if (hk.caster) |cs| {
+                light_vp = pass.begin(casterFor(h, cs));
+                onSetShadow(lit, h, cs, light_vp.?);
+                h.shadow_set = true;
+            }
+        } else {
+            // Default static rig (no script lights): frame the scene
+            // bounds once; the set-once latch suits the fixed light.
+            if (!h.shadow_set) {
+                h.caster = render_shadow.Caster.fromBounds(lit_shader.default_config.dir, h.bounds_min, h.bounds_max, h.shadow_settings);
+                light_vp = pass.begin(h.caster);
+                lit_shader.setShadow(lit, h.shadow_locs, light_vp.?, h.shadow_settings.bias, true);
+                h.shadow_set = true;
+            } else {
+                light_vp = pass.begin(h.caster);
+            }
+        }
         _ = drawMeshEntities(e, store, false, null, null);
         pass.end();
         store.setShader(lit);
-        if (!h.shadow_set) {
-            lit_shader.setShadow(lit, h.shadow_locs, light_vp, h.shadow_settings.bias, true);
-            h.shadow_set = true;
+        if (light_vp == null and h.shadow_set) {
+            // Caster removed: the compare degrades to shadowless.
+            lit_shader.setShadow(lit, h.shadow_locs, ident_mat, 0.0, false);
+            h.shadow_set = false;
         }
     }
 
@@ -471,6 +602,7 @@ pub fn run(opts: Opts) !void {
     const store = try fblAlloc().create(GltfStore);
     store.* = .{ .lit = lit };
     e.assets.setLoader(.{ .ctx = @ptrCast(store), .load = GltfStore.load, .unload = GltfStore.unload });
+    e.assets.setAnimHooks(.{ .ctx = @ptrCast(store), .count = GltfStore.animCount, .frame = GltfStore.animFrame });
 
     if (opts.setup) |setup| try setup(@constCast(&e));
 
@@ -497,6 +629,7 @@ pub fn run(opts: Opts) !void {
         .shadow_on = render_shadow.knobEnabled(),
         .shadow_locs = lit_shader.shadowLocs(lit),
         .shot = if (is_web) null else shotArgs(),
+        .unlit = envFlag("FABULA_UNLIT"),
     };
     lit_shader.setShadow(lit, h.shadow_locs, ident_mat, 0.0, !h.shadow_on);
 
@@ -527,6 +660,8 @@ pub fn run(opts: Opts) !void {
     // and shutdown's release still reads it after this.
     store.models.deinit(fblAlloc());
     store.models = .empty;
+    store.anims.deinit(fblAlloc());
+    store.anims = .empty;
 
     rl.CloseWindow();
     e.shutdown();

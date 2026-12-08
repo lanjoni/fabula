@@ -250,57 +250,6 @@ pub fn build(b: *std.Build) void {
     const run_batch_view_step = b.step("run-batch-view", "Run the native batching demo");
     run_batch_view_step.dependOn(&batch_view_run.step);
 
-    // Phase 1 follow-up: dark room of boxes under a sweeping light —
-    // migrated to the engine shadow pass (render_shadow + lit_shader).
-    const shadow_boxes_mod = b.createModule(.{
-        .root_source_file = b.path("examples/shadow-boxes/main.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    shadow_boxes_mod.addImport("raylib_h", raylib_h_mod);
-    shadow_boxes_mod.addImport("camera", camera_mod);
-    shadow_boxes_mod.addImport("render_stats", render_stats_h_mod);
-    shadow_boxes_mod.addImport("em_alloc", em_alloc_h_mod);
-    shadow_boxes_mod.addImport("raymath", raymath_h_mod);
-    shadow_boxes_mod.addImport("lit_shader", lit_shader_h_mod);
-    shadow_boxes_mod.addImport("render_shadow", render_shadow_h_mod);
-    shadow_boxes_mod.linkLibrary(raylib_lib);
-    addHostLibPath(shadow_boxes_mod, target);
-    const shadow_boxes_exe = b.addExecutable(.{
-        .name = "fabula-shadow-boxes",
-        .root_module = shadow_boxes_mod,
-    });
-    b.installArtifact(shadow_boxes_exe);
-
-    const shadow_boxes_run = b.addRunArtifact(shadow_boxes_exe);
-    const run_shadow_boxes_step = b.step("run-shadow-boxes", "Run the native spotlight shadow demo");
-    run_shadow_boxes_step.dependOn(&shadow_boxes_run.step);
-
-    // Official raylib shadowmap example port, migrated to the engine
-    // shadow pass (render_shadow) and lit_shader's shadow term.
-    const shadowmap_mod = b.createModule(.{
-        .root_source_file = b.path("examples/shadowmap/main.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    shadowmap_mod.addImport("raylib_h", raylib_h_mod);
-    shadowmap_mod.addImport("camera", camera_mod);
-    shadowmap_mod.addImport("render_stats", render_stats_h_mod);
-    shadowmap_mod.addImport("lit_shader", lit_shader_h_mod);
-    shadowmap_mod.addImport("render_shadow", render_shadow_h_mod);
-    shadowmap_mod.linkLibrary(raylib_lib);
-    shadowmap_mod.linkLibrary(raylib_lib);
-    addHostLibPath(shadowmap_mod, target);
-    const shadowmap_exe = b.addExecutable(.{
-        .name = "fabula-shadowmap",
-        .root_module = shadowmap_mod,
-    });
-    b.installArtifact(shadowmap_exe);
-
-    const shadowmap_run = b.addRunArtifact(shadowmap_exe);
-    const run_shadowmap_step = b.step("run-shadowmap", "Run the native directional shadowmap demo");
-    run_shadowmap_step.dependOn(&shadowmap_run.step);
-
     // Phase 4 session 1: the shared host harness links raylib while the
     // engine module itself stays raylib-free (CI-regression guard from
     // the Phase 4 reset). An example's Zig is one host.run call.
@@ -373,6 +322,48 @@ pub fn build(b: *std.Build) void {
     const hello_main_run = b.addRunArtifact(hello_main_exe);
     const run_hello_main_step = b.step("run-hello-main", "Run the harness gate (Janet boot + fbl bridge)");
     run_hello_main_step.dependOn(&hello_main_run.step);
+
+    // Phase 1 follow-up (migrated to the shared harness in Phase 4
+    // item 6): dark room of boxes under a sweeping spot, pure Janet over
+    // the harness — the Zig side is one host.run call.
+    const shadow_boxes_mod = b.createModule(.{
+        .root_source_file = b.path("examples/shadow-boxes/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "host", .module = host_mod },
+        },
+    });
+    const shadow_boxes_exe = b.addExecutable(.{
+        .name = "fabula-shadow-boxes",
+        .root_module = shadow_boxes_mod,
+    });
+    b.installArtifact(shadow_boxes_exe);
+
+    const shadow_boxes_run = b.addRunArtifact(shadow_boxes_exe);
+    const run_shadow_boxes_step = b.step("run-shadow-boxes", "Run the native spotlight shadow demo (Janet port)");
+    run_shadow_boxes_step.dependOn(&shadow_boxes_run.step);
+
+    // Official raylib shadowmap example (migrated to the shared harness
+    // in Phase 4 item 6): platform + cube + robot, script-owned
+    // directional light with light-set! arrow-key control; pure Janet.
+    const shadowmap_mod = b.createModule(.{
+        .root_source_file = b.path("examples/shadowmap/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "host", .module = host_mod },
+        },
+    });
+    const shadowmap_exe = b.addExecutable(.{
+        .name = "fabula-shadowmap",
+        .root_module = shadowmap_mod,
+    });
+    b.installArtifact(shadowmap_exe);
+
+    const shadowmap_run = b.addRunArtifact(shadowmap_exe);
+    const run_shadowmap_step = b.step("run-shadowmap", "Run the native directional shadowmap demo (Janet port)");
+    run_shadowmap_step.dependOn(&shadowmap_run.step);
 
     // Dev tool: regenerates the fbl editor stubs (scripts/lib/fbl/) from
     // the engine's bound cfuns. Native only; needs cwd = repo root.

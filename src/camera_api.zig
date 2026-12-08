@@ -17,7 +17,7 @@ var registered: ?*State = null;
 pub fn register(env: [*c]j.JanetTable, s: *State) fbl.Error!void {
     registered = s;
     const mod = try fbl.module(env, "camera");
-    j.janet_def(mod, "set-mode!", j.janet_wrap_cfunction(&cfunSetMode), "(fbl.camera/set-mode! mode props)\n\nSwitch camera mode over a props table: :orbit ({:center [x y z] :distance d}), :follow ({:target entity-id :offset [x y z] :lerp rate} — pos = target + offset, the followed point damps toward the entity at :lerp per second), :first-person ({:pos [x y z] :yaw rad :pitch rad} — looks along yaw/pitch from pos).");
+    j.janet_def(mod, "set-mode!", j.janet_wrap_cfunction(&cfunSetMode), "(fbl.camera/set-mode! mode props)\n\nSwitch camera mode over a props table: :orbit ({:center [x y z] :distance d :yaw rad :pitch rad}), :follow ({:target entity-id :offset [x y z] :lerp rate} — pos = target + offset, the followed point damps toward the entity at :lerp per second), :first-person ({:pos [x y z] :yaw rad :pitch rad} — looks along yaw/pitch from pos).");
     j.janet_def(mod, "update!", j.janet_wrap_cfunction(&cfunUpdate), "(fbl.camera/update! props)\n\nUpdate the current mode's knobs (same keys as set-mode!).");
     j.janet_def(mod, "orbit-rotate!", j.janet_wrap_cfunction(&cfunOrbitRotate), "(fbl.camera/orbit-rotate! dx dy)\n\nOrbit rotate by screen-pixel deltas (yaw -= 0.007*dx, pitch clamped). Affects the orbit state; scripts wire pointers themselves (the harness also feeds drag deltas).");
     j.janet_def(mod, "orbit-zoom!", j.janet_wrap_cfunction(&cfunOrbitZoom), "(fbl.camera/orbit-zoom! d)\n\nOrbit zoom by a wheel-like delta (distance *= exp(-d*0.15), clamped).");
@@ -207,6 +207,8 @@ fn applyProps(s: *State, props: j.Janet, comptime fname: []const u8) void {
         .orbit => {
             s.orbit.target = vec3At(props, "center", fname, vec3From(s.orbit.target));
             s.orbit.dist = numAt(props, "distance", fname, s.orbit.dist);
+            s.orbit.yaw = numAt(props, "yaw", fname, s.orbit.yaw);
+            s.orbit.pitch = std.math.clamp(numAt(props, "pitch", fname, s.orbit.pitch), -1.3, 1.3);
         },
         .follow => {
             const before = s.follow_target;

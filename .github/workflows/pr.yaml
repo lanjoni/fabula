@@ -38,16 +38,27 @@ jobs:
 
       - run: tools/install.sh zig
 
-      # The compile graph (raylib/janet objects + the Debug test
-      # binary of every suite) dominates this job; restore-keys keep
-      # the cache warm across PRs since zig invalidates by content.
-      - uses: actions/cache@v4
+      # Compile graphs (raylib/janet objects, per-suite Debug binaries)
+      # dominate this job. Restore/save pattern: restore-keys is a
+      # rolling prefix (newest snapshot wins), while save keys by
+      # run-id — a constant primary key would never update (cache
+      # actions refuse to overwrite entries). Restored staleness is
+      # safe: the zig object cache is content-addressed and revalidates.
+      # Bump v1 when the toolchain or cache layout changes.
+      - name: Restore zig cache (test)
+        uses: actions/cache/restore@v4
         with:
           path: .zig-cache
-          key: zig-test-${{ runner.os }}-${{ hashFiles('build.zig', 'build.zig.zon') }}
+          key: zig-test-${{ runner.os }}-v1
           restore-keys: zig-test-${{ runner.os }}-
 
       - run: tools/zig/zig build test --summary all
+
+      - name: Save zig cache (test)
+        uses: actions/cache/save@v4
+        with:
+          path: .zig-cache
+          key: zig-test-${{ runner.os }}-v1-${{ github.run_id }}
 
   native:
     runs-on: ubuntu-latest
@@ -69,17 +80,23 @@ jobs:
 
       - run: tools/install.sh zig
 
-      # Separate key from the test job so the ReleaseSafe link graph
-      # does not thrash the Debug one (each PR adds examples, which is
-      # where the 11-minute growth came from).
-      - name: Cache ReleaseSafe compile graph
-        uses: actions/cache@v4
+      # Same rolling restore/save pattern as the test job (the
+      # ReleaseSafe graph stays in its own key namespace so it does
+      # not thrash the Debug one).
+      - name: Restore zig cache (native)
+        uses: actions/cache/restore@v4
         with:
           path: .zig-cache
-          key: zig-native-${{ runner.os }}-${{ hashFiles('build.zig', 'build.zig.zon') }}
+          key: zig-native-${{ runner.os }}-v1
           restore-keys: zig-native-${{ runner.os }}-
 
       - run: tools/zig/zig build -Doptimize=ReleaseSafe --summary all
+
+      - name: Save zig cache (native)
+        uses: actions/cache/save@v4
+        with:
+          path: .zig-cache
+          key: zig-native-${{ runner.os }}-v1-${{ github.run_id }}
 
   wasm:
     runs-on: ubuntu-latest
@@ -108,6 +125,9 @@ jobs:
       # whole emcc input set, so flag/vendor changes rebuild from
       # scratch (deliberate: a stale .o under changed flags would ship
       # the wrong bundle).
+      # This one keeps the input-hashed key (unlike the zig caches):
+      # scripts/wasm guards object reuse with [ ! -f ], and emcc objects
+      # carry no content address — a flag change must invalidate.
       - name: Cache emcc objects + archives
         uses: actions/cache@v4
         with:

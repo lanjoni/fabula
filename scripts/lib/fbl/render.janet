@@ -2,6 +2,18 @@
 # tools/gen-fbl-stubs.janet (zig build gen-stubs). Do not edit by hand:
 # changes are overwritten. A running engine binds the real cfuns to
 # these names at boot; the surface is docs/protocol.md.
+(def anim-count
+  "(fbl.render/anim-count mesh-handle) -> n
+
+Number of skinned glTF animations on the asset (0 when none)."
+  nil)
+
+(def anim-frame!
+  "(fbl.render/anim-frame! mesh-handle anim frame)
+
+Apply a skinned-asset animation pose; call per frame with your own counting value, the host wraps it modulo the animation's keyframe count. Unknown handles/animations raise."
+  nil)
+
 (def gltf-nodes
   "(fbl.render/gltf-nodes handle)
 
@@ -11,7 +23,7 @@ Node tables for a loaded glTF: {:name :extras :pos :rot :scale} in file order (n
 (def light-add!
   "(fbl.render/light-add! props) -> id
 
-Add a light: :kind :directional | :point | :spot (required), :cast-shadows (default false), :enabled (default true), :pos [x y z], :color [r g b] floats, :intensity (default 1). Over MAX lights throws; over-budget lights are admitted with a one-time latch warning (the budget is a floor, not a ceiling)."
+Add a light: :kind :directional | :point | :spot (required), :cast-shadows (default false), :enabled (default true), :pos [x y z] (bulb position; unused by directional), :dir [x y z] (directional: the to-light vector; spot: aim direction, normalized engine-side), :color [r g b] floats, :intensity (default 1), :range (point/spot falloff distance, default 10), :inner-deg / :outer-deg (spot cone angles in degrees, defaults 30/35), :shadow-bias (default per kind: directional 0.002, spot 0.0009), :shadow-strength (shadow attenuation, default 0.4). Over MAX lights throws; over-budget lights are admitted with a one-time latch warning (the budget is a floor, not a ceiling)."
   nil)
 
 (def light-remove!
@@ -23,13 +35,25 @@ Remove a light by id (from light-add!)."
 (def light-set!
   "(fbl.render/light-set! id props)
 
-Update a light's props. Only the given keys change; kind/shadow/enabled changes recompute the budget rig."
+Update a light's props (same keys as light-add!; light-set! per frame drives moving lights). Only the given keys change; kind/shadow/enabled changes recompute the budget rig."
   nil)
 
 (def load-gltf
   "(fbl.render/load-gltf path)
 
 Load a glTF/GLB asset and return an opaque mesh handle. Node data (names, transforms, glTF extras) is available through fbl.render/gltf-nodes. GPU resources release when the last entity using the mesh is destroyed."
+  nil)
+
+(def set-ambient!
+  "(fbl.render/set-ambient! [r g b])
+
+Scene ambient color the lit shader adds to every fragment (default from the engine's tuned viewer config)."
+  nil)
+
+(def set-gamma!
+  "(fbl.render/set-gamma! on)
+
+Gamma-correct output (pow 1/2.2): the brighter, warmed raylib-example look. Default off."
   nil)
 
 (def stats
