@@ -1,4 +1,4 @@
-// Hot-reload (roadmap Phase 4 step 8): fbl.game/reload! plus an mtime
+// Hot-reload: fbl.game/reload! plus an mtime
 // watch over the engine-loaded scripts (docs/protocol.md game/,
 // docs/scripting.md). A reload drops the game script modules from
 // Janet's module cache (keys are the canonical script paths under the
@@ -242,8 +242,7 @@ fn cfunReload(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
 // (the -Dnetrepl=false game-release switch strips it with the server);
 // web dev bundles keep it on — a JS-side poller in the web shell
 // re-fetches changed scripts into the virtual FS and the stat watch
-// reloads (Phase 4 step 9's web shape: save a script, the running
-// wasm re-evaluates it).
+// reloads (save a script, the running wasm re-evaluates it).
 fn watcherOn() bool {
     const features = @import("features");
     return if (@import("builtin").cpu.arch.isWasm()) true else features.netrepl;

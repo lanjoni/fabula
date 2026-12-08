@@ -12,7 +12,7 @@ fn targetFps() c_int {
 }
 
 // Web entry point: emscripten's callMain invokes `__main_argc_argv`; native
-// builds use `main` directly. See docs/journal.md Phase 0 session 2.
+// builds use `main` directly.
 pub fn main() void {
     run() catch @panic("triangle: run failed");
 }

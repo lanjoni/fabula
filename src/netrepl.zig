@@ -1,4 +1,4 @@
-// NetREPL server in-process (roadmap Phase 4 step 7): TCP on native,
+// NetREPL server in-process: TCP on native,
 // non-blocking, polled once per engine frame. Never blocks; eval
 // failures reply from the engine's captured lastError.
 //

@@ -1,9 +1,9 @@
 // The engine's default lit shader: one directional light + ambient, with
 // alpha-discard for glTF MASK materials (transparent texels must not
-// write depth — see docs/journal.md tree-canopy saga). Standard raylib
+// write depth, or canopy quads occlude their own tier). Standard raylib
 // uniform names so matrix/sampler locations auto-fill. Web links as
 // ES2 (WebGL2), desktop GL 3.3. Shared by the render examples; the
-// engine render system builds on it in later phases.
+// engine render system builds on it.
 const rl = @import("raylib_h");
 
 const es2 = @import("builtin").cpu.arch.isWasm();
@@ -19,8 +19,7 @@ pub const Point = struct {
     color: [4]f32, // rgb color, a intensity
 };
 
-// Values tuned against the three.js reference on the Crocotile fixture
-// (docs/journal.md, gltf-view session).
+// Values tuned against the three.js reference on the Crocotile fixture.
 pub const default_config: Config = .{
     .dir = .{ 0.28, 0.55, 0.9 },
     .light_color = .{ 0.9, 0.88, 0.84, 1.0 },

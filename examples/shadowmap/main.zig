@@ -1,4 +1,4 @@
-// Phase 4 item 6: shadowmap as a pure Janet script over the shared host
+// shadowmap as a pure Janet script over the shared host
 // harness (docs/protocol.md thin-main). The whole Zig side is the
 // harness call; the script owns the lights (fbl.render light cfuns),
 // the entities and the sweep controls.

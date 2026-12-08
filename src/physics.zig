@@ -2,7 +2,7 @@ const std = @import("std");
 const zphy = @import("zjolt");
 const ecs = @import("ecs.zig");
 
-// Phase 2 engine module: Jolt wiring behind one seam. Single-threaded
+// Jolt wiring behind one seam. Single-threaded
 // (num_threads = 0, jobs run on the calling thread) for determinism and
 // to keep the wasm target free of pthreads; Jolt's no-thread path
 // executes jobs via barrier Wait().

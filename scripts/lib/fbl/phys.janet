@@ -11,7 +11,7 @@ Add an impulse (N*s) to a body; activates it first."
 (def body-add!
   "(fbl.phys/body-add! props)
 
-Spawn a rigid body from a props table -> the entity id. Props: :origin (required), :shape (one of [:box hx hy hz], [:sphere r], [:capsule half-height r], [:cylinder half-height r]), :pos [x y z], :rot [x y z w], :motion (:dynamic default | :static | :kinematic), :mass, :friction, :restitution, :angular-damping. Invalid props throw. Destroying the entity removes the body (fbl.phys/body-remove! or fbl.ent/destroy!)."
+Spawn a rigid body from a props table -> the entity id. Props: :origin (required), :shape (one of {:kind :box :size [hx hy hz]}, {:kind :sphere :size [r]}, {:kind :capsule :size [half-height r]}, {:kind :cylinder :size [half-height r]}), :pos [x y z], :rot [x y z w], :motion (:dynamic default | :static | :kinematic), :mass, :friction, :restitution, :angular-damping. Invalid props throw. Destroying the entity removes the body (fbl.phys/body-remove! or fbl.ent/destroy!)."
   nil)
 
 (def body-pos

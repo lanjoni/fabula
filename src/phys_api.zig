@@ -23,7 +23,7 @@ pub fn register(env: [*c]j.JanetTable, s: *State) fbl.Error!void {
     registered = s;
     s.ent.on_destroy = .{ .ctx = @ptrCast(s), .call = &onEntityDestroyed };
     const mod = try fbl.module(env, "phys");
-    j.janet_def(mod, "body-add!", j.janet_wrap_cfunction(&cfunBodyAdd), "(fbl.phys/body-add! props)\n\nSpawn a rigid body from a props table -> the entity id. Props: :origin (required), :shape (one of [:box hx hy hz], [:sphere r], [:capsule half-height r], [:cylinder half-height r]), :pos [x y z], :rot [x y z w], :motion (:dynamic default | :static | :kinematic), :mass, :friction, :restitution, :angular-damping. Invalid props throw. Destroying the entity removes the body (fbl.phys/body-remove! or fbl.ent/destroy!).");
+    j.janet_def(mod, "body-add!", j.janet_wrap_cfunction(&cfunBodyAdd), "(fbl.phys/body-add! props)\n\nSpawn a rigid body from a props table -> the entity id. Props: :origin (required), :shape (one of {:kind :box :size [hx hy hz]}, {:kind :sphere :size [r]}, {:kind :capsule :size [half-height r]}, {:kind :cylinder :size [half-height r]}), :pos [x y z], :rot [x y z w], :motion (:dynamic default | :static | :kinematic), :mass, :friction, :restitution, :angular-damping. Invalid props throw. Destroying the entity removes the body (fbl.phys/body-remove! or fbl.ent/destroy!).");
     j.janet_def(mod, "body-remove!", j.janet_wrap_cfunction(&cfunBodyRemove), "(fbl.phys/body-remove! id)\n\nRemove a body (and its entity). The id came from fbl.phys/body-add!.");
     j.janet_def(mod, "body-pos", j.janet_wrap_cfunction(&cfunBodyPos), "(fbl.phys/body-pos id) -> [x y z]");
     j.janet_def(mod, "body-rot", j.janet_wrap_cfunction(&cfunBodyRot), "(fbl.phys/body-rot id) -> [x y z w]");
@@ -167,32 +167,31 @@ fn numOpt(v: j.Janet, name: [*:0]const u8, default: f32) f32 {
 }
 
 fn shapeOf(v: j.Janet, comptime fname: []const u8) physics.Shape {
-    if (j.janet_checktype(v, j.JANET_TUPLE) == 0 and j.janet_checktype(v, j.JANET_ARRAY) == 0)
-        fbl.panicFmt(&msg_buf, "fbl.phys/{s}: :shape must be a tuple", .{fname});
-    const kind = j.janet_get(v, j.janet_wrap_integer(0));
-    const name = fbl.valueName(kind) orelse
-        j.janet_panic("fbl.phys: :shape kind must be a keyword");
+    const is_dict = j.janet_checktype(v, j.JANET_TABLE) != 0 or
+        j.janet_checktype(v, j.JANET_STRUCT) != 0;
+    if (!is_dict)
+        fbl.panicFmt(&msg_buf, "fbl.phys/{s}: :shape must be a map {{:kind ... :size [...]}}", .{fname});
+    const name = fbl.valueName(j.janet_get(v, j.janet_ckeywordv("kind"))) orelse
+        j.janet_panic("fbl.phys: :shape :kind must be a keyword");
     if (std.mem.eql(u8, name, "mesh")) {
-        fbl.panicFmt(&msg_buf, "fbl.phys/{s}: :mesh terrain bodies land with the Phase 5 level colliders; use [:box hx hy hz] or a soup nav bake for now", .{fname});
+        fbl.panicFmt(&msg_buf, "fbl.phys/{s}: mesh shapes are not supported yet; use a :box level collider for now", .{fname});
     }
-    const len = j.janet_length(v);
+    const size = j.janet_get(v, j.janet_ckeywordv("size"));
     if (std.mem.eql(u8, name, "box")) {
-        if (len != 4) j.janet_panic("fbl.phys: :box shape is [:box hx hy hz]");
-        return .{ .box = .{ numberAt(v, 1, fname, ":shape"), numberAt(v, 2, fname, ":shape"), numberAt(v, 3, fname, ":shape") } };
+        return .{ .box = readVecN(size, 3, fname, ":size") };
     }
     if (std.mem.eql(u8, name, "sphere")) {
-        if (len != 2) j.janet_panic("fbl.phys: :sphere shape is [:sphere r]");
-        return .{ .sphere = numberAt(v, 1, fname, ":shape") };
+        return .{ .sphere = readVecN(size, 1, fname, ":size")[0] };
     }
     if (std.mem.eql(u8, name, "capsule")) {
-        if (len != 3) j.janet_panic("fbl.phys: :capsule shape is [:capsule half-height r]");
-        return .{ .capsule = .{ .half_height = numberAt(v, 1, fname, ":shape"), .radius = numberAt(v, 2, fname, ":shape") } };
+        const hr = readVecN(size, 2, fname, ":size");
+        return .{ .capsule = .{ .half_height = hr[0], .radius = hr[1] } };
     }
     if (std.mem.eql(u8, name, "cylinder")) {
-        if (len != 3) j.janet_panic("fbl.phys: :cylinder shape is [:cylinder half-height r]");
-        return .{ .cylinder = .{ .half_height = numberAt(v, 1, fname, ":shape"), .radius = numberAt(v, 2, fname, ":shape") } };
+        const hr = readVecN(size, 2, fname, ":size");
+        return .{ .cylinder = .{ .half_height = hr[0], .radius = hr[1] } };
     }
-    fbl.panicFmt(&msg_buf, "fbl.phys/{s}: unknown :shape kind :{s}", .{ fname, name });
+    fbl.panicFmt(&msg_buf, "fbl.phys/{s}: unknown :shape :kind :{s}", .{ fname, name });
 }
 
 fn originOfRequired(props: j.Janet, comptime fname: []const u8) []const u8 {
@@ -391,15 +390,17 @@ test "phys cfuns: bodies spawn, step, sync and teardown" {
     const world = engine.phys.?.world;
 
     const floor = try engine.eval(
-        "(fbl.phys/body-add! {:origin :level :shape [:box 15 0.5 15] :pos [0 -0.5 0] :motion :static :restitution 0})",
+        "(fbl.phys/body-add! {:origin :level :shape {:kind :box :size [15 0.5 15]} :pos [0 -0.5 0] :motion :static :restitution 0})",
     );
     const box = try engine.eval(
-        "(fbl.phys/body-add! {:origin :props :shape [:box 0.5 0.5 0.5] :pos [2 3 0] :restitution 0 :mass 4})",
+        "(fbl.phys/body-add! {:origin :props :shape {:kind :box :size [0.5 0.5 0.5]} :pos [2 3 0] :restitution 0 :mass 4})",
     );
     try testing.expectEqual(@as(f64, 1), c.janet_unwrap_number(floor));
     try testing.expectEqual(@as(f64, 2), c.janet_unwrap_number(box));
 
-    try testing.expectError(error.EvalFailed, engine.eval("(fbl.phys/set-velocity! 42 [0 0 0])"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.phys/set-velocity! 42 [0 0 0])"));
+    // Shape props are maps; the old tuple variants throw.
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.phys/body-add! {:origin :level :shape [:box 1 1 1]})"));
     _ = try engine.eval("(fbl.phys/set-velocity! 2 [0 -5 0])");
     var i: usize = 0;
     while (i < 60) : (i += 1) try engine.runFrame(1.0 / 60.0);
@@ -435,7 +436,7 @@ test "phys cfuns: bodies spawn, step, sync and teardown" {
     try testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/get-pos 2)"));
 
     // fbl.ent teardown also removes the body (the destroy hook).
-    _ = try engine.eval("(fbl.phys/body-add! {:origin :props :shape [:sphere 0.3]})");
+    _ = try engine.eval("(fbl.phys/body-add! {:origin :props :shape {:kind :sphere :size [0.3]}})");
     _ = try engine.eval("(fbl.ent/destroy! 3)");
     try testing.expectEqual(@as(usize, 1), world.linkCount());
 }
@@ -462,7 +463,7 @@ test "phys cfuns: character controller through the engine loop" {
     defer engine.shutdown();
 
     _ = try engine.eval(
-        "(fbl.phys/body-add! {:origin :level :shape [:box 15 0.5 15] :pos [0 -0.5 0] :motion :static :restitution 0})",
+        "(fbl.phys/body-add! {:origin :level :shape {:kind :box :size [15 0.5 15]} :pos [0 -0.5 0] :motion :static :restitution 0})",
     );
     const player = try engine.eval(
         "(fbl.phys/character-new! {:origin :player :pos [0 0.8 0] :half-height 0.5 :radius 0.3 :max-slope-deg 50 :mass 20})",

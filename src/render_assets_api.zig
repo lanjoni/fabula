@@ -43,19 +43,19 @@ pub fn register(env: [*c]j.JanetTable, s: *render_assets.State) fbl.Error!void {
         mod,
         "gen-mesh!",
         j.janet_wrap_cfunction(&cfunGenMesh),
-        "(fbl.render/gen-mesh! spec color?)\n\nGenerate a primitive mesh from a spec -> a mesh handle (the same handle type load-gltf returns: lit, shadow-casting, attachable to :mesh entities). spec is a tuple [:cube w h d], [:plane w len resX resZ], [:sphere radius rings slices] or [:cylinder radius height slices]. Optional color [r g b] is the material albedo tint, floats 0-1 (default white). Agent fill flagged for veto.",
+        "(fbl.render/gen-mesh! spec color?)\n\nGenerate a primitive mesh from a spec -> a mesh handle (the same handle type load-gltf returns: lit, shadow-casting, attachable to :mesh entities). spec is a map {:kind :cube :size [w h d]} (kinds: :cube [w h d], :plane [w len res-x res-z], :sphere [radius rings slices], :cylinder [radius height slices]). Optional color [r g b] is the material albedo tint, floats 0-1 (default white).",
     );
     j.janet_def(
         mod,
         "bake!",
         j.janet_wrap_cfunction(&cfunBake),
-        "(fbl.render/bake! instances)\n\nBake static geometry: instances is an array/tuple of {:mesh handle :pos [x y z]} (pos optional, default origin) and the result is ONE batched mesh handle, one mesh per material internally (a level's worth of repeated meshes in a handful of draw calls). Sources stay pinned until the baked handle releases. Static-only by design: the bake is an import-time data transform, not per-frame. Agent fill flagged for veto.",
+        "(fbl.render/bake! instances)\n\nBake static geometry: instances is an array/tuple of {:mesh handle :pos [x y z]} (pos optional, default origin) and the result is ONE batched mesh handle, one mesh per material internally (a level's worth of repeated meshes in a handful of draw calls). Sources stay pinned until the baked handle releases. Static-only by design: the bake is an import-time data transform, not per-frame.",
     );
     j.janet_def(
         mod,
         "mesh-bounds",
         j.janet_wrap_cfunction(&cfunBounds),
-        "(fbl.render/mesh-bounds handle)\n\nScene-space bounds of a loaded/generated/baked mesh handle: {:min [x y z] :max [x y z]} or nil when unavailable. Read-only helper for instance layouts and camera framing. Agent fill flagged for veto.",
+        "(fbl.render/mesh-bounds handle)\n\nScene-space bounds of a loaded/generated/baked mesh handle: {:min [x y z] :max [x y z]} or nil when unavailable. Read-only helper for instance layouts and camera framing.",
     );
     // Re-merge so the merged prefix bindings see the cfuns just bound.
     try fbl.merge(env, "render");
@@ -122,7 +122,7 @@ fn cfunNodes(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     return outv;
 }
 
-// gen-mesh!: spec tuple + optional albedo color. The spec maps per
+// gen-mesh!: spec map + optional albedo color. The spec maps per
 // kind to the engine's GenSpec (render_assets); all param counts are
 // exact and validated here.
 fn cfunGenMesh(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
@@ -151,11 +151,12 @@ fn genFail(st: *render_assets.State, spec: render_assets.GenSpec) j.Janet {
 var spec_buf: [32]u8 = undefined;
 
 fn genSpecOf(v: j.Janet) render_assets.GenSpec {
-    const len = seqLen(v) orelse
-        j.janet_panic("fbl.render/gen-mesh!: spec must be a tuple [:kind ...params]");
-    if (len < 1 or len > 5) j.janet_panic("fbl.render/gen-mesh!: bad spec arity");
-    const name = fbl.valueName(j.janet_get(v, j.janet_wrap_integer(0))) orelse
-        j.janet_panic("fbl.render/gen-mesh!: spec kind must be a keyword");
+    const is_dict = j.janet_checktype(v, j.JANET_TABLE) != 0 or
+        j.janet_checktype(v, j.JANET_STRUCT) != 0;
+    if (!is_dict)
+        j.janet_panic("fbl.render/gen-mesh!: spec must be a map {:kind ... :size [...]}");
+    const name = fbl.valueName(j.janet_get(v, j.janet_ckeywordv("kind"))) orelse
+        j.janet_panic("fbl.render/gen-mesh!: :kind must be a keyword");
     var spec = render_assets.GenSpec{ .kind = undefined };
     const expect: usize = if (std.mem.eql(u8, name, "cube"))
         3
@@ -178,12 +179,15 @@ fn genSpecOf(v: j.Janet) render_assets.GenSpec {
         .sphere
     else
         .cylinder;
-    if (len - 1 != @as(i32, @intCast(expect))) {
+    const size = j.janet_get(v, j.janet_ckeywordv("size"));
+    const len = seqLen(size) orelse
+        j.janet_panic("fbl.render/gen-mesh!: :size must be a number tuple");
+    if (len != @as(i32, @intCast(expect))) {
         fbl.panicFmt(&msg_buf, "fbl.render/gen-mesh!: :{s} takes exactly {d} params", .{ name, expect });
     }
-    var li: i32 = 1;
+    var li: i32 = 0;
     while (li < len) : (li += 1) {
-        spec.params[@intCast(li - 1)] = numberAt(j.janet_get(v, j.janet_wrap_integer(li)), "gen-mesh!");
+        spec.params[@intCast(li)] = numberAt(j.janet_get(size, j.janet_wrap_integer(li)), "gen-mesh!");
     }
     // Size-like params (dims, radius) must be positive; resolution
     // segments are free.
@@ -456,7 +460,7 @@ test "gen-mesh! validates specs and forwards to the hook" {
     };
     st.setGenHooks(.{ .ctx = @ptrCast(st), .gen = H.gen });
 
-    const h = try engine.eval("(fbl.render/gen-mesh! [:cube 2 1 2] [0 0.5 1])");
+    const h = try engine.eval("(fbl.render/gen-mesh! {:kind :cube :size [2 1 2]} [0 0.5 1])");
     const handle: u32 = @intFromFloat(j.janet_unwrap_number(h));
     try std.testing.expect(st.exists(handle));
     const spec = H.last.?;
@@ -465,20 +469,22 @@ test "gen-mesh! validates specs and forwards to the hook" {
     try std.testing.expectEqual(@as(f32, 0.5), spec.color[1]);
 
     // Defaults: white color; sphere/plane/cylinder kinds parse.
-    _ = try engine.eval("(fbl.render/gen-mesh! [:sphere 1 16 16])");
+    _ = try engine.eval("(fbl.render/gen-mesh! {:kind :sphere :size [1 16 16]})");
     try std.testing.expectEqual(render_assets.GenKind.sphere, H.last.?.kind);
     try std.testing.expectEqual([3]f32{ 1, 1, 1 }, H.last.?.color);
-    _ = try engine.eval("(fbl.render/gen-mesh! [:plane 30 30 1 1])");
+    _ = try engine.eval("(fbl.render/gen-mesh! {:kind :plane :size [30 30 1 1]})");
     try std.testing.expectEqual(render_assets.GenKind.plane, H.last.?.kind);
 
-    // Errors: bad kind, arity, negative sizes, bad color arity.
-    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/gen-mesh! [:blob 1 1 1])"));
-    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/gen-mesh! [:cube 1 1])"));
-    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/gen-mesh! [:cube -1 1 1])"));
-    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/gen-mesh! [:cube 1 1 1] 3)"));
-    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/gen-mesh! [:cube 1 1 1] [1 2 3 4])"));
+    // Errors: non-map spec, bad kind, size arity, negative sizes, bad
+    // color arity.
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/gen-mesh! [:cube 1 1 1])"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/gen-mesh! {:kind :blob :size [1 1 1]})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/gen-mesh! {:kind :cube :size [1 1]})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/gen-mesh! {:kind :cube :size [-1 1 1]})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/gen-mesh! {:kind :cube :size [1 1 1]} 3)"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/gen-mesh! {:kind :cube :size [1 1 1]} [1 2 3 4])"));
     // gltf-nodes of a generated handle is an empty node list.
-    const count = try engine.eval("(length (fbl.render/gltf-nodes (fbl.render/gen-mesh! [:cube 1 1 1])))");
+    const count = try engine.eval("(length (fbl.render/gltf-nodes (fbl.render/gen-mesh! {:kind :cube :size [1 1 1]})))");
     try std.testing.expectEqual(@as(c_int, 0), j.janet_unwrap_integer(count));
 }
 

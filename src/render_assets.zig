@@ -28,13 +28,11 @@ pub const Loader = struct {
     unload: *const fn (ctx: *anyopaque, handle: u32) void,
     // Scene-space mesh bounds ([min max] cubes over all faces of all
     // meshes), nil when the asset is not loaded/unknown/unsupported.
-    // Read-only protocol surface (fbl.render/mesh-bounds); agent fill
-    // flagged for veto.
+    // Read-only protocol surface (fbl.render/mesh-bounds).
     bounds: ?*const fn (ctx: *anyopaque, handle: u32) ?[2][3]f32 = null,
 };
 
-// Primitive-mesh generation (fbl.render/gen-mesh!, agent fill flagged
-// for veto): the engine validates the spec, the host builds the GPU
+// Primitive-mesh generation (fbl.render/gen-mesh!): the engine validates the spec, the host builds the GPU
 // side through a hook. params map per kind:
 //   cube     [w h d]                       (half-lit GenMeshCube dims)
 //   plane    [w len resX resZ]             (segments default to 1)
@@ -65,8 +63,8 @@ pub const BakeHooks = struct {
     bake: *const fn (ctx: *anyopaque, out_handle: u32, entries: []const BakeEntry) bool,
 };
 
-// Skinned-asset animations (protocol render/, agent fill flagged for
-// veto): the host loads the ModelAnimations at load time and applies
+// Skinned-asset animations (protocol render/): the host loads the
+// ModelAnimations at load time and applies
 // poses; the engine only validates handles and forwards.
 pub const AnimHooks = struct {
     ctx: *anyopaque,

@@ -2617,3 +2617,41 @@ Agents read this first; the latest entry is the current truth.
   session from the same screenshot: raylib's PLATFORM_WEB calls the
   deprecated Element.setCapture() — another upstream cosmetic, with
   the known ES2 vertexAttrib warnings.
+- Phase 4 step 11 (2026-12-08) — agent refactor: all tagged-tuple data
+  shapes in the cfun surface go map-first, plus the user's process
+  policy: code and scripts carry no project-phase or working-session
+  references (minimal human-focused comments; docs/** untouched).
+  - gen-mesh! spec -> a map: {:kind :cube :size [w h d]} with the
+    same params per kind (:plane [w len res-x res-z], :sphere
+    [radius rings slices], :cylinder [radius height slices]); parser
+    render_assets_api genSpecOf reads :kind + :size, the tuple form
+    throws.
+  - fbl.phys/body-add! :shape -> {:kind :box :size [hx hy hz]}
+    (sphere [r], capsule [half-height r], cylinder [half-height r]);
+    shapeOf reads :kind + :size through the validated readVecN path,
+    and the :mesh guard message drops the phase reference (mesh
+    shapes are just "not supported yet").
+  - Call sites: physics-shapes (pyramid, floor/wall/ramps, drops,
+    balls), nav-physics (floor/obstacles/crates), shadowmap +
+    shadow-boxes (cube-spec is now (fn [v] {:kind :cube :size v})).
+  - protocol.md render/ + phys/ entries amended in place (shape list
+    map-first; the :mesh note now says "not in the parse surface
+    yet"); editor stubs regenerated. The regen also re-synced a
+    pre-existing docstring drift in scripts/lib/fbl/game.janet
+    (reload!'s docstring had changed without a stub regen).
+  - Number tuples stay tuples ([x y z], [x y z w], [r g b]) per the
+    protocol's transform-data rule; only variant encodings changed.
+  - Comment cleanup pass: phase/session/roadmap/journal/agent-fill
+    mentions removed from src (module headers, host, netrepl/reload/
+    lit_shader/render_shadow/nav_api/light_api/render_assets),
+    build.zig, engine test names, every example (Zig + Janet
+    headers), scripts/wasm, scripts/web-hotreload, scripts/web-guard.
+    The FABULA_PROBE "gate lane" and triangle "gate" wording stays
+    (project vocabulary, not session history).
+  - Gates: fmt clean, zig build test 91/91, ReleaseSafe native builds,
+    scripts/wasm (10 bundles) + web-guard green, scripts/check ok.
+    All nine script examples smoke-ran natively with FABULA_SHOT
+    screenshots eyeballed (shape demos render as before). Noted for
+    CI-noise readers: zig build test sometimes prints a "failed
+    command ... --listen=-" line while exiting 0 — pre-existing on
+    the unchanged baseline too (verified via stash run).

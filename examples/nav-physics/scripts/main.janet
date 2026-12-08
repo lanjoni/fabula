@@ -1,4 +1,4 @@
-# Phase 4 session 5: nav-physics over fbl.nav + fbl.phys + fbl.camera —
+# nav-physics over fbl.nav + fbl.phys + fbl.camera —
 # pure Janet. Static geometry (floor, doorway walls, pillars) exists
 # THREE ways: one triangle soup for the navmesh bake, static Jolt bodies
 # for collision, and fbl.draw primitives for visibility. Dynamic crates
@@ -10,11 +10,11 @@
 # Left-click sends the agents to the picked floor point (screen-ray ->
 # y=0 plane intersection; the navmesh rejects off-mesh goals). The
 # camera is fbl.camera :orbit whose center is damped toward the agents'
-# centroid (:update knob, the follow story until a follow-entity exists).
+# centroid (:update knob, until a follow-entity exists).
 #
-# Gaps the port surfaced (docs/journal.md):
+# Notes:
 # - no mesh-overlay draw path in fbl.draw: the navmesh debug surface
-#   (N toggle of the Zig demo) stays host-debug, not ported.
+#   (N toggle of the Zig demo) stays host debug, not ported.
 # - FABULA_PROBE pins agent 0 to the scripted lane via navphysics/probe.
 
 (import fbl/input :as fbl.input)
@@ -241,16 +241,16 @@
   (fbl.nav/bake! [soup] {:radius 0.4})
 
   # Static bodies mirror the soup (floor slab + per-obstacle boxes).
-  (fbl.phys/body-add! {:origin :level :shape [:box floor-half 0.5 floor-half]
+  (fbl.phys/body-add! {:origin :level :shape {:kind :box :size [floor-half 0.5 floor-half]}
                        :pos [0 -0.5 0] :motion :static :friction 0.5 :restitution 0})
   (each o obstacles
-    (fbl.phys/body-add! {:origin :level :shape [:box (o 3) (o 4) (o 5)]
+    (fbl.phys/body-add! {:origin :level :shape {:kind :box :size [(o 3) (o 4) (o 5)]}
                          :pos [(o 0) (o 1) (o 2)] :motion :static}))
 
   # Dynamic crates: pushable, NEVER in the bake.
   (each p crate-pos
     (def id (fbl.phys/body-add! {:origin :crates
-                                 :shape [:box crate-h crate-h crate-h]
+                                 :shape {:kind :box :size [crate-h crate-h crate-h]}
                                  :pos p :mass crate-mass
                                  :restitution 0.05 :friction 0.6
                                  :angular-damping 0.8}))

@@ -1,8 +1,8 @@
-# gltf-view (Phase 4 session 3): loads the Crocotile glTF fixture as a
+# gltf-view: loads the Crocotile glTF fixture as a
 # mesh asset, spawns it as a level entity, and the harness auto-draws
 # and auto-frames it. The node data path (names + Crocotile extras) is
-# proven in the HUD: this is the adapter surface Phase 5's level
-# importer will build on (docs/protocol.md fbl.render/gltf-nodes).
+# surfaced in the HUD: the level-importer surface builds on
+# fbl.render/gltf-nodes (docs/protocol.md).
 (import fbl/scene :as fbl.scene)
 (import fbl/render :as fbl.render)
 (import fbl/ent :as fbl.ent)

@@ -1,4 +1,4 @@
-# Phase 4 item 6: shadow-boxes as a pure Janet script over the shared
+# shadow-boxes as a pure Janet script over the shared
 # host harness. Dark room of yaw-rotated boxes under a sweeping warm
 # spot: the spot comes from fbl.render/light-add! (cast-shadows true;
 # light-set! per frame sweeps it), plus a faint non-caster directional
@@ -20,12 +20,11 @@
   {:ground {:color [(/ 236 255) (/ 238 255) (/ 242 255)] :size [30 1 30]}
    :box {:color [(/ 246 255) (/ 232 255) (/ 214 255)] :size [1 1 1]}})
 
-(defn cube-spec [v] [:cube (v 0) (v 1) (v 2)])
+(defn cube-spec [v] {:kind :cube :size v})
 
 # The room: a ground plane and 12 yaw-rotated boxes (same layout as the
 # Zig demo). Geometry is two gen-mesh! cubes: one big ground plane and
-# a unit box sized/tinted via entity transforms (the committed cube GLB
-# stopgaps are gone — the primitive-mesh surface owns boxes now).
+# a unit box sized/tinted via entity transforms.
 (def boxes
   @[[-3 1.5 -2 3 3 3 0.2]
     [2.5 1.0 -3.5 2 2 2 0.5]

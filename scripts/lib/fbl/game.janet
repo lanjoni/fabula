@@ -17,7 +17,7 @@ Ask the host to stop the game loop (takes effect after the current frame)."
 (def reload!
   "(fbl.game/reload!)
 
-Schedule a hot reload, applied at the start of the next frame: game script modules are dropped from Janet's module cache, active scenes run :destroy and registration clears, then the engine-loaded main re-evaluates in the same environment (re-definitions replace). Native builds also reload automatically when an engine-loaded script file changes."
+Schedule a hot reload, applied at the start of the next frame: game script modules are dropped from Janet's module cache, active scenes run :destroy and registration clears, then the engine-loaded main re-evaluates in the same environment (re-definitions replace). Dev builds also reload automatically when an engine-loaded script file changes (native: mtime watch; web: the shell poller feeds the virtual FS)."
   nil)
 
 (def set-update!

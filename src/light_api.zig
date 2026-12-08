@@ -300,7 +300,7 @@ pub const Caster = union(enum) {
 // One frame's shader inputs from the light rig. null (hookupOf) means
 // "no script lights": the harness keeps its boot shader config (the
 // default viewer directional), so scripts that never call light cfuns
-// see byte-identical rendering to pre-hookup sessions.
+// see byte-identical rendering to the boot config.
 pub const Hookup = struct {
     dir: [3]f32,
     light_color: [4]f32,
@@ -319,8 +319,8 @@ fn cosOf(deg: f32) f32 {
 }
 
 fn defaultBias(kind: lighting.Kind) f32 {
-    // NDc bias scales hyperbolically: perspective (spot) maps use the
-    // smaller base the shadow-boxes session proved (0.0009).
+    // NDC bias scales hyperbolically; perspective (spot) maps use the
+    // smaller base 0.0009 vs the ortho base 0.002.
     return if (kind == .spot) 0.0009 else 0.002;
 }
 
