@@ -278,7 +278,16 @@ Restart plan (session boundaries flex). NEXT SESSION starts at 2.
    reload! + mtime watch + module-cache drop; scene teardown + fresh
    register! makes re-definitions bind in the running game; watcher
    rides -Dnetrepl (game releases strip both), cfun stays everywhere.
-9. Web netrepl (WebSocket bridge + browser verification).
+9. Web script hot reload (2026-12-08; details in docs/journal.md).
+   PIVOT on the human's call after the first attempt: the netrepl
+   WebSocket-bridge shape (a local proxy tool piping editor TCP to
+   the page) was reverted — the editor netrepl workflow stays
+   NATIVE-only, and the web live-edit loop is hot reload instead:
+   the bundle's shell polls the served game scripts and mirrors
+   saves into the virtual FS where the engine's own mtime watcher
+   reloads (same machinery as native; save a script, the running
+   wasm re-evaluates it). Gate: scripts/web-hotreload (save +
+   re-eval + fix + second reload, asserted in-browser).
 10. Proof targets from the protocol day: combat (sensors/triggers,
     health in ent/data, impulse knockback) and score (HUD). Their
     known gaps (text/HUD surface, sensor/trigger overlap) get a mini

@@ -94,3 +94,30 @@ Retuning note:
 - netcat works too (line protocol): one line of Janet in, one line out —
   `= <printed result>` or `E <error>`; the spork netrepl framing
   (length-prefixed frames) is auto-detected per connection
+
+## Web bundles (dev)
+
+The web dev loop needs one plain server serving the repo root — the
+bundle and the source files next to it. NetREPL is native-only; web
+games reload like native does, by file watch:
+
+```sh
+scripts/wasm                                  # web bundles
+python3 -m http.server 8000                   # from the repo root
+# open http://127.0.0.1:8000/zig-out/web/fabula-input-demo.html
+# edit examples/input-demo/scripts/main.janet and save —
+# the running wasm re-evaluates it (~1-2 s), no restart
+```
+
+- The bundle's shell polls the served game scripts every second; on
+  change it mirrors the file into the bundle's virtual FS, where the
+  same mtime watcher as native applies the reload (scene teardown,
+  fresh `register!`, same environment). `fabula: hot reload source
+  changed:<path>` on the console per save, `fabula: hot reload
+  applied` per reload (see docs/scripting.md Hot reload).
+- Broken edits keep the game running with the sticky
+  `hot-reload failed: <message>` line on the window; fixing the file
+  reloads cleanly.
+- Native-only tooling stays out of way: no netrepl server, no proxy.
+  Bundles opened from a plain static server without edit-ability just
+  never see a change.

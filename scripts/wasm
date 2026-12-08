@@ -44,14 +44,68 @@ emcc "$R/rmodels.c" -c -o "$TMP/rmodels.o" \
     -I"$R" -I"$R/external/glfw/include"
 
 BUNDLE="-sALLOW_MEMORY_GROWTH=1 -sUSE_GLFW=3 -sASYNCIFY -sMAX_WEBGL_VERSION=2 \
-    -sEXPORTED_RUNTIME_METHODS=ccall -sEXPORT_ALL"
+    -sEXPORTED_RUNTIME_METHODS=ccall -sEXPORT_ALL --post-js $TMP/hotreload.js"
 # Physics bundle runs one frame per emscripten_set_main_loop callback
 # instead of the synchronous raylib loop, so no ASYNCIFY: the global
 # instrument measured 6x on Jolt hot loops and the sync loop unwinds/
 # rewinds the whole stack every frame (emscripten_sleep inside
 # WindowShouldClose).
 BUNDLE_NO_ASYNC="-sALLOW_MEMORY_GROWTH=1 -sUSE_GLFW=3 -sMAX_WEBGL_VERSION=2 \
-    -sEXPORTED_RUNTIME_METHODS=ccall -sEXPORT_ALL"
+    -sEXPORTED_RUNTIME_METHODS=ccall -sEXPORT_ALL --post-js $TMP/hotreload.js"
+
+# Phase 4 step 9 (web hot reload): the web shell polls the game's
+# script files served from the REPO ROOT (open /zig-out/web/<bundle>.html
+# from a repo-root server) and mirrors changes into the bundle's
+# virtual FS; the engine's own stat-watcher reloads — save a script,
+# the running wasm re-evaluates it (src/reload.zig). The one-server
+# web dev loop, no proxy tool. scripts/lib is engine-owned (stays
+# cached, reloaded only via engine updates) and is not polled.
+cat > "$TMP/hotreload.js" <<'EOF'
+// fabula hot reload (dev bundles): poll the served script files and
+// mirror changes into the Emscripten virtual FS; the engine's mtime
+// watcher reloads on its own (same machinery as native). The bundle
+// must be served with the repo root as the web root so the source
+// files are reachable next to it.
+EOF
+printf 'var FABULA_HOTRELOAD_FILES = [\n' >> "$TMP/hotreload.js"
+find examples/*/scripts -type f | sort | while read -r f; do
+    printf '  "/%s",\n' "$f" >> "$TMP/hotreload.js"
+done
+printf '];\n' >> "$TMP/hotreload.js"
+cat >> "$TMP/hotreload.js" <<'EOF'
+var FABULA_HOTRELOAD_MS = 1000;
+(function () {
+  'use strict';
+  var state = FABULA_HOTRELOAD_FILES.map(function (p) { return { path: p, skipped: false, since: null }; });
+  function pollOne(entry) {
+    if (entry.skipped) return Promise.resolve();
+    var headers = {};
+    if (entry.since) headers['If-Modified-Since'] = entry.since;
+    return fetch(entry.path, { headers: headers, cache: 'no-store' })
+      .then(function (r) {
+        if (r.status === 404) { entry.skipped = true; return; }
+        if (r.status === 304) return;
+        entry.since = r.headers.get('Last-Modified');
+        if (r.status !== 200) return;
+        return r.text().then(function (text) {
+          var FS = Module.FS;
+          if (!FS) return;
+          var cur = null;
+          try { cur = FS.readFile(entry.path, { encoding: 'utf8' }); } catch (e) {
+            entry.skipped = true;
+            return;
+          }
+          if (cur === text) return;
+          FS.writeFile(entry.path, text);
+          console.log('fabula: hot reload source changed: ' + entry.path);
+        });
+      })
+      .catch(function () { /* server hiccup: retried next tick */ });
+  }
+  function pollAll() { state.forEach(function (e) { pollOne(e); }); }
+  setInterval(pollAll, FABULA_HOTRELOAD_MS);
+})();
+EOF
 
 # Jolt C++ (vendored zjolt). Source list mirrors vendor/zjolt/build.zig —
 # keep the two in sync when the vendored dependency changes. Compile-time

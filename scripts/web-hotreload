@@ -1,0 +1,84 @@
+#!/bin/sh
+# Web hot-reload gate (roadmap Phase 4 step 9, web shape): save a
+# script while the page runs and the running wasm re-evaluates it.
+# Requires a built fabula-physics-shapes bundle (scripts/wasm),
+# chromium, and python3. No proxy tool: the plain repo-root server is
+# the web dev loop.
+#
+#   1. serve the repo root (bundle + the source files next to it)
+#   2. load the page in headless chromium (NO_ASYNC/rAF bundle: this
+#      chromium's new headless never runs ASYNCIFY sync-loop bundles)
+#   3. append a probe line to a game script ("the save"), let the
+#      poller + engine watcher apply, then restore ("the fix")
+#   4. assert the two reloads and the probe print in the console log
+set -e
+cd "$(dirname "$0")/.."
+
+SRC=examples/physics-shapes/scripts/main.janet
+BUNDLE=fabula-physics-shapes.html
+HTTP_PORT=${WEB_HOTRELOAD_HTTP_PORT:-8125}
+
+if [ ! -f "zig-out/web/$BUNDLE" ]; then
+    echo "web-hotreload: missing zig-out/web/$BUNDLE; run scripts/wasm first" >&2
+    exit 1
+fi
+
+CHROMIUM="${CHROMIUM:-chromium}"
+SRC_BAK=$(mktemp)
+PAGE_LOG=$(mktemp)
+HTTPD_LOG=$(mktemp)
+__httpd=
+__page=
+
+cleanup() {
+    [ -n "$__httpd" ] && kill "$__httpd" >/dev/null 2>&1 || :
+    [ -n "$__page" ] && kill "$__page" >/dev/null 2>&1 || :
+    cp -f "$SRC_BAK" "$SRC"
+    rm -f "$SRC_BAK" "$PAGE_LOG" "$HTTPD_LOG"
+}
+trap cleanup EXIT INT TERM
+
+cp "$SRC" "$SRC_BAK"
+
+if ! git diff --quiet -- "$SRC"; then
+    echo "web-hotreload: $SRC has uncommitted edits; refusing (gate edits+restores it)" >&2
+    exit 1
+fi
+
+python3 -m http.server "$HTTP_PORT" >"$HTTPD_LOG" 2>&1 &
+__httpd=$!
+sleep 0.5
+
+timeout 40 "$CHROMIUM" --headless --use-angle=swiftshader \
+    --enable-unsafe-swiftshader --enable-logging=stderr \
+    "http://127.0.0.1:$HTTP_PORT/zig-out/web/$BUNDLE" >"$PAGE_LOG" 2>&1 &
+__page=$!
+
+# Page boots (~2 s) and boots the engine; the poller settles (first
+# full fetch marks everything fresh in the virtual FS).
+sleep 6
+
+# The save: a probe print at main's top level reaches the console on
+# the reload's re-evaluation.
+printf '\n(print "hot-reload-gate-probe")\n' >> "$SRC"
+sleep 7
+
+# The fix: restore; a second reload must apply cleanly.
+cp -f "$SRC_BAK" "$SRC"
+sleep 6
+
+fail=0
+grep -aq "fabula: hot reload source changed: /$SRC" "$PAGE_LOG" || { echo "web-hotreload: poller never saw the save" >&2; fail=1; }
+grep -aq "hot-reload-gate-probe" "$PAGE_LOG" || { echo "web-hotreload: the re-evaluated main never printed the probe" >&2; fail=1; }
+n=$(grep -ac "fabula: hot reload applied" "$PAGE_LOG")
+if [ "$n" -lt 2 ]; then
+    echo "web-hotreload: expected 2 applied reloads (save + restore), got $n" >&2
+    fail=1
+fi
+if [ "$fail" -eq 0 ]; then
+    echo "web-hotreload ok: save -> wasm reload -> re-eval -> fix -> reload"
+    exit 0
+fi
+echo "--- console:" >&2
+grep -a "fabula\|hot-reload-gate-probe" "$PAGE_LOG" | tail -20 >&2
+exit 1

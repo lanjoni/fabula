@@ -121,10 +121,11 @@ The engine re-evaluates the engine-loaded scripts without restarting
 the game (docs/protocol.md game/):
 
 - `(fbl.game/reload!)` schedules a reload, applied at the start of
-  the next frame. Native builds also reload automatically (every
-  ~0.5 s) when a script file changes; the watcher covers main and
-  every module imported under the scripts root at boot or after the
-  last reload.
+  the next frame. Dev builds also reload automatically (every
+  ~0.5 s) when a script file changes — native via the mtime watch,
+  web via the shell's script poller (below) — and the watcher covers
+  main and every module imported under the scripts root at boot or
+  after the last reload.
 - A reload drops the game script modules from Janet's module cache
   (the `fbl/<ns>` stubs and system modules stay cached), tears the
   scene graph down (active scenes run `:destroy`, entities clean up
@@ -146,13 +147,21 @@ the game (docs/protocol.md game/):
   draws it until the next successful reload clears it); the game
   keeps running on the old definitions. Fixing the file reloads
   cleanly.
-- The watcher ships with netrepl: game-release builds
+- The watcher is dev-bundle tooling: game-release native builds
   (`-Dnetrepl=false`) carry neither the netrepl server nor the
-  watcher. The `(fbl.game/reload!)` cfun stays everywhere (a game can
-  bind it to an in-game reload button); on web its re-evaluation
-  reads the baked script FS.
+  watcher; web dev bundles carry the poller (below). The
+  `(fbl.game/reload!)` cfun stays everywhere (a game can bind it to
+  an in-game reload button); on web its re-evaluation reads the
+  baked script FS unless the poller has refreshed it.
 
-Workflow (netrepl client connected): save the file — the native
+Workflow (native, netrepl client connected): save the file — the
 watcher applies it within about half a second; over the wire call
-`(fbl.game/reload!)` instead. Tune the reloaded behavior with var/set
-or `(setdyn ...)` values from the client.
+`(fbl.game/reload!)` instead. Tune the reloaded behavior with
+var/set or `(setdyn ...)` values from the client.
+
+Workflow (web): serve the repo root (`python3 -m http.server 8000`)
+and open `/zig-out/web/<bundle>.html`; the page polls the served
+script files every second and mirrors any save into its virtual FS,
+where the same watcher reloads it — save a script, the running wasm
+re-evaluates it. Every applied reload logs `fabula: hot reload
+applied`; a changed source logs `fabula: hot reload source changed:<path>`.
