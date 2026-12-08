@@ -2282,3 +2282,165 @@ Agents read this first; the latest entry is the current truth.
   protocol render/ + phys/ entries with veto flags, regenerated
   editor stubs, and the port call sites (physics-shapes, nav-physics,
   shadowmap, shadow-boxes).
+- Phase 4 step 7 (2026-12-08) — NetREPL native.
+  - src/netrepl.zig: non-blocking TCP listener threaded into
+    Engine.runFrame (accept + drain per frame, polled BEFORE the frame's
+    script work so erroring frames still feed it and eval'd lines affect
+    the same frame). Never blocks. Line protocol (netcat/telnet
+    friendly): form + \n -> "= <printed result>" or "E <message>".
+    Implemented over raw Linux syscalls: std networking moved behind the
+    std.Io surface, which the engine does not carry; Linux-primary per
+    architecture.md, web gets the WebSocket bridge in step 9 (wasm side
+    is a stub; all wasm bundles compile netrepl=off).
+  - Reply printing: janet_pretty (the REPL's own printer, one-line,
+    NOTRUNC) with an "= " prefix; janet_to_string/janet_description both
+    print structs as "<struct 0x...>" heap pointers, useless over a
+    line protocol — verified empirically against a live eval of
+    (fbl.render/stats). E replies come from a new engine.lastError()
+    capture (module-level buf, set by Engine.eval alongside the
+    existing fbl.logError).
+  - TOGGLE DESIGN (user drove): "a gamer pays for nothing they don't
+    use" -> the server is a build-time feature, not runtime cruft.
+    features.netrepl (build.zig -Dnetrepl, default true in this repo —
+    dev+tests+demos all use it; scripts/wasm feature stubs all false).
+    false compiles ZERO server code (comptime gate in boot/runFrame/
+    shutdown; the Engine.repl field remains as an 8-byte null pointer —
+    no analyzed code behind it). Proof of absence: the netrepl protocol
+    string literal is present in the on-binary and absent from a
+    -Dnetrepl=false build. Phase 6 game template defaults the shipped
+    artifact to off (packaging session). Runtime knobs live at the
+    harness level like the other FABULA_*: FABULA_REPL=0 disables the
+    listener this run, FABULA_REPL_PORT rebinds (default 9360).
+  - Gotchas recovered from the prior (reset) attempt's journal record
+    (found in an unreachable commit's journal.md — the live repo journal
+    had lost it with the reset; kept the lessons verbatim): network
+    byte order for sin_addr (0x0100007f not 0x7f000001), SO_REUSEADDR
+    for TIME_WAIT rebinds, janet_dostring scans for NUL (line buffer
+    terminated by hand), and range-free buffer clears leave the inbound
+    buffer un-drained (drain by hand via dupe-tail).
+  - Zig-side notes for this session: Engine.eval takes [:0]const u8, so
+    the trimmed line is re-based to buffer start with copyForwards
+    (trim may overlap its source) and re-terminated before eval.
+  - Gates: zig build test (engine suite all pass, incl. the socket
+    round-trip: connect / eval result / error path / connection stays
+    usable; fmt clean), scripts/check green (ReleaseSafe native + all
+    10 wasm bundles + web-guard), and a LIVE probe against
+    fabula-input-demo: (+ 40 2) -> "= 42", (fbl.render/stats) ->
+    "= {:draw-calls 0 :fps 60 :meshes 0 :triangles 0}",
+    (error "probe-boom") -> "E probe-boom"; FABULA_REPL=0 and
+    -Dnetrepl=false both refuse connections with the listener absent.
+- Same-day amendment (user: "the README example should focus on this;
+  I use conjure and nvim"): Conjure compatibility.
+  - Conjure's janet client (conjure.client.janet.netrepl) speaks the
+    spork netrepl WIRE protocol — 4-byte LE length prefixes + payloads,
+    0xFF/0xFE control prefixes (spork msg.janet) — NOT the plain line
+    protocol of the first netrepl commit. Read the sources (conjure
+    fnl/conjure/remote/netrepl.fnl + transport/netrepl.fnl +
+    client/janet/netrepl.fnl, spork netrepl.janet + msg.janet; the
+    protocol text in those files is the spec).
+  - Protocol derivation worth keeping: Conjure's decoded chunks pop its
+    request queue FIFO, so each inbound message must produce exactly
+    the spork chunk pattern: per eval cycle the client sends
+    [0xFF (parser/where ...), 0xFE "source path", code] and reads
+    [0xFF reply, "" flush, prompt, RESULT, prompt] — the RESULT must be
+    the 4th chunk of the cycle or it never reaches the buffer. Empty
+    flushes and prompts are LOAD-BEARING for alignment, not cosmetic.
+    RESULT = captured print output + pretty value (spork merges dyn
+    :out; the merge is what makes (doc ...) / (print ...) reach the
+    client).
+  - src/netrepl.zig: per-connection dialect auto-detection (bytes 1..3
+    of a frame length word are zero; ASCII text never is; a newline
+    before four bytes = line mode). Line mode unchanged for netcat.
+    Framed mode: bare first payload = client name (reply prompt),
+    0xFF = out-of-band eval (reply chunk keeps alignment), 0xFE =
+    alignment chunks only, bare code = eval ([RESULT, prompt] out).
+  - Default port 9360 -> 9365 (spork/Conjure default): :ConjureConnect
+    binds with zero config. FABULA_REPL_PORT still rebinds.
+  - Eval wrapper: `(do (def _out @"") (def _v (with-dyns [:out _out
+    :err _out] (do CODE))) [_v _out])` returns [value captured-out];
+    the reply chunk concatenates captured-out + janet_pretty(value).
+    Gotcha: one parens error ("unexpected form - did you intend to use
+    defn?") and one missing closing paren both cost a cycle — the
+    parse error text of the wrapper is the diagnostic, read it.
+  - Debug-forensics story (worth keeping the method):
+    fbl.readFile's fseek/ftell read returns EMPTY on /proc/net/tcp
+    (procfs st_size=0) — in-test TCP-state probes need fopen+fread.
+    That probe showed the real failure: the client's TCP send queue
+    held the eval-2 batch unacked with a retransmit timer — Nagle +
+    delayed-ACK. Conjure sends 3 back-to-back frames per eval; a
+    client without TCP_NODELAY stalls behind the delayed ACK (the
+    first 4-byte header goes out, the rest is held in the send queue).
+    Real clients are fine (libuv sets TCP_NODELAY). Test clients must
+    set TCP_NODELAY too (now in connectPort) and poll readers need a
+    breather (1 ms nanosleep on EAGAIN), not just a fast loop.
+  - Zig gotchas hit en route: allocSentinel puts the NUL at allocation
+    end, not at your slice's end — set it explicitly before
+    `buf[0..len :0]`; [*c]JanetBuffer needs .* field access; a stale
+    crashed test process HOLDING a listen socket silently skips the
+    round-trip tests (bind fails -> engine.repl null -> SkipZigTest):
+    the round-trip tests now bind a dedicated test port 9366 so a
+    stray listener FAILS them loudly instead.
+  - Gates: engine suite 86/86 (line round-trip + framed "Conjure
+    emulation" round-trip: two consecutive cycles drift-free, error
+    path, print-capture path, callback-slot binding asserted), fmt
+    clean, scripts/check green (tests + ReleaseSafe native + 10 wasm
+    bundles + web-guard), LIVE probes: python Conjure-emulation against
+    fabula-input-demo (default port 9365: stats struct, 42, print
+    capture, error text — each the 4th chunk of its cycle) and REAL
+    headless nvim + conjure (127.0.0.1:9365 connected; (fbl.render/
+    stats) and (+ 40 2) in the conjure log). README netrepl section
+    rewritten around the Conjure/nvim workflow.
+- Same-day follow-up (user: live-tuning vars weren't taking effect with
+  Conjure, plus stderr spam on every eval): REPL semantics rework.
+  - The first eval wrapper wrapped the code in an extra (do ...) with
+    with-dyns: (def speed 20) inside it created a LOCAL binding that
+    shadowed the game's (re-defs/defs did not reach the env the game
+    loop reads). Janet semantics check: (eval form) also lands defs in
+    a throwaway CHILD env (sets propagate through the proto chain,
+    defs do not), and (protect (thunk)) runs the form in yet another
+    child — the exact pattern janet_dobytes avoids by setting
+    fiber->env on the fiber it continues.
+  - evalWrapped now parses the code chunk and compiles each top-level
+    form with (compile form (curenv) "netrepl"), running it in an
+    explicit (fiber/new thunk :e) with (fiber/setenv fiber _env) —
+    spork REPL semantics: top-level var/set/def from the REPL mutate
+    the engine env the game shares (user's tune-the-var workflow).
+  - Spork-style out capture without with-dyns: :out/:err go DIRECTLY
+    into the env table (put _env :out buf, restoring after), because
+    with-dyns bindings are not visible to the eval'd forms' child
+    fibers. Errors: compile failures come back as @{:error ...}
+    structs and runtime errors end the :e fiber with status :error —
+    both reply as text and NEVER reach Engine.eval's stderr path, so
+    the per-eval "bad slot #0" parser/where noise (Conjure's 0xFF
+    out-of-band form evaluated against our non-parser env) is gone
+    from the console while Conjure still gets its (discarded) reply.
+  - Zig gotcha that ate a cycle: std.fmt.bufPrint with a composite
+    format string over ++ pieces threw and silently substituted the
+    static fallback (a parse-truncated 48-char wrapper was what the
+    engine received); the pieces are now concatenated by explicit
+    memcpy, and the chunk code is embedded via a janetStringLiteral
+    escaper (\xHH for control bytes) consumed by a janet-side parser.
+  - Gates: engine suite 86/86 (framed round-trip now asserts the user
+    workflow: var 10 -> set 20 -> read 20 -> def 30 -> read 30 across
+    separate evals, plus error text and print capture), fmt clean,
+    scripts/check green, live probes: var/set/read/def/read all reply
+    correctly over the real wire with ZERO stderr lines, and real
+    headless nvim + conjure: (set rp-speed 55) -> 55, rp-speed -> 55
+    in the conjure log.
+- Same-day follow-up (user: "(def speed 8) redefs the var but the game
+  never fetches it"): Janet cell semantics, documented, not fixed by
+  design. Probe: (set speed 9) on a var reaches the game's
+  already-compiled fn (same cell) — (def speed 8) allocates a NEW
+  binding (repl sees 8, compiled code keeps 9) — (setdyn 'speed 7) no-
+  ops on module bindings. Standard Janet REPL behavior, same in spork;
+  no honest way to re-route compiled refs. Live-tuning convention
+  documented in README (netrepl section) and scripting.md ("Live
+  tuning"): tunables are (var ...) retuned with (set ...), or grouped
+  @{...} tables retuned with (put ...). Docs-only change; gates rerun
+  not needed (no code), fmt not applicable.
+- Docs amendment (user call): user-facing docs (README, scripting,
+  roadmap) no longer name any particular editor client — they describe
+  the underlying layers: the engine netrepl server speaking the spork
+  netrepl protocol, connectable by any spork-netrepl client (spork's
+  own client is the usage example); journal history above keeps the
+  original session wording.

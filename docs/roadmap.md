@@ -252,8 +252,28 @@ Restart plan (session boundaries flex). NEXT SESSION starts at 2.
    RED tint stays impossible (tints live in materials).
    [x] (2026-12-08) One session each, batched: the two shadow demos and
    the batch-view port plus the mesh surface all landed in this pass.
-7. NetREPL (native, line protocol; round-trip test learned the hard
-   way in the prior attempt is in journal history).
+7. [x] NetREPL native (2026-12-08; details in docs/journal.md):
+   src/netrepl.zig server over raw Linux syscalls (std networking behind
+   std.Io, which the engine does not carry), non-blocking, polled from
+   runFrame; line protocol (netcat/telnet) `= result` / `E error` with
+   Janet's own pretty printer for replies; dev-tooling build switch
+   `-Dnetrepl=false` compiles zero server code (features.netrepl, the
+   phys/nav pattern — down the Phase 6 game template defaults the
+   shipped artifact off); runtime knobs FABULA_REPL=0/FABULA_REPL_PORT.
+   Gate: socket round-trip in the engine suite (connect, eval, result,
+   error) + live netcat probe against a running demo binary.
+   - AMENDED same day for standard spork-netrepl editor clients — they
+     speak the spork netrepl WIRE protocol, not a plain line protocol.
+     src/netrepl.zig now auto-detects per connection: spork
+     length-prefixed frames (4-byte LE + payload; 0xFF/0xFE control
+     prefixes) vs netcat lines. Framed replies follow spork's chunk
+     pattern so FIFO client callback queues bind the RESULT to the
+     eval's callback: [0xFF reply, "", prompt, RESULT, prompt] with
+     RESULT = captured print output + the pretty-printed value.
+     Default port moved 9360 -> 9365 (the spork netrepl default; a
+     default-configured editor client binds with zero config).
+     Verified with a real spork-netrepl editor client session (connect
+     + evals) and a client-emulation gate in the engine suite.
 8. Hot-reload (game/reload! + mtime watch + module-cache drop for
    imported scripts — scripting.md hot-reload note).
 9. Web netrepl (WebSocket bridge + browser verification).

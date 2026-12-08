@@ -117,6 +117,10 @@ pub fn build(b: *std.Build) void {
     const features = b.addOptions();
     features.addOption(bool, "phys", true);
     features.addOption(bool, "nav", true);
+    // NetREPL is dev tooling: game releases build with -Dnetrepl=false
+    // and compile zero server code (roadmap Phase 4 step 7; the
+    // downstream template flips its default off in Phase 6 packaging).
+    features.addOption(bool, "netrepl", b.option(bool, "netrepl", "Include the netrepl server") orelse true);
     engine_mod.addOptions("features", features);
 
     // Janet as a static lib out of the engine module: scripts/wasm links
