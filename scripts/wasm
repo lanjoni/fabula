@@ -633,6 +633,16 @@ emcc "$TMP/input-demo.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \
 
 echo "wasm ok: $OUT/fabula-triangle.html $OUT/fabula-gltf-view.html $OUT/fabula-batch-view.html $OUT/fabula-shadow-boxes.html $OUT/fabula-shadowmap.html $OUT/fabula-physics-shapes.html $OUT/fabula-nav-agents.html $OUT/fabula-nav-physics.html $OUT/fabula-hello-main.html $OUT/fabula-input-demo.html"
 
+# Web hot reload reachability: the shells fetch /examples/... next to
+# the bundle, and the save must edit the REAL source file, so the
+# served tree reaches it through a RELATIVE link (a copy would go
+# stale). Serving zig-out/web (bundle at /) and serving the repo root
+# (bundle at /zig-out/web/) both resolve it: python http.server
+# follows links.
+if [ ! -e "$OUT/examples" ]; then
+    ln -s ../../examples "$OUT/examples"
+fi
+
 # The bundle contracts (asyncify / jolt / recast / budget) are enforced
 # here, not only in fabula's own CI: any repo that builds with this
 # script (game vendors copy scripts/wasm) gets the gate for free.

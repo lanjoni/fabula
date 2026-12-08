@@ -2,10 +2,11 @@
 # Web hot-reload gate (roadmap Phase 4 step 9, web shape): save a
 # script while the page runs and the running wasm re-evaluates it.
 # Requires a built fabula-physics-shapes bundle (scripts/wasm),
-# chromium, and python3. No proxy tool: the plain repo-root server is
-# the web dev loop.
+# chromium, and node's http-server (`npx -y http-server`) — the same
+# one-server dev loop the README documents (no proxy tool).
 #
-#   1. serve the repo root (bundle + the source files next to it)
+#   1. serve zig-out/web (the bundle tree reaches the sources through
+#      the zig-out/web/examples link scripts/wasm creates)
 #   2. load the page in headless chromium (NO_ASYNC/rAF bundle: this
 #      chromium's new headless never runs ASYNCIFY sync-loop bundles)
 #   3. append a probe line to a game script ("the save"), let the
@@ -40,18 +41,22 @@ trap cleanup EXIT INT TERM
 
 cp "$SRC" "$SRC_BAK"
 
+if [ ! -L zig-out/web/examples ]; then
+    echo "web-hotreload: zig-out/web/examples link missing; run scripts/wasm" >&2
+    exit 1
+fi
 if ! git diff --quiet -- "$SRC"; then
     echo "web-hotreload: $SRC has uncommitted edits; refusing (gate edits+restores it)" >&2
     exit 1
 fi
 
-python3 -m http.server "$HTTP_PORT" >"$HTTPD_LOG" 2>&1 &
+npx -y http-server zig-out/web -p "${HTTP_PORT}" >"$HTTPD_LOG" 2>&1 &
 __httpd=$!
-sleep 0.5
+sleep 1
 
 timeout 40 "$CHROMIUM" --headless --use-angle=swiftshader \
     --enable-unsafe-swiftshader --enable-logging=stderr \
-    "http://127.0.0.1:$HTTP_PORT/zig-out/web/$BUNDLE" >"$PAGE_LOG" 2>&1 &
+    "http://127.0.0.1:$HTTP_PORT/$BUNDLE" >"$PAGE_LOG" 2>&1 &
 __page=$!
 
 # Page boots (~2 s) and boots the engine; the poller settles (first

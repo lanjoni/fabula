@@ -97,14 +97,15 @@ Retuning note:
 
 ## Web bundles (dev)
 
-The web dev loop needs one plain server serving the repo root — the
-bundle and the source files next to it. NetREPL is native-only; web
-games reload like native does, by file watch:
+The web dev loop is one node server next to a reload on save — the
+bundle tree reaches the game sources through a `zig-out/web/examples`
+link that `scripts/wasm` creates, so saves are picked up without any
+build step:
 
 ```sh
-scripts/wasm                                  # web bundles
-python3 -m http.server 8000                   # from the repo root
-# open http://127.0.0.1:8000/zig-out/web/fabula-input-demo.html
+scripts/wasm                                  # web bundles (+ source link)
+npx http-server zig-out/web                   # or python3 -m http.server -d ...
+# open http://127.0.0.1:8080/fabula-input-demo.html
 # edit examples/input-demo/scripts/main.janet and save —
 # the running wasm re-evaluates it (~1-2 s), no restart
 ```
@@ -118,6 +119,9 @@ python3 -m http.server 8000                   # from the repo root
 - Broken edits keep the game running with the sticky
   `hot-reload failed: <message>` line on the window; fixing the file
   reloads cleanly.
+- The server must follow the `examples` link (node http-server and
+  python http.server do; a `404 Not Found` on `/examples/.../main.janet`
+  means the bundle predates `scripts/wasm`'s link — rebuild). Serving
+  the repo root instead also works (the link is simply bypassed).
 - Native-only tooling stays out of way: no netrepl server, no proxy.
-  Bundles opened from a plain static server without edit-ability just
-  never see a change.
+  Bundles opened without edit-ability just never see a change.

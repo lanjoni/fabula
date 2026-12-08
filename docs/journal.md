@@ -2587,3 +2587,20 @@ Agents read this first; the latest entry is the current truth.
     Native netrepl untouched: the revert restored it exactly; README
     NetREPL section is native-only again and the Web section
     documents the hot-reload loop.
+- Same-day follow-up (user's serve tooling): the user serves
+  `npx http-server zig-out/web -g` and does not want python anything
+  on the web path. The first hot-reload build polled /examples/...
+  which does not exist under a zig-out/web-rooted server (the user's
+  console screenshot: all polls 404) — fixes:
+  - scripts/wasm creates zig-out/web/examples -> ../../examples
+    (relative link): a zig-out/web-rooted server reaches the REAL
+    source files through it, so saves propagate without any build
+    step AND without copy staleness. Verified byte-level: node's
+    http-server serves through the link (200), python http.server
+    too, and serving the repo root also still works (link bypassed).
+  - In-browser verified with the USER's exact command
+    (npx http-server zig-out/web): save -> poller line -> probe print
+    from the re-evaluated main -> 2 applied reloads.
+  - README web section now documents the npx workflow; the gate
+    (scripts/web-hotreload) serves zig-out/web via npx http-server
+    (python dropped) and refuses to run without the link.
