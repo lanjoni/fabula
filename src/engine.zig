@@ -100,9 +100,9 @@ pub const Engine = struct {
     // wasm bundles compile with them off and stay jolt/zrecast-free.
     phys: ?*phys_api.State = null,
     nav: ?*nav_api.State = null,
-    // NetREPL server (native only; web gets the WebSocket bridge in
-    // roadmap step 9). Null unless the build carries the feature and
-    // the boot opts enable it.
+    // NetREPL server: native TCP listener / web WebSocket to the dev
+    // bridge (roadmap step 9). Null unless the build carries the
+    // feature and the boot opts enable it.
     repl: ?*netrepl.Server = null,
     // Hot-reload state; null when the host passes no scripts root.
     reload: ?*reload.State = null,

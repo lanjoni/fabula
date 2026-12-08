@@ -44,14 +44,14 @@ emcc "$R/rmodels.c" -c -o "$TMP/rmodels.o" \
     -I"$R" -I"$R/external/glfw/include"
 
 BUNDLE="-sALLOW_MEMORY_GROWTH=1 -sUSE_GLFW=3 -sASYNCIFY -sMAX_WEBGL_VERSION=2 \
-    -sEXPORTED_RUNTIME_METHODS=ccall -sEXPORT_ALL"
+    -sEXPORTED_RUNTIME_METHODS=ccall -sEXPORT_ALL -lwebsocket.js"
 # Physics bundle runs one frame per emscripten_set_main_loop callback
 # instead of the synchronous raylib loop, so no ASYNCIFY: the global
 # instrument measured 6x on Jolt hot loops and the sync loop unwinds/
 # rewinds the whole stack every frame (emscripten_sleep inside
 # WindowShouldClose).
 BUNDLE_NO_ASYNC="-sALLOW_MEMORY_GROWTH=1 -sUSE_GLFW=3 -sMAX_WEBGL_VERSION=2 \
-    -sEXPORTED_RUNTIME_METHODS=ccall -sEXPORT_ALL"
+    -sEXPORTED_RUNTIME_METHODS=ccall -sEXPORT_ALL -lwebsocket.js"
 
 # Jolt C++ (vendored zjolt). Source list mirrors vendor/zjolt/build.zig —
 # keep the two in sync when the vendored dependency changes. Compile-time
@@ -277,22 +277,22 @@ EOF
 cat > "$TMP/features_off.zig" <<'EOF'
 pub const phys = false;
 pub const nav = false;
-pub const netrepl = false;
+pub const netrepl = true;
 EOF
 cat > "$TMP/features_phys.zig" <<'EOF'
 pub const phys = true;
 pub const nav = false;
-pub const netrepl = false;
+pub const netrepl = true;
 EOF
 cat > "$TMP/features_nav.zig" <<'EOF'
 pub const phys = false;
 pub const nav = true;
-pub const netrepl = false;
+pub const netrepl = true;
 EOF
 cat > "$TMP/features_phys_nav.zig" <<'EOF'
 pub const phys = true;
 pub const nav = true;
-pub const netrepl = false;
+pub const netrepl = true;
 EOF
 
 if [ ! -f "$TMP/joltc.a" ]; then

@@ -2540,3 +2540,70 @@ Agents read this first; the latest entry is the current truth.
   stay outside the reload boundary by design; `../` cross-project
   imports are NOT a supported practice (docs/scripting.md Modules
   section now says so).
+- Phase 4 step 9 (2026-12-08) — Web netrepl (WebSocket bridge + browser
+  verification).
+  - Shape: the engine's web build keeps the native semantic (one live
+    netrepl inside the running game) but over ONE emscripten WebSocket
+    OUT to a local dev bridge; the bridge (tools/repl-bridge.py,
+    Python stdlib) pipes editor TCP clients to the page
+    byte-transparently, so the editor workflow is UNCHANGED: Conjure
+    (or any spork-netrepl client) still connects to 127.0.0.1:9365 and
+    lands inside the browser's engine. The bridge multiplexes one
+    port: a connection whose first bytes look like an HTTP upgrade
+    becomes the page side (WS handshake, masked frames defragged/un
+    masked), anything else is an editor. One editor at a time (newest
+    wins, the engine holds one session); editor-before-page queues
+    bytes (flushed on page arrival); editor disconnect closes the page
+    so the engine resets its session and the next client re-decides
+    the dialect (native semantics).
+  - src/netrepl.zig refactor: the wire protocol moved into a shared
+    `Session` (dialect detect, line drain, spork framing, evalWrapped)
+    parameterized by a `send` sink — native writes to the fd, web
+    emits WS binary messages. LinuxServer behavior unchanged
+    (91 tests incl. both round-trips still green). The web transport:
+    Emscripten's websocket.h surface as hand-written externs (the
+    translate-c committed headers cover janet/raylib/raymath only);
+    WasmServer connects to ws://127.0.0.1:<FABULA_REPL_PORT>,
+    reconnects with backoff while the bridge is away (watchdog for
+    silent handshakes, browser console error is one line per failed
+    attempt), sends replies as one binary message per chunk, drops
+    sends when not OPEN (the browser throws otherwise), and resets the
+    session per connection. Callbacks register on the FIRST poll —
+    Engine.boot value-copies the server into Engine.repl, so a
+    start-time userData pointer would dangle.
+  - scripts/wasm: features stubs now carry netrepl=true (web bundles
+    are dev bundles, matching native dev semantics) and every engine
+    bundle link gained -lwebsocket.js; web-guard contracts still hold.
+    KNOWN GAP recorded: input-demo/gltf-view-style ASYNCIFY sync-loop
+    bundles do not run frames under this chromium's new headless (old
+    headless is gone); the gate and the live probes use physics-shapes
+    (rAF loop), and ASYNCIFY bundles keep working in real browsers.
+  - Verification tooling: tools/repl-probe.py (client-side twin of the
+    engine's Conjure emulation — spork framing with Conjure's exact
+    queue bookkeeping: the eval callback slot pops before its frame's
+    prompt slot; plus the netcat line dialect on a second connection)
+    + scripts/web-repl gate (serve zig-out/web, bridge, headless
+    Chromium --use-angle=swiftshader --enable-unsafe-swiftshader,
+    probe asserts both dialects through the browser engine).
+    Note: `--timeout` is an old-headless flag and exits the page
+    immediately in this chromium; a `timeout` wrapper bounds the gate
+    instead. Console capture (CONSOLE lines) works via
+    --enable-logging=stderr on http:// pages.
+  - Wire debugging lessons (probe-side): the engine replies 6 chunks
+    per first cycle ([name prompt, 0xFF reply, flush, prompt, RESULT,
+    prompt]) — a probe that appends prompt slots BEFORE callback slots
+    misbinds by one; Conjure inserts the callback first so it pops
+    first. The real nvim+conjure run also cleared a false alarm:
+    conjure's janet client AUTO-CONNECTS on load (M.on-load -> M-
+    connect), so a scripted second ConjureConnect shows as
+    connected/disconnected/connected in its log — not a transport
+    fault.
+  - Gates: zig build test 91/91 (no new native tests: the ws transport
+    runs only in-browser; the shared Session is covered by the
+    existing round-trips), fmt clean, scripts/check green (tests +
+    ReleaseSafe native + 10 wasm bundles + web-guard). scripts/web-repl
+    green (spork evals 42/4/error-path + the line dialect all through
+    the browser engine over the real wire). LIVE: real headless
+    nvim+conjure connected to the bridge's TCP port and
+    (eval (current-form): (+ 40 2)) -> 42 inside the browser engine;
+    zero stderr noise; engine reattaches per editor session.

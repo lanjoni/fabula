@@ -1,0 +1,61 @@
+#!/bin/sh
+# Web netrepl gate (roadmap Phase 4 step 9): the browser bridge round
+# trip. Requires a built bundle (scripts/wasm), chromium, and python3
+# (stdlib only).
+#
+#   1. serve the bundle over http:// (file:// blocks the wasm fetch)
+#   2. start tools/repl-bridge.py (TCP editor <-> WebSocket page)
+#   3. load the page in headless chromium (finite life via timeout)
+#      NO_ASYNC bundle on purpose — this chromium's new headless never
+#      runs ASYNCIFY sync-loop bundles (docs/journal.md), while rAF
+#      loop bundles console-pass; physics-shapes boots Janet + netrepl.
+#   4. run tools/repl-probe.py against the bridge's TCP port and assert
+#      both dialects round-trip through the browser engine
+set -e
+cd "$(dirname "$0")/.."
+
+WEB=zig-out/web
+BUNDLE=fabula-physics-shapes.html
+HTTP_PORT=${WEB_REPL_HTTP_PORT:-8123}
+PROBE=tools/repl-probe.py
+BRIDGE=tools/repl-bridge.py
+
+if [ ! -f "$WEB/$BUNDLE" ]; then
+    echo "web-repl: missing $WEB/$BUNDLE; run scripts/wasm first" >&2
+    exit 1
+fi
+
+CHROMIUM="${CHROMIUM:-chromium}"
+HTTPD_LOG=$(mktemp)
+BRIDGE_LOG=$(mktemp)
+PAGE_LOG=$(mktemp)
+cleanup() {
+    for p in $__httpd $__bridge $__page; do
+        kill "$p" >/dev/null 2>&1 || :
+    done
+}
+trap cleanup EXIT
+trap 'cleanup; rm -f "$HTTPD_LOG" "$BRIDGE_LOG" "$PAGE_LOG"' INT TERM
+
+python3 -m http.server "$HTTP_PORT" -d "$WEB" >"$HTTPD_LOG" 2>&1 &
+__httpd=$!
+python3 "$BRIDGE" --port 9365 >"$BRIDGE_LOG" 2>&1 &
+__bridge=$!
+sleep 0.5
+
+timeout 25 "$CHROMIUM" --headless --use-angle=swiftshader \
+    --enable-unsafe-swiftshader --enable-logging=stderr \
+    "http://127.0.0.1:$HTTP_PORT/$BUNDLE" >"$PAGE_LOG" 2>&1 &
+__page=$!
+
+# The page boots Janet (wasm ~1-2 s), connects its WebSocket to the
+# bridge, then the probe drives both wire dialects over the real wire.
+sleep 4
+if python3 "$PROBE" --host 127.0.0.1 --port 9365; then
+    echo "web-repl ok: spork + line round-trips through the browser engine"
+    exit 0
+fi
+echo "web-repl FAILED (probe log above)" >&2
+echo "--- bridge log:" >&2; tail -20 "$BRIDGE_LOG" >&2
+echo "--- page/console log:" >&2; grep -aiE "netrepl|websocket|error|fabula" "$PAGE_LOG" | tail -20 >&2
+exit 1
