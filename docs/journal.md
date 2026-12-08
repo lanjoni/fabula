@@ -2607,3 +2607,19 @@ Agents read this first; the latest entry is the current truth.
     nvim+conjure connected to the bridge's TCP port and
     (eval (current-form): (+ 40 2)) -> 42 inside the browser engine;
     zero stderr noise; engine reattaches per editor session.
+- Same-day follow-up (user report: Firefox "can't establish a connection
+  to the server at ws://127.0.0.1:9365/"): that exact Firefox wording
+  is TCP-refused, i.e. the bridge was not listening (or died) when the
+  page dialed — the bridge's WS handshake itself was verified
+  byte-for-byte against a Firefox-flavored GET (101 + correct
+  Sec-WebSocket-Accept), so no protocol fault. Hardening landed:
+  backoff cap 1800 -> 300 frames (~5 s) so a bridge started after the
+  page attaches fast; tools/repl-bridge.py rewritten with per-socket
+  fault isolation (one bad/RST socket drops only its connection and
+  resets the page/editor pairing, never the bridge — fuzzed with
+  garbage editors, non-upgrade GETs, abrupt resets, superseded pages)
+  and `--host` documented (the bridge must run on the browser's
+  machine). README "Web bundles" gained a troubleshooting note (the
+  Firefox message + the engine's once-per-boot "no bridge" console
+  line). Gates: tests, fmt, wasm bundles, web-guard, scripts/web-repl
+  (rebuilt bundle) all green.
