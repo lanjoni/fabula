@@ -17,19 +17,15 @@
 (import fbl/camera :as fbl.camera)
 
 (def assets
-  {:ground ["assets/examples/cube-ground.glb" "cube-ground.glb"]
-   :box ["assets/examples/cube-box.glb" "cube-box.glb"]})
+  {:ground {:color [(/ 236 255) (/ 238 255) (/ 242 255)] :size [30 1 30]}
+   :box {:color [(/ 246 255) (/ 232 255) (/ 214 255)] :size [1 1 1]}})
 
-(defn load-any [paths]
-  (var found nil)
-  (each p paths
-    (when (nil? found)
-      (def f (fiber/new (fn [] (fbl.render/load-gltf p)) :ti))
-      (def res (resume f))
-      (when (= (fiber/status f) :dead) (set found res))))
-  (or found (error (string "load-gltf: not found: " (first paths)))))
+(defn cube-spec [v] [:cube (v 0) (v 1) (v 2)])
 
-# The room: a ground plane and 12 boxes (same layout as the Zig demo).
+# The room: a ground plane and 12 yaw-rotated boxes (same layout as the
+# Zig demo). Geometry is two gen-mesh! cubes: one big ground plane and
+# a unit box sized/tinted via entity transforms (the committed cube GLB
+# stopgaps are gone — the primitive-mesh surface owns boxes now).
 (def boxes
   @[[-3 1.5 -2 3 3 3 0.2]
     [2.5 1.0 -3.5 2 2 2 0.5]
@@ -96,13 +92,16 @@
                                    :outer-deg outer-deg
                                    :shadow-bias shadow-bias
                                    :shadow-strength shadow-strength}))
-      # Ground at y=0 (unit cube scaled + sunk half a unit) and the yaw
-      # boxes: one shared box asset, geometry via entity transforms.
-      (def ground (load-any (assets :ground)))
-      (def box (load-any (assets :box)))
-      (fbl.ent/new! :room {:mesh ground :pos [0 -0.5 0] :scale [30 1 30]})
+      # Ground at y=0 (30x1x30 gen-mesh! cube sunk half a unit) and the
+      # yaw box instances: one shared unit box, geometry via entity
+      # transforms.
+      (fbl.ent/new! :room {:mesh (fbl.render/gen-mesh! (cube-spec (get-in assets [:ground :size]))
+                                                      (get-in assets [:ground :color]))
+                           :pos [0 -0.5 0]})
+      (def box-mesh (fbl.render/gen-mesh! (cube-spec (get-in assets [:box :size]))
+                                          (get-in assets [:box :color])))
       (each b boxes
-        (fbl.ent/new! :room {:mesh box
+        (fbl.ent/new! :room {:mesh box-mesh
                              :pos [(b 0) (b 1) (b 2)]
                              :rot (yaw-quat (b 6))
                              :scale [(b 3) (b 4) (b 5)]}))

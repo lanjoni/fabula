@@ -17,9 +17,7 @@
   {:key->action {263 :light-left 262 :light-right 265 :light-up 264 :light-down}})
 
 (def assets
-  {:platform ["assets/examples/cube-blue.glb" "cube-blue.glb"]
-   :cube ["assets/examples/cube-white.glb" "cube-white.glb"]
-   :robot ["assets/examples/robot.glb" "robot.glb"]})
+  {:robot ["assets/examples/robot.glb" "robot.glb"]})
 
 (defn load-any [paths]
   (var found nil)
@@ -66,14 +64,14 @@
                                    :dir (normalize3 sun-dir)
                                    :color [1 1 1]
                                    :shadow-strength 0.25}))
-      (def platform (load-any (assets :platform)))
-      (def cube (load-any (assets :cube)))
       (def robot (load-any (assets :robot)))
       (set robot-h robot)
-      # Platform spans the original's 10x1x10 GenMeshCube (unit cube
-      # scaled), cube the 1x1x1 one; robot sits on its y=0.5 origin.
-      (fbl.ent/new! :scene {:mesh platform :pos [0 0 0] :scale [10 1 10]})
-      (fbl.ent/new! :scene {:mesh cube :pos [1.5 1.0 -1.5]})
+      # Platform spans the original example's 10x1x10 GenMeshCube, cube
+      # the 1x1x1 one; robot sits on its y=0.5 origin. The tint colors
+      # (BLUE platform, WHITE cube) are the gen-mesh! albedos.
+      (fbl.ent/new! :scene {:mesh (fbl.render/gen-mesh! [:cube 10 1 10] [0 (/ 121 255) (/ 241 255)])
+                            :pos [0 0 0]})
+      (fbl.ent/new! :scene {:mesh (fbl.render/gen-mesh! [:cube 1 1 1]) :pos [1.5 1.0 -1.5]})
       (fbl.ent/new! :scene {:mesh robot :pos [0 0.5 0]})
       (fbl.camera/set-mode! :orbit {:center [0 0 0] :distance 17.32
                                     :yaw 0.785 :pitch 0.615}))

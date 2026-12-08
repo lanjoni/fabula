@@ -14,6 +14,8 @@ const eng = @import("engine");
 const rl = @import("raylib_h");
 const lit_shader = eng.lit_shader;
 const render_shadow = eng.render_shadow;
+const render_assets = eng.render_assets;
+const render_batch = eng.render_batch;
 
 extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
 // Web main loop: one frame per rAF callback (never returns), so the
@@ -119,13 +121,28 @@ fn onSetShadow(lit: rl.Shader, h: *Harness, cs: eng.light_api.Caster, light_vp: 
     });
 }
 
-// Host GLTF store backing the engine's render_assets loader hook: the
-// engine parses node data, the harness owns the raylib models plus the
-// lit-shader application. Models unload through the same hook when a
-// mesh handle's last entity reference releases.
+// Engine allocations: the host-libc/fbl seam (see docs for the wasm
+// allocator story). Mirrors fbl.allocator via the engine import.
+fn fblAlloc() std.mem.Allocator {
+    return eng.fbl.allocator;
+}
+
+// The host GLTF store backing the engine's render_assets loader hook:
+// the engine parses node data, the harness owns the raylib models plus
+// the lit-shader application. Models unload through the same hook when
+// a mesh handle's last entity reference releases.
+//
+// Generated meshes (fbl.render/gen-mesh!) and baked batches
+// (fbl.render/bake!) live in the same store: generated models are
+// ordinary single-mesh models; a baked entry is a list of uploaded
+// batch meshes, each drawing with a material borrowed from its source
+// model (sources are pinned by the engine's bake refs so the borrow
+// outlives the batch).
 const GltfStore = struct {
     lit: rl.Shader,
     models: std.AutoHashMapUnmanaged(u32, rl.Model) = .empty,
+    // Per-handle baked batch meshes (fbl.render/bake!).
+    bakes: std.AutoHashMapUnmanaged(u32, []BakeMesh) = .empty,
     // Per-handle skinned-asset animations (protocol render/, agent
     // fill flagged for veto): the robot.glb dance in the shadowmap
     // port, and any future skinned prop.
@@ -134,6 +151,16 @@ const GltfStore = struct {
     const AnimSet = struct {
         ptr: [*]rl.ModelAnimation,
         count: c_int,
+    };
+
+    // One uploaded batch mesh, drawing with a material borrowed from
+    // its source model; bounds recorded before the CPU copies free.
+    const BakeMesh = struct {
+        mesh: rl.Mesh,
+        mat: *rl.Material,
+        tris: usize,
+        bmin: [3]f32,
+        bmax: [3]f32,
     };
 
     fn animCount(ctx: *anyopaque, handle: u32) callconv(.c) c_int {
@@ -208,6 +235,11 @@ const GltfStore = struct {
     fn unload(ctx: *anyopaque, handle: u32) void {
         const self: *GltfStore = @ptrCast(@alignCast(ctx));
         if (self.anims.fetchRemove(handle)) |kv| rl.UnloadModelAnimations(kv.value.ptr, kv.value.count);
+        if (self.bakes.fetchRemove(handle)) |kb| {
+            for (kb.value) |*b| rl.UnloadMesh(b.mesh);
+            fblAlloc().free(kb.value);
+            return;
+        }
         if (self.models.fetchRemove(handle)) |kv| rl.UnloadModel(kv.value);
     }
 
@@ -221,13 +253,157 @@ const GltfStore = struct {
             }
         }
     }
-};
 
-// Engine allocations: the host-libc/fbl seam (see docs for the wasm
-// allocator story). Mirrors fbl.allocator via the engine import.
-fn fblAlloc() std.mem.Allocator {
-    return eng.fbl.allocator;
-}
+    // --- gen-mesh! hook (raylib GenMesh* behind the harness) ---
+
+    fn tint(v: [3]f32) rl.Color {
+        const ch = struct {
+            fn b(x: f32) u8 {
+                return @intFromFloat(@round(std.math.clamp(x, 0, 1) * 255.0));
+            }
+        };
+        return .{ .r = ch.b(v[0]), .g = ch.b(v[1]), .b = ch.b(v[2]), .a = 255 };
+    }
+
+    fn gen(ctx: *anyopaque, handle: u32, spec: render_assets.GenSpec) bool {
+        const self: *GltfStore = @ptrCast(@alignCast(ctx));
+        const p = spec.params;
+        const mesh = switch (spec.kind) {
+            .cube => rl.GenMeshCube(p[0], p[1], p[2]),
+            .plane => rl.GenMeshPlane(p[0], p[1], @intFromFloat(p[2]), @intFromFloat(p[3])),
+            .sphere => rl.GenMeshSphere(p[0], @intFromFloat(p[1]), @intFromFloat(p[2])),
+            .cylinder => rl.GenMeshCylinder(p[0], p[1], @intFromFloat(p[2])),
+        };
+        const model_v = rl.LoadModelFromMesh(mesh);
+        if (!rl.IsModelValid(model_v)) return false;
+        var model = model_v;
+        model.materials[0].maps[@intCast(rl.MATERIAL_MAP_ALBEDO)].color = tint(spec.color);
+        model.materials[0].shader = self.lit;
+        self.models.put(fblAlloc(), handle, model) catch {
+            rl.UnloadModel(model);
+            return false;
+        };
+        return true;
+    }
+
+    // --- bake! hook: merge each source handle's meshes through
+    // render_batch, upload, record bounds before releasing the CPU
+    // copies. Sources keep their material groups separate (one batch
+    // run per source handle; the material pointers borrow the source
+    // models).
+    fn bake(ctx: *anyopaque, out_handle: u32, entries: []const render_assets.BakeEntry) bool {
+        const self: *GltfStore = @ptrCast(@alignCast(ctx));
+        var out: std.ArrayListUnmanaged(BakeMesh) = .empty;
+        var fail = false;
+        var i: usize = 0;
+        while (i < entries.len and !fail) : (i += 1) {
+            // Group this source's consecutive instances into one
+            // batch run (identical handles cluster with same-pos
+            // neighbors; different handles start new runs).
+            const src = entries[i].handle;
+            const model = self.models.get(src) orelse {
+                // Baked batches are not legal bake sources (the merge
+                // reads per-mesh material layouts; a bake result is
+                // already batched). Models in hand, error clearly.
+                fail = true;
+                break;
+            };
+            var j = i;
+            while (j < entries.len and entries[j].handle == src) : (j += 1) {}
+            var sources: std.ArrayListUnmanaged(render_batch.Source) = .empty;
+            var k = i;
+            while (k < j) : (k += 1) {
+                var smi: usize = 0;
+                while (smi < @as(usize, @intCast(model.meshCount))) : (smi += 1) {
+                    sources.append(fblAlloc(), .{
+                        .mesh = model.meshes[smi],
+                        .material = model.meshMaterial[smi],
+                        .offset = entries[k].pos,
+                    }) catch {
+                        fail = true;
+                    };
+                }
+            }
+            i = j - 1; // the outer loop advances off this group
+            if (fail) {
+                sources.deinit(fblAlloc());
+                break;
+            }
+            defer sources.deinit(fblAlloc());
+            const batches = render_batch.batch(fblAlloc(), sources.items) catch {
+                fail = true;
+                break;
+            };
+            defer fblAlloc().free(batches);
+            for (batches) |*b| {
+                var uploaded = b.mesh;
+                rl.UploadMesh(&uploaded, false);
+                const bb = rl.GetMeshBoundingBox(b.mesh);
+                out.append(fblAlloc(), .{
+                    .mesh = uploaded,
+                    .mat = @ptrCast(&model.materials[@intCast(b.material)]),
+                    .tris = @intCast(b.mesh.triangleCount),
+                    .bmin = .{ bb.min.x, bb.min.y, bb.min.z },
+                    .bmax = .{ bb.max.x, bb.max.y, bb.max.z },
+                }) catch {
+                    rl.UnloadMesh(uploaded);
+                    fail = true;
+                    break;
+                };
+            }
+            for (batches) |*b| render_batch.freeBatchMesh(fblAlloc(), b);
+        }
+        defer out.deinit(fblAlloc());
+        if (fail) {
+            for (out.items) |*b| rl.UnloadMesh(b.mesh);
+            return false;
+        }
+        // The bakes map owns this slice from now on: the unload hook
+        // frees it after UnloadMesh of each entry. No defer-free here —
+        // a stale alias into freed scratch was the render-corrupting
+        // bug this hook first shipped with.
+        const owned = fblAlloc().dupe(BakeMesh, out.items) catch return false;
+        self.bakes.put(fblAlloc(), out_handle, owned) catch {
+            fblAlloc().free(owned);
+            return false;
+        };
+        return true;
+    }
+
+    // --- mesh-bounds hook: union of the loaded model's mesh boxes ---
+
+    fn bounds(ctx: *anyopaque, handle: u32) ?[2][3]f32 {
+        const self: *GltfStore = @ptrCast(@alignCast(ctx));
+        var min: [3]f32 = .{ std.math.floatMax(f32), std.math.floatMax(f32), std.math.floatMax(f32) };
+        var max: [3]f32 = .{ -std.math.floatMax(f32), -std.math.floatMax(f32), -std.math.floatMax(f32) };
+        var any = false;
+        if (self.models.get(handle)) |model| {
+            var mi: usize = 0;
+            while (mi < @as(usize, @intCast(model.meshCount))) : (mi += 1) {
+                const bb = rl.GetMeshBoundingBox(model.meshes[mi]);
+                min[0] = @min(min[0], bb.min.x);
+                min[1] = @min(min[1], bb.min.y);
+                min[2] = @min(min[2], bb.min.z);
+                max[0] = @max(max[0], bb.max.x);
+                max[1] = @max(max[1], bb.max.y);
+                max[2] = @max(max[2], bb.max.z);
+                any = true;
+            }
+        }
+        if (self.bakes.getPtr(handle)) |list| {
+            for (list.*) |b| {
+                min[0] = @min(min[0], b.bmin[0]);
+                min[1] = @min(min[1], b.bmin[1]);
+                min[2] = @min(min[2], b.bmin[2]);
+                max[0] = @max(max[0], b.bmax[0]);
+                max[1] = @max(max[1], b.bmax[1]);
+                max[2] = @max(max[2], b.bmax[2]);
+                any = true;
+            }
+        }
+        return if (any) .{ min, max } else null;
+    }
+};
 
 const ident_mat = rl.Matrix{ .m0 = 1, .m5 = 1, .m10 = 1, .m15 = 1 };
 
@@ -244,6 +420,24 @@ fn drawMeshEntities(
     var drawn: usize = 0;
     for (e.ent.store.entries.items) |entry| {
         const handle = e.ent.meshes.get(@intCast(entry.id.id())) orelse continue;
+        // Baked batches draw their uploaded batch meshes with the
+        // borrowed source materials; models draw their meshes.
+        if (store.bakes.getPtr(handle)) |blist| {
+            const m = eng.ecs.toMat(entry.transform);
+            rlPushMatrix();
+            rlMultMatrixf(@ptrCast(&m));
+            for (blist.*) |*b| {
+                rl.DrawMesh(b.mesh, b.mat.*, ident_mat);
+                if (stats) e.render.recordMesh(@intCast(b.tris));
+                drawn += 1;
+                if (min != null and max != null) {
+                    const bb = [4][3]f32{ b.bmin, .{ b.bmax[0], b.bmin[1], b.bmin[2] }, .{ b.bmax[0], b.bmax[1], b.bmin[2] }, b.bmax };
+                    for (bb) |ct| foldCorner(min.?, max.?, &m, ct);
+                }
+            }
+            rlPopMatrix();
+            continue;
+        }
         const model = store.models.get(handle) orelse continue;
         const m = eng.ecs.toMat(entry.transform);
         rlPushMatrix();
@@ -261,22 +455,26 @@ fn drawMeshEntities(
                 corner[1] = .{ bb.max.x, bb.min.y, bb.min.z };
                 corner[2] = .{ bb.min.x, bb.max.y, bb.min.z };
                 corner[3] = .{ bb.min.x, bb.min.y, bb.max.z };
-                for (corner) |ct| {
-                    const x = m[0] * ct[0] + m[4] * ct[1] + m[8] * ct[2] + m[12];
-                    const y = m[1] * ct[0] + m[5] * ct[1] + m[9] * ct[2] + m[13];
-                    const z = m[2] * ct[0] + m[6] * ct[1] + m[10] * ct[2] + m[14];
-                    min.?[0] = @min(min.?[0], x);
-                    min.?[1] = @min(min.?[1], y);
-                    min.?[2] = @min(min.?[2], z);
-                    max.?[0] = @max(max.?[0], x);
-                    max.?[1] = @max(max.?[1], y);
-                    max.?[2] = @max(max.?[2], z);
-                }
+                for (corner) |ct| foldCorner(min.?, max.?, &m, ct);
             }
         }
         rlPopMatrix();
     }
     return drawn;
+}
+
+// Folds one local-space corner through the entity matrix into the
+// running world bounds.
+fn foldCorner(min: *[3]f32, max: *[3]f32, m: *const [16]f32, ct: [3]f32) void {
+    const x = m[0] * ct[0] + m[4] * ct[1] + m[8] * ct[2] + m[12];
+    const y = m[1] * ct[0] + m[5] * ct[1] + m[9] * ct[2] + m[13];
+    const z = m[2] * ct[0] + m[6] * ct[1] + m[10] * ct[2] + m[14];
+    min[0] = @min(min[0], x);
+    min[1] = @min(min[1], y);
+    min[2] = @min(min[2], z);
+    max[0] = @max(max[0], x);
+    max[1] = @max(max[1], y);
+    max[2] = @max(max[2], z);
 }
 
 pub const Harness = struct {
@@ -443,33 +641,42 @@ fn frameOnce(h: *Harness) void {
     // PASS 1: depth from the light. stats=false: the pass is
     // engine-internal, render/stats counts the scene draw only. Shadow
     // uniforms upload EVERY frame when the caster can move (journal
-    // rule); the default static rigs keep their set-once latch.
+    // rule); the default static rigs keep their set-once latch. A
+    // script light rig without a caster (points only) skips the pass
+    // entirely: pass.begin binds the depth FBO, so rasterizing into
+    // it unbound would draw into the main framebuffer.
+    const pass_wanted: bool = if (hookup) |hk| hk.caster != null else true;
     if (h.shadow_pass) |*pass| {
-        store.setShader(pass.depth_shader);
-        var light_vp: ?rl.Matrix = null;
-        if (hookup) |hk| {
-            if (hk.caster) |cs| {
-                light_vp = pass.begin(casterFor(h, cs));
-                onSetShadow(lit, h, cs, light_vp.?);
-                h.shadow_set = true;
-            }
-        } else {
-            // Default static rig (no script lights): frame the scene
-            // bounds once; the set-once latch suits the fixed light.
-            if (!h.shadow_set) {
-                h.caster = render_shadow.Caster.fromBounds(lit_shader.default_config.dir, h.bounds_min, h.bounds_max, h.shadow_settings);
-                light_vp = pass.begin(h.caster);
-                lit_shader.setShadow(lit, h.shadow_locs, light_vp.?, h.shadow_settings.bias, true);
-                h.shadow_set = true;
+        if (pass_wanted) {
+            store.setShader(pass.depth_shader);
+            var light_vp: ?rl.Matrix = null;
+            if (hookup) |hk| {
+                if (hk.caster) |cs| {
+                    light_vp = pass.begin(casterFor(h, cs));
+                    onSetShadow(lit, h, cs, light_vp.?);
+                    h.shadow_set = true;
+                }
             } else {
-                light_vp = pass.begin(h.caster);
+                // Default static rig (no script lights): frame the scene
+                // bounds once; the set-once latch suits the fixed light.
+                if (!h.shadow_set) {
+                    h.caster = render_shadow.Caster.fromBounds(lit_shader.default_config.dir, h.bounds_min, h.bounds_max, h.shadow_settings);
+                    light_vp = pass.begin(h.caster);
+                    lit_shader.setShadow(lit, h.shadow_locs, light_vp.?, h.shadow_settings.bias, true);
+                    h.shadow_set = true;
+                } else {
+                    light_vp = pass.begin(h.caster);
+                }
             }
-        }
-        _ = drawMeshEntities(e, store, false, null, null);
-        pass.end();
-        store.setShader(lit);
-        if (light_vp == null and h.shadow_set) {
-            // Caster removed: the compare degrades to shadowless.
+            _ = drawMeshEntities(e, store, false, null, null);
+            pass.end();
+            store.setShader(lit);
+            if (light_vp == null and h.shadow_set) {
+                // Caster removed: the compare degrades to shadowless.
+                lit_shader.setShadow(lit, h.shadow_locs, ident_mat, 0.0, false);
+                h.shadow_set = false;
+            }
+        } else if (h.shadow_set) {
             lit_shader.setShadow(lit, h.shadow_locs, ident_mat, 0.0, false);
             h.shadow_set = false;
         }
@@ -601,8 +808,10 @@ pub fn run(opts: Opts) !void {
     // for the whole run; stack locals would dangle on web.
     const store = try fblAlloc().create(GltfStore);
     store.* = .{ .lit = lit };
-    e.assets.setLoader(.{ .ctx = @ptrCast(store), .load = GltfStore.load, .unload = GltfStore.unload });
+    e.assets.setLoader(.{ .ctx = @ptrCast(store), .load = GltfStore.load, .unload = GltfStore.unload, .bounds = GltfStore.bounds });
     e.assets.setAnimHooks(.{ .ctx = @ptrCast(store), .count = GltfStore.animCount, .frame = GltfStore.animFrame });
+    e.assets.setGenHooks(.{ .ctx = @ptrCast(store), .gen = GltfStore.gen });
+    e.assets.setBakeHooks(.{ .ctx = @ptrCast(store), .bake = GltfStore.bake });
 
     if (opts.setup) |setup| try setup(@constCast(&e));
 
@@ -660,6 +869,8 @@ pub fn run(opts: Opts) !void {
     // and shutdown's release still reads it after this.
     store.models.deinit(fblAlloc());
     store.models = .empty;
+    store.bakes.deinit(fblAlloc());
+    store.bakes = .empty;
     store.anims.deinit(fblAlloc());
     store.anims = .empty;
 

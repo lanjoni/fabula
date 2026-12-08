@@ -360,29 +360,35 @@ emcc "$TMP/gltf-view.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \
     -sSTACK_SIZE=8388608 \
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
 
+# Phase 4 item 6: batch-view as a pure Janet script over the shared
+# harness (features_off: no phys/nav archives). The Crocotile fixture
+# is preloaded; the script loads it, bakes, and draws the batched level.
 "$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
-    --dep raylib_h --dep camera --dep render_batch \
-    --dep lit_shader --dep render_stats --dep lighting --dep em_alloc \
+    --dep host --dep engine \
     -Mroot=examples/batch-view/main.zig \
-    -Mcamera=src/camera.zig \
-    --dep raylib_h -Mrender_batch=src/render_batch.zig \
+    --dep engine --dep raylib_h --dep raymath \
+    -Mhost=src/host.zig \
+    --dep raylib_h --dep raymath --dep features \
+    -Mengine=src/engine.zig \
     -Mraylib_h=src/raylib_h.zig \
-    --dep raylib_h -Mlit_shader=src/lit_shader.zig \
-    -Mrender_stats=src/render_stats.zig \
-    -Mlighting=src/lighting.zig \
-    -Mem_alloc=src/em_alloc.zig \
+    -Mraymath=src/raymath_h.zig \
+    -Mfeatures=$TMP/features_off.zig \
     -femit-bin="$TMP/batch-view.o"
 
-emcc "$TMP/batch-view.o" "$TMP/rcore.o" "$TMP/rshapes.o" "$TMP/rtextures.o" \
-    "$TMP/rtext.o" "$TMP/rmodels.o" \
+emcc "$TMP/batch-view.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \
+    "$TMP/rtextures.o" "$TMP/rtext.o" "$TMP/rmodels.o" \
     -o "$OUT/fabula-batch-view.html" \
     --shell-file "$R/minshell.html" \
+    --preload-file scripts/lib@/scripts/lib \
+    --preload-file examples/batch-view/scripts@/examples/batch-view/scripts \
     --preload-file assets/test/croctile/waterfallGuide18.gltf@/waterfallGuide18.gltf \
-    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
+    -sSTACK_SIZE=8388608 \
+    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE_NO_ASYNC
 
 # Phase 4 item 6: shadowmap and shadow-boxes as pure Janet scripts over
 # the shared harness (features_off: no phys/nav archives; 8 MB stack for
 # janet boot recursion; BUNDLE_NO_ASYNC like the other port bundles).
+# Their box geometry comes from fbl.render/gen-mesh! (no assets).
 "$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
     --dep host --dep engine \
     -Mroot=examples/shadow-boxes/main.zig \
@@ -401,8 +407,6 @@ emcc "$TMP/shadow-boxes.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \
     --shell-file "$R/minshell.html" \
     --preload-file scripts/lib@/scripts/lib \
     --preload-file examples/shadow-boxes/scripts@/examples/shadow-boxes/scripts \
-    --preload-file assets/examples/cube-ground.glb@/cube-ground.glb \
-    --preload-file assets/examples/cube-box.glb@/cube-box.glb \
     -sSTACK_SIZE=8388608 \
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE_NO_ASYNC
 
@@ -424,8 +428,6 @@ emcc "$TMP/shadowmap.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \
     --shell-file "$R/minshell.html" \
     --preload-file scripts/lib@/scripts/lib \
     --preload-file examples/shadowmap/scripts@/examples/shadowmap/scripts \
-    --preload-file assets/examples/cube-blue.glb@/cube-blue.glb \
-    --preload-file assets/examples/cube-white.glb@/cube-white.glb \
     --preload-file assets/examples/robot.glb@/robot.glb \
     -sSTACK_SIZE=8388608 \
     -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE_NO_ASYNC

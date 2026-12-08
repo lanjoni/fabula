@@ -179,27 +179,11 @@ pub fn build(b: *std.Build) void {
 
     // Phase 0 renderer gate: raylib renders a triangle in a native window.
     const raylib_lib = addRaylib(b, target, optimize);
-    const camera_mod = b.createModule(.{
-        .root_source_file = b.path("src/camera.zig"),
-    });
-    const lit_shader_h_mod = b.createModule(.{
-        .root_source_file = b.path("src/lit_shader.zig"),
-    });
-    lit_shader_h_mod.addImport("raylib_h", raylib_h_mod);
-    const render_stats_h_mod = b.createModule(.{
-        .root_source_file = b.path("src/render_stats.zig"),
-    });
-    const lighting_h_mod = b.createModule(.{
-        .root_source_file = b.path("src/lighting.zig"),
-    });
     const render_shadow_h_mod = b.createModule(.{
         .root_source_file = b.path("src/render_shadow.zig"),
     });
     render_shadow_h_mod.addImport("raylib_h", raylib_h_mod);
     render_shadow_h_mod.addImport("raymath", raymath_h_mod);
-    const em_alloc_h_mod = b.createModule(.{
-        .root_source_file = b.path("src/em_alloc.zig"),
-    });
 
     const triangle_mod = b.createModule(.{
         .root_source_file = b.path("examples/triangle/main.zig"),
@@ -220,36 +204,6 @@ pub fn build(b: *std.Build) void {
     const run_triangle_step = b.step("run-triangle", "Run the native triangle gate app");
     run_triangle_step.dependOn(&triangle_run.step);
 
-    // Phase 1 milestone: static geometry batching — a 528-object level
-    // baked into one mesh per material via render_batch.
-    const render_batch_h_mod = b.createModule(.{
-        .root_source_file = b.path("src/render_batch.zig"),
-    });
-    render_batch_h_mod.addImport("raylib_h", raylib_h_mod);
-    const batch_view_mod = b.createModule(.{
-        .root_source_file = b.path("examples/batch-view/main.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    batch_view_mod.addImport("raylib_h", raylib_h_mod);
-    batch_view_mod.addImport("camera", camera_mod);
-    batch_view_mod.addImport("render_batch", render_batch_h_mod);
-    batch_view_mod.addImport("lit_shader", lit_shader_h_mod);
-    batch_view_mod.addImport("render_stats", render_stats_h_mod);
-    batch_view_mod.addImport("lighting", lighting_h_mod);
-    batch_view_mod.addImport("em_alloc", em_alloc_h_mod);
-    batch_view_mod.linkLibrary(raylib_lib);
-    addHostLibPath(batch_view_mod, target);
-    const batch_view_exe = b.addExecutable(.{
-        .name = "fabula-batch-view",
-        .root_module = batch_view_mod,
-    });
-    b.installArtifact(batch_view_exe);
-
-    const batch_view_run = b.addRunArtifact(batch_view_exe);
-    const run_batch_view_step = b.step("run-batch-view", "Run the native batching demo");
-    run_batch_view_step.dependOn(&batch_view_run.step);
-
     // Phase 4 session 1: the shared host harness links raylib while the
     // engine module itself stays raylib-free (CI-regression guard from
     // the Phase 4 reset). An example's Zig is one host.run call.
@@ -264,6 +218,29 @@ pub fn build(b: *std.Build) void {
     });
     host_mod.linkLibrary(raylib_lib);
     addHostLibPath(host_mod, target);
+
+    // Phase 1 milestone: static geometry batching — now a pure Janet
+    // port over the shared harness (Phase 4 item 6): the script bakes
+    // a 528-object level via fbl.render/bake! and draws the batched
+    // entity; the setup hook feeds the script its FABULA_LIGHTS value.
+    const batch_view_mod = b.createModule(.{
+        .root_source_file = b.path("examples/batch-view/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "host", .module = host_mod },
+            .{ .name = "engine", .module = engine_mod },
+        },
+    });
+    const batch_view_exe = b.addExecutable(.{
+        .name = "fabula-batch-view",
+        .root_module = batch_view_mod,
+    });
+    b.installArtifact(batch_view_exe);
+
+    const batch_view_run = b.addRunArtifact(batch_view_exe);
+    const run_batch_view_step = b.step("run-batch-view", "Run the native batching demo");
+    run_batch_view_step.dependOn(&batch_view_run.step);
 
     // Phase 4 session 3: gltf-view is a pure Janet script over the
     // shared host harness (mesh auto-draw + lit shader + shadow rig);

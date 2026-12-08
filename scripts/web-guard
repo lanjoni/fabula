@@ -3,20 +3,21 @@
 # a bundle's link flags drift from its contract. Run after scripts/wasm.
 #
 # Per-bundle contracts:
-# - ASYNCIFY set (BUNDLE flag): triangle, gltf-view, batch-view,
-#   shadow-boxes, shadowmap, hello-main, input-demo. The instrument is
+# - ASYNCIFY set (BUNDLE flag): triangle, gltf-view, hello-main,
+#   input-demo. The instrument is
 #   a per-frame tax (stack unwind/rewind); these bundles opt in until
 #   verified without it.
-# - NO_ASYNC set: physics-shapes, nav-agents, nav-physics, and any
-#   future harness bundle. Must export no asyncify functions.
+# - NO_ASYNC set: physics-shapes, nav-agents, nav-physics, the
+#   shadowmap/shadow-boxes/batch-view ports, and any future harness
+#   bundle. Must export no asyncify functions.
 # - Script-only set: hello-main, input-demo, gltf-view must carry no
 #   jolt/zrecast symbols (engine compiles phys/nav off for them).
 # - Binary budget: 20 MB hard ceiling (architecture.md).
 set -e
 cd "$(dirname "$0")/.."
 
-NO_ASYNC="physics-shapes nav-agents nav-physics"
-SCRIPT_ONLY="hello-main input-demo gltf-view"
+NO_ASYNC="physics-shapes nav-agents nav-physics shadow-boxes shadowmap batch-view"
+SCRIPT_ONLY="hello-main input-demo gltf-view shadow-boxes shadowmap batch-view"
 BUDGET=$((20 * 1024 * 1024))
 
 fail=0

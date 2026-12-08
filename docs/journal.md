@@ -2170,3 +2170,93 @@ Agents read this first; the latest entry is the current truth.
   surface (fbl.render/gen-mesh! spec + optional color over a harness
   hook) that makes the ports look/behave like the Zig originals, then
   deletes assets/examples/cube-*.glb and its generator tool.
+
+- Phase 4 item 6 close-out (2026-12-08) — the primitive-mesh surface +
+  the batch-view port, all in one pass (roadmap items batched per the
+  "one session each, or batched" rule; next session is 7).
+  - `fbl.render/gen-mesh! spec color?` -> mesh handle (agent fill
+    flagged for veto in protocol.md): spec tuples `[:cube w h d]`,
+    `[:plane w len resX resZ]`, `[:sphere r rings slices]`,
+    `[:cylinder r h slices]`; optional color is the material albedo
+    tint, rgb floats 0-1 (default white). Engine side is PURE
+    (render_assets: GenSpec validated, handle allocated, hook called);
+    the harness GltfStore builds the GPU side via rl.GenMesh* +
+    LoadModelFromMesh, tints through maps[MATERIAL_MAP_ALBEDO].color
+    (DrawMesh feeds colDiffuse — the DrawModelEx tint path) and puts
+    the model in the same store as load-gltf, so :mesh entities, lit
+    shader, bounds, stats and unload all reuse the loader paths. No
+    hooks in a build: the cfun raises cleanly.
+  - `fbl.render/bake! instances` -> mesh handle (agent fill flagged
+    for veto): the batch-view protocol question answered high-level —
+    instances are `{:mesh handle :pos [x y z]}`; an instance expands to
+    every mesh of its handle (batch-view lays 16 instances of the
+    fixture = 528 sources). render_batch.batch stays the merge engine
+    (per-source-handle batch runs, material-grouped, u16 chunk split);
+    each uploaded chunk draws with a material POINTER borrowed from
+    its source model. The engine asset store pins: entries gained
+    `deps` retained at bake, released with the baked handle, so the
+    borrowed GPU data outlives the batch; release order is verified by
+    the store test (baked first, then sources). Baked handles are not
+    bake sources (the merge needs per-mesh material layouts).
+  - `(fbl.render/mesh-bounds handle)` (agent fill flagged for veto,
+    read-only): scene-space `{:min :max}` through an optional third
+    loader hook; the batch-view sizes its instance grid and camera
+    from it (the Zig demo computed this raylib-side).
+  - THE REAL BUG of the session (found by pixel-diffing the port
+    against a fresh worktree build of the pre-port Zig demo; worth
+    keeping): the bake hook's `defer free(owned)` freed the slice the
+    bakes map kept — every draw then read dangling BakeMesh entries:
+    one chunk drew, the other vanished (4 tiles of 16), material
+    pointers drifted to 0 by frame 3 and DrawMesh segfaulted. The
+    first native screenshot had the whole grid corrupt with only
+    chunk2 visible; the fix is "the bakes map owns the slice; the
+    unload hook frees it after UnloadMesh" plus a store test for the
+    same aliasing class (never keep an alias into scratch the same
+    fn frees — the render-batch aliasing lesson, now repeated one
+    layer up).
+  - Port fix in the script: Janet division is exact — the grid row
+    needs `(math/floor (/ ig grid-side))`; the Zig `usize /` integer
+    division silently produced a diagonal staircase layout (verified
+    entry-by-entry with a temporary bake-entry dump; not a Janet
+    ratio gotcha — checked with a one-off probe, plain numbers).
+  - Harness fix the ports exposed: a script light rig with NO caster
+    (points only, e.g. FABULA_LIGHTS>0 in batch-view) skipped
+    pass.begin but still rasterized the depth pass into whatever was
+    bound — the main framebuffer. The pass now skips entirely when
+    the hookup has no caster (with a shadowless-compare degrade when
+    a caster was previously set). Point-only light rigs are safe.
+  - Ports: batch-view is a pure Janet script (Zig = host.run +
+    batchview/lights setup cfun reading FABULA_LIGHTS, the env datum
+    a script cannot read); loads the fixture, sizes the 4x4 grid from
+    mesh-bounds, bakes 528 objects -> 2 draw calls (chunk split at
+    the u16 index space), HUD with live draw-call stats, script
+    orbit camera + grid + point-light A/B via light-add!/light-set!.
+    shadowmap/shadow-boxes spawn their boxes via gen-mesh! (the
+    committed cube GLBs and tools/gen-cube-glbs.py are deleted);
+    verified by FABULA_SHOT pixels: batch-view matches the Zig
+    original's 4x4 layout at the same camera math (entry dump +
+    occupancy histogram of the merged mesh during diagnosis),
+    shadowmap robot/cube/shadow intact, shadow-boxes pool sweep
+    intact.
+  - Web: batch-view bundle is a harness bundle (features_off, rAF no-
+    asyncify, janet + rmodels, fixture + scripts preloaded, 1.56 MB);
+    the dangling-slice bug crashed it first ("memory access out of
+    bounds") and passes after the fix; headless Chromium screenshots
+    verified for batch-view (full grid, HUD 528->2) and both shadow
+    ports (robot shadows; dark room + pool) with zero Uncaught/
+    RuntimeError lines. web-guard contracts updated: shadowmap/
+    shadow-boxes/batch-view joined NO_ASYNC + SCRIPT_ONLY.
+  - Gates: zig build test (gen/bake/bounds store suite + api cfun
+    suite + three evalFile port gates incl. the bake-entry path),
+    pinned zig fmt clean, scripts/check green (tests + ReleaseSafe
+    native + all 10 wasm bundles + web-guard). Engine module stays
+    raylib-free (the CI guard holds; render_batch rides the engine
+    module as before).
+  - Leftover notes for later sessions: cross-handle material dedup in
+    bake! (one batch run per source handle today; a level glued from
+    several assets merges per handle), baked-handle-as-source stays
+    unsupported by design, robot.glb per-draw tint still impossible
+    (tints live in materials), FABULA_SHADOWDBG/navmesh-overlay debug
+    surfaces remain host-debug (no mesh-overlay draw path), and the
+    port's camera fovy is the harness 50 vs the old demo's 45 (framing
+    knobs stay harness data, not protocol).

@@ -472,3 +472,90 @@ test "Phase 4 step 5 gate: nav-physics port walks the probe lane and shoves the 
     const cty = try engine.eval("(get (fbl.camera/target) 1)");
     try std.testing.expectEqual(@as(f64, 0), c.janet_unwrap_number(cty));
 }
+
+// --- Phase 4 item 6: gen-mesh! + bake! port gates ---
+
+test "Phase 4 step 6 gate: batch-view port bakes the 528-object level" {
+    const engine = try Engine.boot(.{});
+    defer engine.shutdown();
+    engine.define("batchview/lights", zero, "(batchview/lights)\n\nEngine-suite stub: no moving point lights.");
+    // Stub loader with read-only bounds: the script sizes the instance
+    // grid from fbl.render/mesh-bounds; in this build there is no GPU.
+    const s = engine.assets;
+    const L = struct {
+        fn load(_: *anyopaque, _: u32, _: [:0]const u8) bool {
+            return true;
+        }
+        fn unload(_: *anyopaque, _: u32) void {}
+        fn bounds(_: *anyopaque, _: u32) ?[2][3]f32 {
+            return .{ .{ 0, 0, 0 }, .{ 1, 1, 1 } };
+        }
+    };
+    s.setLoader(.{ .ctx = @ptrCast(s), .load = L.load, .unload = L.unload, .bounds = L.bounds });
+    const B = struct {
+        fn bake(_: *anyopaque, _: u32, _: []const render_assets.BakeEntry) bool {
+            return true; // GPU bake skipped in this build; entries validated by the cfuns
+        }
+    };
+    s.setBakeHooks(.{ .ctx = @ptrCast(s), .bake = B.bake });
+    _ = try engine.evalFile("examples/batch-view/scripts/main.janet");
+    var i: usize = 0;
+    while (i < 5) : (i += 1) try engine.runFrame(1.0 / 60.0);
+
+    // Fixture entry + the baked batch entry; one level entity.
+    try std.testing.expectEqual(@as(usize, 2), engine.assets.entries.count());
+    try std.testing.expectEqual(@as(usize, 1), engine.ent.store.entries.items.len);
+    // The script built a 16-instance bake through the cfuns (engine-
+    // side data; the host hook count in the api test covered entries).
+    try std.testing.expect(engine.ent.meshes.count() == 1);
+    // The HUD + grid draw items queued.
+    try std.testing.expect(engine.draw.items.items.len >= 2);
+}
+
+test "Phase 4 step 6 gate: shadowmap port spawns gen-mesh geometry" {
+    const engine = try Engine.boot(.{});
+    defer engine.shutdown();
+    const st = engine.assets;
+    const G = struct {
+        fn gen(_: *anyopaque, _: u32, _: render_assets.GenSpec) bool {
+            return true;
+        }
+    };
+    st.setGenHooks(.{ .ctx = @ptrCast(st), .gen = G.gen });
+    const A = struct {
+        fn count(_: *anyopaque, _: u32) callconv(.c) c_int {
+            return 0; // anim-count 0 while a frame call is the demo's host duty
+        }
+        fn frame(_: *anyopaque, _: u32, _: c_int, _: c_int) callconv(.c) void {}
+    };
+    st.setAnimHooks(.{ .ctx = @ptrCast(st), .count = A.count, .frame = A.frame });
+
+    _ = try engine.evalFile("examples/shadowmap/scripts/main.janet");
+    var i: usize = 0;
+    while (i < 3) : (i += 1) try engine.runFrame(1.0 / 60.0);
+    // Platform + cube gen handles + robot.glb: three mesh entities.
+    try std.testing.expectEqual(@as(usize, 3), engine.ent.store.entries.items.len);
+    try std.testing.expectEqual(@as(usize, 3), engine.ent.meshes.count());
+}
+
+test "Phase 4 step 6 gate: shadow-boxes port spawns gen-mesh geometry" {
+    const engine = try Engine.boot(.{});
+    defer engine.shutdown();
+    const st = engine.assets;
+    const G = struct {
+        fn gen(_: *anyopaque, _: u32, _: render_assets.GenSpec) bool {
+            return true;
+        }
+    };
+    st.setGenHooks(.{ .ctx = @ptrCast(st), .gen = G.gen });
+
+    _ = try engine.evalFile("examples/shadow-boxes/scripts/main.janet");
+    var i: usize = 0;
+    while (i < 3) : (i += 1) try engine.runFrame(1.0 / 60.0);
+    // Ground + 12 yaw boxes: 13 entities over two gen handles.
+    try std.testing.expectEqual(@as(usize, 13), engine.ent.store.entries.items.len);
+}
+
+fn zero() i32 {
+    return 0;
+}

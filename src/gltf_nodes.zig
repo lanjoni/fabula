@@ -47,6 +47,14 @@ pub const Doc = struct {
     }
 };
 
+// An empty document for engine-generated/baked handles (no glTF scene
+// behind them): gltf-nodes reads an empty node list.
+pub fn emptyDoc(child: std.mem.Allocator) Error!Doc {
+    const arena = try child.create(std.heap.ArenaAllocator);
+    arena.* = std.heap.ArenaAllocator.init(child);
+    return .{ .arena = arena, .nodes = &.{} };
+}
+
 pub fn parse(child: std.mem.Allocator, bytes: []const u8) Error!Doc {
     var arena = try child.create(std.heap.ArenaAllocator);
     arena.* = std.heap.ArenaAllocator.init(child);
