@@ -2604,3 +2604,16 @@ Agents read this first; the latest entry is the current truth.
   - README web section now documents the npx workflow; the gate
     (scripts/web-hotreload) serves zig-out/web via npx http-server
     (python dropped) and refuses to run without the link.
+- Same-day follow-up 2 (user screenshot: working reloads show
+  "fabula: hot reload applied" as a red ERROR entry in Firefox):
+  fbl.logLine went to stderr and emscripten maps stderr to the
+  browser console's error class — status lines read as failures.
+  logLine now takes stdout on web (info class: reload applied /
+  source changed / no bridge / sessions); logError stays stderr
+  (real failures stay red). Native unchanged (stderr diagnostic
+  channel, journal's redirection/stdbuf lessons). Verified in
+  chromium: INFO-class for both reload lines, zero error-classed
+  fabula lines, probe print intact. Also noted for the raylib-upgrade
+  session from the same screenshot: raylib's PLATFORM_WEB calls the
+  deprecated Element.setCapture() — another upstream cosmetic, with
+  the known ES2 vertexAttrib warnings.
