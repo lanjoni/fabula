@@ -12,12 +12,57 @@ const gltf_nodes = @import("gltf_nodes.zig");
 // side frees through the unload hook when the last user disappears —
 // the implementable reading of the protocol's "GPU resources are freed
 // by origin teardown" for shared assets.
+//
+// Besides load-gltf the store grows engine-side generated meshes
+// (fbl.render/gen-mesh!: raylib GenMesh* behind a harness hook, like
+// the loader hook) and baked static batch meshes (fbl.render/bake!: a
+// high-level instance bake over mesh handles). Those entries carry an
+// empty node doc and pin their SOURCE assets: the bake hook borrows
+// source material/Mesh GPU data, so deps are retained while the entry
+// lives and released with it.
 
 pub const Loader = struct {
     ctx: *anyopaque,
     // False on failure: the store drops the entry and the cfun raises.
     load: *const fn (ctx: *anyopaque, handle: u32, path: [:0]const u8) bool,
     unload: *const fn (ctx: *anyopaque, handle: u32) void,
+    // Scene-space mesh bounds ([min max] cubes over all faces of all
+    // meshes), nil when the asset is not loaded/unknown/unsupported.
+    // Read-only protocol surface (fbl.render/mesh-bounds); agent fill
+    // flagged for veto.
+    bounds: ?*const fn (ctx: *anyopaque, handle: u32) ?[2][3]f32 = null,
+};
+
+// Primitive-mesh generation (fbl.render/gen-mesh!, agent fill flagged
+// for veto): the engine validates the spec, the host builds the GPU
+// side through a hook. params map per kind:
+//   cube     [w h d]                       (half-lit GenMeshCube dims)
+//   plane    [w len resX resZ]             (segments default to 1)
+//   sphere   [radius rings slices]
+//   cylinder [radius height slices]
+// color is the material albedo tint, rgb floats 0-1 (alpha ignored).
+pub const GenKind = enum { cube, plane, sphere, cylinder };
+
+pub const GenSpec = struct {
+    kind: GenKind,
+    params: [4]f32 = .{ 0, 0, 0, 0 },
+    color: [3]f32 = .{ 1, 1, 1 },
+};
+
+pub const GenHooks = struct {
+    ctx: *anyopaque,
+    gen: *const fn (ctx: *anyopaque, handle: u32, spec: GenSpec) bool,
+};
+
+// One baked instance: a source mesh handle placed at a world offset.
+pub const BakeEntry = struct {
+    handle: u32,
+    pos: [3]f32 = .{ 0, 0, 0 },
+};
+
+pub const BakeHooks = struct {
+    ctx: *anyopaque,
+    bake: *const fn (ctx: *anyopaque, out_handle: u32, entries: []const BakeEntry) bool,
 };
 
 // Skinned-asset animations (protocol render/, agent fill flagged for
@@ -36,9 +81,12 @@ pub const AnimHooks = struct {
 pub const Entry = struct {
     doc: gltf_nodes.Doc,
     refs: u32 = 0,
+    // Source handles this entry pinned (the baked meshes borrow the
+    // sources' GPU data); retained at creation, released on release.
+    deps: []const u32 = &.{},
 };
 
-pub const LoadError = error{ LoadFailed, ParseFailed, OutOfMemory };
+pub const LoadError = error{ LoadFailed, ParseFailed, GenFailed, OutOfMemory };
 
 pub const State = struct {
     allocator: std.mem.Allocator,
@@ -46,6 +94,8 @@ pub const State = struct {
     entries: std.AutoHashMapUnmanaged(u32, Entry) = .empty,
     loader: ?Loader = null,
     anims: ?AnimHooks = null,
+    gen_hooks: ?GenHooks = null,
+    bake_hooks: ?BakeHooks = null,
 
     pub fn init(allocator: std.mem.Allocator) State {
         return .{ .allocator = allocator };
@@ -70,6 +120,88 @@ pub const State = struct {
 
     pub fn setAnimHooks(self: *State, a: AnimHooks) void {
         self.anims = a;
+    }
+
+    pub fn setGenHooks(self: *State, g: GenHooks) void {
+        self.gen_hooks = g;
+    }
+
+    pub fn setBakeHooks(self: *State, b: BakeHooks) void {
+        self.bake_hooks = b;
+    }
+
+    // Allocates the entry for a hook-built handle. False drops it.
+    fn admit(self: *State, deps: []const u32) ?u32 {
+        const handle = self.next_handle;
+        self.next_handle += 1;
+        var doc = gltf_nodes.emptyDoc(self.allocator) catch return null;
+        for (deps) |d| self.retain(d);
+        self.entries.put(self.allocator, handle, .{ .doc = doc, .refs = 0, .deps = deps }) catch {
+            for (deps) |d| self.release(d);
+            doc.deinit();
+            self.next_handle -= 1;
+            return null;
+        };
+        return handle;
+    }
+
+    // Generated mesh: the spec crosses to the host hook, which builds
+    // and uploads the GPU side under the allocated handle.
+    pub fn gen(self: *State, spec: GenSpec) LoadError!u32 {
+        const hooks = self.gen_hooks orelse return error.GenFailed;
+        const handle = self.admit(&.{}) orelse return error.OutOfMemory;
+        if (!hooks.gen(hooks.ctx, handle, spec)) {
+            self.drop(handle);
+            return error.GenFailed;
+        }
+        return handle;
+    }
+
+    // Baked static batch: entries reference mesh handles; the bake
+    // hook merges them into batched meshes under a new handle with the
+    // sources pinned so the borrowed GPU data outlives the batch.
+    pub fn bake(self: *State, entries: []const BakeEntry) LoadError!u32 {
+        const hooks = self.bake_hooks orelse return error.GenFailed;
+        // Dedup deps (retain once per source) while keeping first-seen
+        // order: releases walk entries back in reverse-safe order.
+        var deps: std.ArrayListUnmanaged(u32) = .empty;
+        defer deps.deinit(self.allocator);
+        for (entries) |e| {
+            if (!self.exists(e.handle)) return error.LoadFailed;
+            var seen = false;
+            for (deps.items) |d| {
+                if (d == e.handle) seen = true;
+            }
+            if (!seen) deps.append(self.allocator, e.handle) catch return error.OutOfMemory;
+        }
+        const owned = self.allocator.dupe(u32, deps.items) catch return error.OutOfMemory;
+        const handle = self.admit(owned) orelse {
+            self.allocator.free(owned);
+            return error.OutOfMemory;
+        };
+        if (!hooks.bake(hooks.ctx, handle, entries)) {
+            self.drop(handle);
+            return error.GenFailed;
+        }
+        return handle;
+    }
+
+    /// Scene-space mesh bounds through the loader's read-only hook.
+    pub fn boundsOf(self: *State, handle: u32) ?[2][3]f32 {
+        const l = self.loader orelse return null;
+        const fn_bounds = l.bounds orelse return null;
+        return fn_bounds(l.ctx, handle);
+    }
+
+    // Rolls back a failed hook: unpin deps, free the doc, remove the
+    // entry (the GPU half was never built or owns nothing).
+    fn drop(self: *State, handle: u32) void {
+        if (self.entries.getPtr(handle)) |e| {
+            for (e.deps) |d| self.release(d);
+            self.allocator.free(e.deps);
+            e.doc.deinit();
+        }
+        _ = self.entries.remove(handle);
     }
 
     // Parses node data and pulls the GPU side through the loader hook.
@@ -106,14 +238,16 @@ pub const State = struct {
         if (self.entries.getPtr(handle)) |e| e.refs += 1;
     }
 
-    // Frees the GPU side through the hook when the last reference goes.
+    // Frees the GPU side through the hook when the last reference
+    // goes, then unpins this entry's own dependencies.
     pub fn release(self: *State, handle: u32) void {
         const e = self.entries.getPtr(handle) orelse return;
         if (e.refs > 0) e.refs -= 1;
         if (e.refs == 0) {
             if (self.loader) |l| l.unload(l.ctx, handle);
-            var entry = self.entries.get(handle).?;
-            entry.doc.deinit();
+            for (e.deps) |d| self.release(d);
+            self.allocator.free(e.deps);
+            e.doc.deinit();
             _ = self.entries.remove(handle);
         }
     }
@@ -145,4 +279,105 @@ test "load parses nodes, retains and releases through hooks" {
     try std.testing.expect(st.exists(h));
     st.release(h); // gone
     try std.testing.expect(!st.exists(h));
+}
+
+test "gen allocates a handle and validates through the hook" {
+    const H = struct {
+        var got_spec: ?GenSpec = null;
+        var got_handle: u32 = 0;
+        fn gen(_: *anyopaque, handle: u32, spec: GenSpec) bool {
+            got_handle = handle;
+            got_spec = spec;
+            return true;
+        }
+    };
+    var st = State.init(std.testing.allocator);
+    defer st.deinit();
+    st.setGenHooks(.{ .ctx = @ptrCast(&st), .gen = H.gen });
+
+    const h = try st.gen(.{ .kind = .cube, .params = .{ 2, 1, 2, 0 }, .color = .{ 0, 0.5, 1 } });
+    try std.testing.expectEqual(H.got_handle, h);
+    try std.testing.expect(st.exists(h));
+    try std.testing.expectEqual(@as(usize, 0), st.docOf(h).?.nodes.len);
+
+    // No hooks in this build: gen fails cleanly.
+    var st2 = State.init(std.testing.allocator);
+    defer st2.deinit();
+    try std.testing.expectError(error.GenFailed, st2.gen(.{ .kind = .cube }));
+}
+
+test "bake pins source deps; release unpins in order" {
+    const H = struct {
+        var unloads: []const u32 = &.{};
+        var counts: std.AutoHashMapUnmanaged(u32, u32) = .empty;
+        fn load(_: *anyopaque, handle: u32, path: [:0]const u8) bool {
+            _ = handle;
+            _ = path;
+            return true;
+        }
+        fn unload(_: *anyopaque, handle: u32) void {
+            counts.put(std.testing.allocator, handle, (counts.get(handle) orelse 0) + 1) catch {};
+        }
+        fn bake(_: *anyopaque, out_handle: u32, entries: []const BakeEntry) bool {
+            _ = out_handle;
+            // Sources must exist while the bake hook runs.
+            for (entries) |e| {
+                if (e.handle == 0) return false;
+            }
+            return true;
+        }
+    };
+    defer H.counts.deinit(std.testing.allocator);
+    var st = State.init(std.testing.allocator);
+    defer st.deinit();
+    st.setLoader(.{ .ctx = @ptrCast(&st), .load = H.load, .unload = H.unload });
+    st.setBakeHooks(.{ .ctx = @ptrCast(&st), .bake = H.bake });
+
+    const src = try st.load("assets/test/croctile/waterfallGuide18.gltf");
+    const entries = [_]BakeEntry{
+        .{ .handle = src, .pos = .{ 0, 0, 0 } },
+        .{ .handle = src, .pos = .{ 5, 0, 0 } },
+        .{ .handle = src },
+    };
+    const baked = try st.bake(&entries);
+    // One pinned source + one batch entry.
+    try std.testing.expectEqual(@as(usize, 2), st.entries.count());
+
+    // Releasing the baked handle unpins the source (its refcount only
+    // ever came from the bake deps).
+    st.release(baked);
+    try std.testing.expect(!st.exists(baked));
+    try std.testing.expect(!st.exists(src));
+    try std.testing.expectEqual(@as(u32, 1), H.counts.get(src).?);
+
+    // Unknown handles raise before any hook runs.
+    try std.testing.expectError(error.LoadFailed, st.bake(&entries));
+}
+
+test "mesh-bounds goes through the optional loader hook" {
+    const H = struct {
+        fn load(_: *anyopaque, handle: u32, path: [:0]const u8) bool {
+            _ = handle;
+            _ = path;
+            return true;
+        }
+        fn unload(_: *anyopaque, handle: u32) void {
+            _ = handle;
+        }
+        fn bounds(_: *anyopaque, handle: u32) ?[2][3]f32 {
+            return if (handle == 1) .{ .{ 0, -1, 0 }, .{ 10, 1, 10 } } else null;
+        }
+    };
+    var st = State.init(std.testing.allocator);
+    defer st.deinit();
+    st.setLoader(.{ .ctx = @ptrCast(&st), .load = H.load, .unload = H.unload, .bounds = H.bounds });
+    const h = try st.load("assets/test/croctile/waterfallGuide18.gltf");
+    const b = st.boundsOf(h).?;
+    try std.testing.expectEqual(@as(f32, -1), b[0][1]);
+    try std.testing.expectEqual(@as(f32, 10), b[1][0]);
+    // No hook installed: boundsOf returns null.
+    var st2 = State.init(std.testing.allocator);
+    defer st2.deinit();
+    _ = try st2.load("assets/test/croctile/waterfallGuide18.gltf");
+    try std.testing.expect(st2.boundsOf(1) == null);
 }

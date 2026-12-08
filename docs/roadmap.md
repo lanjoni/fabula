@@ -228,28 +228,30 @@ Restart plan (session boundaries flex). NEXT SESSION starts at 2.
    including the animation surface the dancing robot forced
    (fbl.render/anim-count + anim-frame! over host anim hooks);
    details/docs/veto flags in docs/journal.md and the protocol render/
-   section. OPEN: the batch-view port needs a protocol question first —
-   scripts cannot read mesh vertex/index data nor upload a baked mesh,
-   so static-geometry batching is unreachable from Janet without a
-   mesh/batching cfun set the human must sign off.
-   [ ] NEXT (user call, 2026-12-07): next session = batch-view port
-   AND the primitive-mesh surface, before session 7.
-   - `fbl.render/gen-mesh!` (spec + optional color) -> mesh handle
-     (same handle type load-gltf returns: :mesh entities, lit,
-     shadow-casting; raylib GenMesh* behind a harness hook like the
-     loader hook, engine stays raylib-free, engine suite testable via
-     stub hooks). The shadowmap/shadow-boxes ports then spawn their
-     box geometry directly — as the Zig demos did — and the committed
-     cube GLB stopgaps (assets/examples/cube-*.glb +
-     tools/gen-cube-glbs.py) get deleted. Ports must look/behave like
-     the Zig originals, not like baked-file workarounds.
-   - The batch-view port lands in the same session: its protocol
-     question (scripts cannot read mesh vertex/index data of loaded
-     glTFs nor upload a baked mesh) gets its surface designed/answered
-     there — batching is an import-time data transform, so the likely
-     shape is a high-level bake call over mesh handles with
-     instances, not raw vertex plumbing; agent fills flagged for
-     veto.
+   section. The batch-view protocol question got its answer in the
+   follow-up pass below.
+   [x] Complete (2026-12-08): the primitive-mesh surface
+   (fbl.render/gen-mesh! spec + optional color -> mesh handle, raylib
+   GenMesh* behind a harness hook; engine stays raylib-free, engine
+   suite tests it with stub hooks) + the bake surface the batch-view
+   protocol question forced (fbl.render/bake! high-level instance bake
+   over mesh handles -> the same handle type; render_batch stays the
+   merge engine; sources pinned by engine-side refs until the baked
+   handle releases; agent fills flagged for veto in protocol.md). The
+   cube GLB stopgaps (assets/examples/cube-*.glb +
+   tools/gen-cube-glbs.py) are deleted; shadowmap/shadow-boxes spawn
+   their box geometry via gen-mesh!, and batch-view is a pure Janet
+   script (16 instances of the fixture bake to 2 draw calls, 528
+   objects; the fixture's mesh-bounds read sizes the grid; its
+   FABULA_LIGHTS point-light A/B rides the light cfuns); ports look/
+   behave like the Zig originals. Gaps recorded in docs/journal.md:
+   bake sources are per-handle material groups (no cross-handle
+   material dedup), baked handles are not bake sources, the point-only
+   light hookup needed the harness to skip the depth pass (it would
+   have rasterized into the main framebuffer), and the robot's per-draw
+   RED tint stays impossible (tints live in materials).
+   [x] (2026-12-08) One session each, batched: the two shadow demos and
+   the batch-view port plus the mesh surface all landed in this pass.
 7. NetREPL (native, line protocol; round-trip test learned the hard
    way in the prior attempt is in journal history).
 8. Hot-reload (game/reload! + mtime watch + module-cache drop for
@@ -259,6 +261,21 @@ Restart plan (session boundaries flex). NEXT SESSION starts at 2.
     health in ent/data, impulse knockback) and score (HUD). Their
     known gaps (text/HUD surface, sensor/trigger overlap) get a mini
     tuning round when they are reached.
+11. Agent-refactor (flagged by the item-6 review, 2026-12-08; the
+    agent does it, the human reviews): ALL TAGGED-TUPLE data shapes
+    in the cfun surface go map-first — the human rejects
+    tuple-as-variant encodings, not just gen-mesh!'s spec. Known
+    instances: gen-mesh! spec (`[:cube w h d]`, agent fill) and
+    fbl.phys/body-add!'s :shape prop (`[:box hx hy hz]`). New shape
+    (agent fill): `{:kind :cube :size [w h d]}` / `{:kind :box :size
+    [hx hy hz]}`. Touch the spec/shape parsers (render_assets_api
+    genSpecOf; the shape parse in phys_api), the docs (protocol.md
+    render/ + phys/ entries and their veto flags — amended right
+    along with the code, regenerated editor stubs), and the call
+    sites (shadowmap, shadow-boxes cube-spec; physics-shapes,
+    nav-physics shape props). Number tuples (`[x y z]` positions,
+    `[x y z w]` rotations, `[r g b]` colors) stay tuples — the
+    protocol's transform-data rule; only VARIANT encodings change.
 
 The earlier attempt's engine-side learnings stay in journal.md history
 (Janet keyword-call dispatch, fixed-timestep accumulator design, host

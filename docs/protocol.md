@@ -182,6 +182,30 @@ steps characters — scripts only set velocities:
     — apply a pose per frame; `frame` is a script-owned counting value
     that the host wraps modulo the animation's keyframe count. Agent
     fill flagged for veto (the shadowmap port's dancing robot).
+  - `(fbl.render/gen-mesh! spec color?)` -> mesh handle — a primitive
+    mesh from a spec tuple (`[:cube w h d]`, `[:plane w len resX
+    resZ]`, `[:sphere radius rings slices]`, `[:cylinder radius height
+    slices]`); optional `color` is the material albedo tint, floats
+    0-1 (default white). The handle is the same type load-gltf
+    returns: attachable to `:mesh` entities, lit, shadow-casting.
+    Agent fill flagged for veto (replaces the cube-GLB stopgaps the
+    shadowports shipped in the first item-6 pass).
+  - `(fbl.render/bake! instances)` -> mesh handle — static geometry
+    batching over mesh handles: `instances` is an array/tuple of
+    `{:mesh handle :pos [x y z]}` (an instance expands to every mesh
+    of the handle, each translated by `:pos`), and the result is one
+    batched handle with one mesh per material internally (a level's
+    worth of repeated meshes in a handful of draw calls; groups split
+    at the u16 index space). Sources stay pinned (refcounted) until
+    the baked handle releases. Static-only by design: the bake is an
+    import-time data transform, not per-frame, and baked handles are
+    not bake sources. Agent fill flagged for veto (the batch-view
+    port's protocol question: scripts cannot read mesh vertex/index
+    data, so batching ships as this high-level call, not raw vertex
+    plumbing).
+  - `(fbl.render/mesh-bounds handle)` -> `{:min [x y z] :max [x y z]}`
+    or nil — scene-space bounds (read-only; instance layouts,
+    camera framing). Agent fill flagged for veto.
   - GPU resources free when the last entity referencing the mesh is
     destroyed (engine-side refcount; shutdown releases stragglers) —
     the implementable reading of the origin-teardown guarantee for
@@ -295,7 +319,10 @@ fbl.camera mode surface (set-mode!/update!, follow damp, first-person,
 screen-ray picking) and the fbl.render light cfuns (light-add!/
 remove!/set! over the budget rig; shader hookup lands with Phase 5),
 the fbl.draw rotation knob + line!, and the nav-physics port (wander,
-crate push, orbit-center camera follow). Debug harness flags
-(`FABULA_*`) stay out of the protocol — example-host concerns. Game
-host cfuns (e.g. navphysics/probe) stay outside the fbl.* tree per the
-namespacing rule.
+crate push, orbit-center camera follow). Item 6 landed the light-cfun
+shader hookup (directional + point + spot + the caster slot) and the
+shadowmap/shadow-boxes ports, then the primitive-mesh surface
+(gen-mesh!, bake!, mesh-bounds — agent fills flagged for veto) and the
+batch-view port. Debug harness flags (`FABULA_*`) stay out of the
+protocol — example-host concerns. Game host cfuns (e.g. batchview/lights,
+navphysics/probe) stay outside the fbl.* tree per the namespacing rule.
