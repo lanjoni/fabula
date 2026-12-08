@@ -2623,19 +2623,3 @@ Agents read this first; the latest entry is the current truth.
   Firefox message + the engine's once-per-boot "no bridge" console
   line). Gates: tests, fmt, wasm bundles, web-guard, scripts/web-repl
   (rebuilt bundle) all green.
-- Same-day follow-up 2 (user screenshot: input-demo on Firefox, game
-  healthy at 58 FPS, console filling with "Firefox can't establish a
-  connection to the server at ws://127.0.0.1:9365" plus the engine's
-  "no bridge" line — bridge absent): the browser logs a console ERROR
-  per refused WebSocket attempt and wasm cannot silence that, so the
-  5 s retry cap meant unbounded console spam while the page sat
-  without a bridge. Connect attempts are now BOUNDED (max 6, ~18 s of
-  0.5/1/2/4/5/5 s backoff) then WasmServer.gave_up stops retrying with
-  one final explicit line: "giving up on ws://... after 6 attempts
-  (start tools/repl-bridge.py and reload the page)". A successful open
-  resets the budget (attempts + fail_logged), so bridge-restart
-  reconnections keep their own retry window. Verified in Chromium
-  without a bridge: exactly one "no bridge" + one "giving up" line
-  (six refused attempts) over ~17 s; web-repl gate green on the
-  rebuilt bundles. The WebGL vertexAttrib-1 warnings in the same
-  screenshot are the known cosmetic raylib ES2 noise.

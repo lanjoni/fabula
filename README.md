@@ -116,10 +116,7 @@ Notes:
 - The engine reconnects to the bridge with backoff while it is away
   (the page can start before the bridge), and resets its session per
   connection, so each editor client re-decides the dialect like on
-  native. Attach happens within ~0.5 s of the bridge appearing; with
-  the bridge away, connect attempts are bounded (~6 over ~18 s, then
-  give up — see the troubleshooting note below; browsers log every
-  refused attempt and that cannot be silenced from wasm).
+  native. Attach happens within ~0.5 s of the bridge appearing.
 - One editor client at a time (the page is one engine session). An
   editor that connects before the page queues its bytes.
 - The bridge must run on the same machine as the browser (the engine
@@ -127,12 +124,10 @@ Notes:
   `--host`/`--port` to move it alongside `FABULA_REPL_PORT`).
 - "Firefox can't establish a connection to the server at
   ws://127.0.0.1:9365/" in the browser console means the bridge was
-  not listening at that moment (the engine logs its own
-  `fabula: netrepl: no bridge at ...` line on the first failure). The
-  engine retries ~6 times over the first ~18 s and then prints
-  `giving up ... reload the page`; start the bridge within that window
-  (or start it and reload). Every additional browser error line is one
-  more refused attempt, not a new problem.
+  not listening at that moment (it also logs the engine's own once-per
+  boot line `fabula: netrepl: no bridge at ...`). Start the bridge and
+  the engine attaches itself; reload the page if in doubt. The console
+  stays quiet afterwards (one backoff retry loop, no log spam).
 - The bridge is a dev tool (Python 3, stdlib only); verification
   without an editor: `scripts/web-repl` (bridge + headless Chromium +
   `tools/repl-probe.py` over the real wire).
