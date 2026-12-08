@@ -1,4 +1,4 @@
-// Phase 4 session 4: physics-shapes as a pure Janet script over the
+// physics-shapes as a pure Janet script over the
 // shared host harness (docs/protocol.md thin-main). The whole Zig side
 // is the harness call; the Jolt Hello World pyramid, shape drops,
 // arena, character controller and ball launcher live in scripts/main.janet

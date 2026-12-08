@@ -1,4 +1,4 @@
-// Phase 4 session 3: gltf-view as a pure Janet script over the shared
+// gltf-view as a pure Janet script over the shared
 // host harness (docs/protocol.md thin-main). The whole Zig side is the
 // harness call; the script loads the Crocotile fixture via
 // fbl.render/load-gltf, spawns it through fbl.ent/new! with a :mesh

@@ -1,14 +1,14 @@
-# Phase 4 session 4: navmesh agents as a pure Janet script (the Phase 3
-# Zig example, ported). The level soup bakes the navmesh and draws the
+# Navmesh agents as a pure Janet script. The level soup bakes the
+# navmesh and draws the
 # level; agents wander to random walkable points and follow the
 # straight-path corners around the walls/pillars.
 #
-# Gaps the port surfaced (docs/journal.md):
+# Notes:
 # - fbl.draw has no line primitive: path polylines and the click-marker
-#   rendering were Zig-demo debug aids and stay engine-host debug for
+#   rendering stay host debug for
 #   now (goals are still drawn as wire spheres).
-# - Click-to-send needs screen picking (camera unprojection); it lands
-#   with fbl.camera (next session).
+# - Click-to-send would need screen picking (camera unprojection); this
+#   demo keeps random goals.
 
 (import fbl/scene :as fbl.scene)
 (import fbl/nav :as fbl.nav)

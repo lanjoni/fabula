@@ -7,8 +7,7 @@
 // transitions -> input post-update), the auto-draw of :mesh entities
 // under the engine lit shader (with the default one-caster shadow rig),
 // and the FABULA_* debug knobs (FABULA_SHOT, FABULA_MAXFPS, FABULA_FPS,
-// FABULA_SHADOWS=0, FABULA_UNLIT=1). Physics steps arrive with their
-// session.
+// FABULA_SHADOWS=0, FABULA_UNLIT=1).
 const std = @import("std");
 const eng = @import("engine");
 const rl = @import("raylib_h");
@@ -50,7 +49,7 @@ pub const Opts = struct {
     height: c_int = 600,
     clear_color: rl.Color = rl.SKYBLUE,
     // Harness orbit camera start distance; the fbl.camera mode surface
-    // (set-mode!/update!) owns the pose from session 5 on.
+    // (set-mode!/update!) owns the pose once a script sets a mode.
     camera_dist: f32 = 20,
     // Which mouse button orbits the camera while held. Games that bind
     // the left button to an action (physics-shapes fires on click) pass
@@ -156,9 +155,8 @@ const GltfStore = struct {
     models: std.AutoHashMapUnmanaged(u32, rl.Model) = .empty,
     // Per-handle baked batch meshes (fbl.render/bake!).
     bakes: std.AutoHashMapUnmanaged(u32, []BakeMesh) = .empty,
-    // Per-handle skinned-asset animations (protocol render/, agent
-    // fill flagged for veto): the robot.glb dance in the shadowmap
-    // port, and any future skinned prop.
+    // Per-handle skinned-asset animations (protocol render/): the
+    // robot.glb dance in the shadowmap port, and any future skinned prop.
     anims: std.AutoHashMapUnmanaged(u32, AnimSet) = .empty,
 
     const AnimSet = struct {
@@ -202,7 +200,7 @@ const GltfStore = struct {
     // Zeroed texcoord VBOs for glTF meshes without TEXCOORD_0: the ES2
     // non-VAO draw path enables the texcoord attribute unconditionally
     // and WebGL drops every draw with no buffer bound (the robot.glb
-    // session's fix, now harness-side so any asset gets it).
+    // fix, now harness-side so any asset gets it).
     fn fixupTexcoords(model: *rl.Model) void {
         var i: usize = 0;
         while (i < @as(usize, @intCast(model.meshCount))) : (i += 1) {
@@ -501,8 +499,7 @@ pub const Harness = struct {
 
     // Shadow rig: the light budget's default one directional caster
     // frames the entity mesh bounds once they exist (static scene
-    // assumption, matching the gltf-view session's caster rule).
-    // FABULA_SHADOWS=0 skips the pass entirely (identical output and
+    // assumption). FABULA_SHADOWS=0 skips the pass entirely (identical output and
     // frame cost to the shadowless shader). An FBO failure degrades to
     // shadowless rendering instead of failing the game.
     shadow_on: bool = false,
@@ -606,7 +603,7 @@ fn frameOnce(h: *Harness) void {
 
     // A per-frame script error must NOT skip the present: an aborted
     // frame here used to freeze the window (and starve FABULA_SHOT's
-    // frame counter — see the session-5 journal note). The frame still
+    // frame counter). The frame still
     // renders and carries a red hint; engine-side logs carry details.
     var script_error = false;
     if (e.runFrame(dt)) |_| {} else |_| script_error = true;
@@ -653,8 +650,8 @@ fn frameOnce(h: *Harness) void {
 
     // PASS 1: depth from the light. stats=false: the pass is
     // engine-internal, render/stats counts the scene draw only. Shadow
-    // uniforms upload EVERY frame when the caster can move (journal
-    // rule); the default static rigs keep their set-once latch. A
+    // uniforms upload EVERY frame when the caster can move; the default
+    // static rigs keep their set-once latch. A
     // script light rig without a caster (points only) skips the pass
     // entirely: pass.begin binds the depth FBO, so rasterizing into
     // it unbound would draw into the main framebuffer.
@@ -859,8 +856,7 @@ pub fn run(opts: Opts) !void {
 
     // Per-run state shared by the frame body. On web this lives on the
     // heap for the page's lifetime: the rAF main loop never returns from
-    // run(), so neither stack locals nor run-time teardown exist there
-    // (the same shape as the pre-Phase-4 examples).
+    // run(), so neither stack locals nor run-time teardown exist there.
     const h = try fblAlloc().create(Harness);
     h.* = .{
         .opts = opts,
@@ -877,8 +873,7 @@ pub fn run(opts: Opts) !void {
     if (is_web) {
         // One frame per rAF callback, never returning: WindowShouldClose's
         // emscripten_sleep and the ASYNCIFY stack rewind are not paid per
-        // frame (the pre-Phase-4 physics/nav bundles used this shape, and
-        // it is what keeps the Jolt hot loops at speed on wasm).
+        // frame; this shape keeps the Jolt hot loops at speed on wasm.
         h_ptr = h;
         emscripten_set_main_loop(&webFrame, 0, 1);
         return;

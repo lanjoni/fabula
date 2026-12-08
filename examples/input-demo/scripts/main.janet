@@ -1,4 +1,4 @@
-# Phase 4 session 2 gate (docs/roadmap.md): input-demo as a pure Janet
+# input-demo as a pure Janet
 # script over the shared host harness. Bindings, scene behavior and
 # visuals are data + fbl.* calls; the Zig side is one host.run call.
 #

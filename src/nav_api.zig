@@ -4,8 +4,8 @@ const j = @import("janet_h.zig");
 const nav = @import("nav.zig");
 
 // The fbl.nav/ cfuns (docs/protocol.md nav/): one active navmesh,
-// baked from geometry at level load, queried per frame. The mesh
-// handle input of bake! lands with the Phase 5 level colliders; today
+// baked from geometry at level load, queried per frame. Mesh handles
+// from fbl.render/load-gltf are not supported as bake input yet; only
 // the soup table form ({:verts [...] :tris [...]}) is implemented.
 
 var registered: ?*State = null;
@@ -13,7 +13,7 @@ var registered: ?*State = null;
 pub fn register(env: [*c]j.JanetTable, s: *State) fbl.Error!void {
     registered = s;
     const mod = try fbl.module(env, "nav");
-    j.janet_def(mod, "bake!", j.janet_wrap_cfunction(&cfunBake), "(fbl.nav/bake! meshes opts)\n\nBake a navmesh, replacing the previous one (a rebake swaps it). meshes is an array of {:verts [...] :tris [...]} soup tables (flat x y z triangles, winding facing up); opts: :radius (agent radius, drives the cell size; default 0.4). Mesh handles from fbl.render/load-gltf land with the Phase 5 level colliders. A failed bake throws with Recast's log.");
+    j.janet_def(mod, "bake!", j.janet_wrap_cfunction(&cfunBake), "(fbl.nav/bake! meshes opts)\n\nBake a navmesh, replacing the previous one (a rebake swaps it). meshes is an array of {:verts [...] :tris [...]} soup tables (flat x y z triangles, winding facing up); opts: :radius (agent radius, drives the cell size; default 0.4). Mesh handles from fbl.render/load-gltf are not supported as bake input yet; pass soup tables {:verts :tris}. A failed bake throws with Recast's log.");
     j.janet_def(mod, "find-path", j.janet_wrap_cfunction(&cfunFindPath), "(fbl.nav/find-path from to)\n\nWalkable waypoints from -> to as an array of [x y z], or nil when an endpoint is off the mesh or no corridor exists. Unreachable goals yield a partial path when one exists.");
     j.janet_def(mod, "random-point", j.janet_wrap_cfunction(&cfunRandomPoint), "(fbl.nav/random-point)\n\nA random walkable point [x y z] on the navmesh, or nil before any bake.");
     try fbl.merge(env, "nav");
@@ -104,7 +104,7 @@ fn cfunBake(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     for (0..@intCast(n)) |i| {
         const entry = j.janet_get(argv[0], j.janet_wrap_integer(@intCast(i)));
         if (j.janet_checktype(entry, j.JANET_NUMBER) != 0)
-            j.janet_panic("fbl.nav/bake!: mesh handles land with the Phase 5 level colliders; pass soup tables {:verts :tris} for now");
+            j.janet_panic("fbl.nav/bake!: mesh handles are not supported as bake input yet; pass soup tables {:verts :tris} for now");
         readSoup(entry, "bake!", &verts, &tris);
     }
 

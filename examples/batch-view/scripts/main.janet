@@ -1,5 +1,5 @@
-# Phase 4 item 6: batch-view as a pure Janet script over the shared host
-# harness. The static geometry batching proof (Phase 1 milestone): the
+# batch-view as a pure Janet script over the shared host
+# harness. Static geometry batching: the
 # Crocotile fixture laid out as a 4x4 instance grid (528 objects) and
 # fbl.render/bake!d into batched meshes — one mesh per material, so the
 # level draws in a handful of calls. The script owns layout, lights and

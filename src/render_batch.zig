@@ -1,7 +1,7 @@
 const std = @import("std");
 const rl = @import("raylib_h");
 
-// Static geometry batching (Phase 1 policy in docs/architecture.md):
+// Static geometry batching (docs/architecture.md):
 // level meshes merged per material at import, so a level is a handful of
 // draw calls regardless of tile count. Import-time transform, zero
 // runtime cost beyond one mesh upload per batch.

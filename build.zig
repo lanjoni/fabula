@@ -1,7 +1,7 @@
 const std = @import("std");
 
 // Pin glibc so Zig builds its own CRT: host crt1.o (GCC 16 .sframe sections)
-// breaks this toolchain's linker, see docs/journal.md Phase 0 session 2.
+// breaks this toolchain's linker.
 const pinned_glibc = std.SemanticVersion{ .major = 2, .minor = 38, .patch = 0 };
 
 fn resolveTarget(b: *std.Build) std.Build.ResolvedTarget {
@@ -113,13 +113,12 @@ pub fn build(b: *std.Build) void {
 
     // Comptime feature switches: native builds carry phys+nav; the wasm
     // script compiles script-only bundles with them off so those bundles
-    // stay jolt/zrecast archive-free (Phase 4 reset CI guard).
+    // stay jolt/zrecast archive-free.
     const features = b.addOptions();
     features.addOption(bool, "phys", true);
     features.addOption(bool, "nav", true);
     // NetREPL is dev tooling: game releases build with -Dnetrepl=false
-    // and compile zero server code (roadmap Phase 4 step 7; the
-    // downstream template flips its default off in Phase 6 packaging).
+    // and compile zero server code.
     features.addOption(bool, "netrepl", b.option(bool, "netrepl", "Include the netrepl server") orelse true);
     engine_mod.addOptions("features", features);
 
@@ -167,7 +166,7 @@ pub fn build(b: *std.Build) void {
     _ = zjolt_dep.artifact("joltc");
     test_step.dependOn(&zjolt_dep.builder.top_level_steps.get("test").?.step);
 
-    // Phase 2: the engine physics module compiles + its tests run with the
+    // The engine physics module compiles + its tests run with the
     // engine suite (drops a box onto a floor and checks entity<->body sync).
     engine_mod.addImport("zjolt", zjolt_dep.module("root"));
     engine_mod.linkLibrary(zjolt_dep.artifact("joltc"));
@@ -176,12 +175,12 @@ pub fn build(b: *std.Build) void {
     _ = zrecast_dep.artifact("zrecast");
     test_step.dependOn(&zrecast_dep.builder.top_level_steps.get("test").?.step);
 
-    // Phase 3: the engine nav module compiles + its tests run with the
+    // The engine nav module compiles + its tests run with the
     // engine suite (bakes a floor + wall level and paths around it).
     engine_mod.addImport("zrecast", zrecast_dep.module("zrecast"));
     engine_mod.linkLibrary(zrecast_dep.artifact("zrecast"));
 
-    // Phase 0 renderer gate: raylib renders a triangle in a native window.
+    // Renderer gate: raylib renders a triangle in a native window.
     const raylib_lib = addRaylib(b, target, optimize);
     const render_shadow_h_mod = b.createModule(.{
         .root_source_file = b.path("src/render_shadow.zig"),
@@ -208,9 +207,9 @@ pub fn build(b: *std.Build) void {
     const run_triangle_step = b.step("run-triangle", "Run the native triangle gate app");
     run_triangle_step.dependOn(&triangle_run.step);
 
-    // Phase 4 session 1: the shared host harness links raylib while the
-    // engine module itself stays raylib-free (CI-regression guard from
-    // the Phase 4 reset). An example's Zig is one host.run call.
+    // The shared host harness links raylib while the
+    // engine module itself stays raylib-free (keeps the test suite light).
+    // An example's Zig is one host.run call.
     const host_mod = b.createModule(.{
         .root_source_file = b.path("src/host.zig"),
         .target = target,
@@ -223,8 +222,8 @@ pub fn build(b: *std.Build) void {
     host_mod.linkLibrary(raylib_lib);
     addHostLibPath(host_mod, target);
 
-    // Phase 1 milestone: static geometry batching — now a pure Janet
-    // port over the shared harness (Phase 4 item 6): the script bakes
+    // Static geometry batching as a pure Janet
+    // script over the shared harness: the script bakes
     // a 528-object level via fbl.render/bake! and draws the batched
     // entity; the setup hook feeds the script its FABULA_LIGHTS value.
     const batch_view_mod = b.createModule(.{
@@ -246,7 +245,7 @@ pub fn build(b: *std.Build) void {
     const run_batch_view_step = b.step("run-batch-view", "Run the native batching demo");
     run_batch_view_step.dependOn(&batch_view_run.step);
 
-    // Phase 4 session 3: gltf-view is a pure Janet script over the
+    // gltf-view is a pure Janet script over the
     // shared host harness (mesh auto-draw + lit shader + shadow rig);
     // its Zig side is one host.run call.
     const gltf_view_mod = b.createModule(.{
@@ -265,7 +264,7 @@ pub fn build(b: *std.Build) void {
     const run_gltf_view_step = b.step("run-gltf-view", "Run the native glTF viewer");
     run_gltf_view_step.dependOn(&gltf_view_run.step);
 
-    // Phase 4 session 2: input-demo is a pure Janet script over the
+    // input-demo is a pure Janet script over the
     // shared host harness — one host.run call in Zig.
     const input_demo_mod = b.createModule(.{
         .root_source_file = b.path("examples/input-demo/main.zig"),
@@ -304,8 +303,7 @@ pub fn build(b: *std.Build) void {
     const run_hello_main_step = b.step("run-hello-main", "Run the harness gate (Janet boot + fbl bridge)");
     run_hello_main_step.dependOn(&hello_main_run.step);
 
-    // Phase 1 follow-up (migrated to the shared harness in Phase 4
-    // item 6): dark room of boxes under a sweeping spot, pure Janet over
+    // Dark room of boxes under a sweeping spot, pure Janet over
     // the harness — the Zig side is one host.run call.
     const shadow_boxes_mod = b.createModule(.{
         .root_source_file = b.path("examples/shadow-boxes/main.zig"),
@@ -325,8 +323,8 @@ pub fn build(b: *std.Build) void {
     const run_shadow_boxes_step = b.step("run-shadow-boxes", "Run the native spotlight shadow demo (Janet port)");
     run_shadow_boxes_step.dependOn(&shadow_boxes_run.step);
 
-    // Official raylib shadowmap example (migrated to the shared harness
-    // in Phase 4 item 6): platform + cube + robot, script-owned
+    // Raylib shadowmap example over the shared harness:
+    // platform + cube + robot, script-owned
     // directional light with light-set! arrow-key control; pure Janet.
     const shadowmap_mod = b.createModule(.{
         .root_source_file = b.path("examples/shadowmap/main.zig"),
@@ -364,7 +362,7 @@ pub fn build(b: *std.Build) void {
     const gen_stubs_step = b.step("gen-stubs", "Regenerate the fbl editor stubs from the engine cfuns");
     gen_stubs_step.dependOn(&gen_stubs_run.step);
 
-    // Phase 4 session 4: physics-shapes and nav-agents as pure Janet
+    // physics-shapes and nav-agents as pure Janet
     // scripts over the shared host harness (fbl.phys + fbl.nav cfuns;
     // script-drawn visuals via fbl.draw). The native engine module
     // already links zjolt + zrecast, so the ports need only host.
@@ -400,7 +398,7 @@ pub fn build(b: *std.Build) void {
     const run_nav_agents_step = b.step("run-nav-agents", "Run the native navmesh agents demo (Janet port)");
     run_nav_agents_step.dependOn(&nav_agents_run.step);
 
-    // Phase 4 session 5: nav-physics as a pure Janet script over the
+    // nav-physics as a pure Janet script over the
     // shared harness (fbl.nav + fbl.phys + fbl.camera). The native
     // engine module already links zjolt + zrecast, so the port needs
     // only host.

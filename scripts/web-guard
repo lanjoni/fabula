@@ -1,5 +1,5 @@
 #!/bin/sh
-# Wasm bundle hygiene gate (docs/journal.md, Phase 4 fps fix): fails when
+# Wasm bundle hygiene gate: fails when
 # a bundle's link flags drift from its contract. Run after scripts/wasm.
 #
 # Per-bundle contracts:

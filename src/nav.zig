@@ -1,7 +1,7 @@
 const std = @import("std");
 const zrecast = @import("zrecast");
 
-// Phase 3 engine module: navmesh bake + Detour path query behind one
+// Navmesh bake + Detour path query behind one
 // seam (docs/protocol.md nav/). Level geometry enters as an indexed
 // triangle soup (right-handed, Y up) — the same arrays a level import or
 // a procedural arena produces. Only static geometry is baked; dynamic

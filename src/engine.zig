@@ -100,8 +100,8 @@ pub const Engine = struct {
     // wasm bundles compile with them off and stay jolt/zrecast-free.
     phys: ?*phys_api.State = null,
     nav: ?*nav_api.State = null,
-    // NetREPL server (native only; web gets the WebSocket bridge in
-    // roadmap step 9). Null unless the build carries the feature and
+    // NetREPL server (native only, dev builds). Null unless the build
+    // carries the feature and
     // the boot opts enable it.
     repl: ?*netrepl.Server = null,
     // Hot-reload state; null when the host passes no scripts root.
@@ -453,7 +453,7 @@ test "evalFile runs the hello-main script through the fbl bridge" {
     try std.testing.expectError(error.EvalFailed, engine.evalFile("scripts/missing.janet"));
 }
 
-test "Phase 4 step 4 gate: physics-shapes port runs over fbl.phys" {
+test "physics-shapes port runs over fbl.phys" {
     const engine = try Engine.boot(.{});
     defer engine.shutdown();
 
@@ -501,7 +501,7 @@ test "Phase 4 step 4 gate: physics-shapes port runs over fbl.phys" {
     try std.testing.expect(engine.draw.items.items[0].kind == .grid);
 }
 
-test "Phase 4 step 4 gate: nav-agents port runs over fbl.nav" {
+test "nav-agents port runs over fbl.nav" {
     const engine = try Engine.boot(.{});
     defer engine.shutdown();
 
@@ -529,7 +529,7 @@ fn dbgSilent(v: []const u8) void {
     _ = v;
 }
 
-test "Phase 4 step 5 gate: nav-physics port walks the probe lane and shoves the crate" {
+test "nav-physics port walks the probe lane and shoves the crate" {
     const engine = try Engine.boot(.{});
     defer engine.shutdown();
     // The port's scripted gate lane (FABULA_PROBE): agent 0 spawns at
@@ -569,9 +569,9 @@ test "Phase 4 step 5 gate: nav-physics port walks the probe lane and shoves the 
     try std.testing.expectEqual(@as(f64, 0), c.janet_unwrap_number(cty));
 }
 
-// --- Phase 4 item 6: gen-mesh! + bake! port gates ---
+// --- gen-mesh! + bake! port gates ---
 
-test "Phase 4 step 6 gate: batch-view port bakes the 528-object level" {
+test "batch-view port bakes the 528-object level" {
     const engine = try Engine.boot(.{});
     defer engine.shutdown();
     engine.define("batchview/lights", zero, "(batchview/lights)\n\nEngine-suite stub: no moving point lights.");
@@ -608,7 +608,7 @@ test "Phase 4 step 6 gate: batch-view port bakes the 528-object level" {
     try std.testing.expect(engine.draw.items.items.len >= 2);
 }
 
-test "Phase 4 step 6 gate: shadowmap port spawns gen-mesh geometry" {
+test "shadowmap port spawns gen-mesh geometry" {
     const engine = try Engine.boot(.{});
     defer engine.shutdown();
     const st = engine.assets;
@@ -634,7 +634,7 @@ test "Phase 4 step 6 gate: shadowmap port spawns gen-mesh geometry" {
     try std.testing.expectEqual(@as(usize, 3), engine.ent.meshes.count());
 }
 
-test "Phase 4 step 6 gate: shadow-boxes port spawns gen-mesh geometry" {
+test "shadow-boxes port spawns gen-mesh geometry" {
     const engine = try Engine.boot(.{});
     defer engine.shutdown();
     const st = engine.assets;
@@ -655,7 +655,7 @@ test "Phase 4 step 6 gate: shadow-boxes port spawns gen-mesh geometry" {
 fn zero() i32 {
     return 0;
 }
-// --- Phase 4 step 8: hot reload ---
+// --- hot reload ---
 
 // Test-only wall-clock breather (netrepl's pattern: two file states
 // must differ in st_mtim); std.Thread.sleep is gone in this Zig.
@@ -666,7 +666,7 @@ fn testSleep(ms: u64) void {
 }
 const reload_sleep_ms = 40;
 
-test "Phase 4 step 8 gate: reload! drops the module cache and re-registers scenes" {
+test "reload! drops the module cache and re-registers scenes" {
     const engine = try Engine.boot(.{ .repl = false, .scripts = "assets/test/reload/scripts" });
     defer engine.shutdown();
     // The host harness's module path insert, mirrored for the suite.
@@ -706,7 +706,7 @@ test "Phase 4 step 8 gate: reload! drops the module cache and re-registers scene
     _ = try engine.eval("(spit \"assets/test/reload/scripts/dep.janet\" \"(defn value [] 1)\")");
 }
 
-test "Phase 4 step 8 gate: the mtime watch re-evaluates changed scripts" {
+test "the mtime watch re-evaluates changed scripts" {
     const engine = try Engine.boot(.{ .repl = false, .scripts = "assets/test/reload/scripts" });
     defer engine.shutdown();
     const rld = engine.reload.?;
@@ -739,7 +739,7 @@ test "reload! without a scripts root fails as an eval error" {
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.game/reload!)"));
 }
 
-test "Phase 4 step 8 gate: the reload failure message is sticky and heals" {
+test "the reload failure message is sticky and heals" {
     const engine = try Engine.boot(.{ .repl = false, .scripts = "assets/test/reload/scripts" });
     defer engine.shutdown();
     _ = try engine.eval("(array/insert module/paths 0 [\"assets/test/reload/scripts/:all:.janet\" :source nil])");

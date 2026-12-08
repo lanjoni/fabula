@@ -1,8 +1,7 @@
-// The light budget's shadow-caster slot grows its render pass
-// (docs/roadmap.md "Shadow rendering"): a depth-only FBO from the light,
-// rasterized with the glTF alpha-discard semantics — transparent texels
-// must discard in the shadow pass too, or canopy quads occlude their own
-// tier (docs/journal.md tree saga). Off-path is zero-cost: rigs without a
+// The light budget's shadow-caster slot's render pass: a depth-only FBO
+// from the light, rasterized with the glTF alpha-discard semantics —
+// transparent texels must discard in the shadow pass too, or canopy
+// quads occlude their own tier. Off-path is zero-cost: rigs without a
 // flagged casts_shadow light skip the pass, and FABULA_SHADOWS=0 forces
 // it off (the lit shader keeps shadowEnabled=0, identical output).
 const std = @import("std");
@@ -13,9 +12,9 @@ pub const Settings = struct {
     size: c_int = 1024,
     // Same cutoff the lit shader discards at; shared meaning, not shared
     // storage (one comptime constant each) until the importer reads
-    // glTF alphaMode MASK per material (roadmap Phase 5).
+    // glTF alphaMode MASK per material.
     alpha_cutoff: f32 = 0.01,
-    // Depth-delta base, slope-scaled in the lit shader (shadow-boxes'.
+    // Depth-delta base, slope-scaled in the lit shader (lit_shader's
     // NDC bias scales hyperbolically; ortho maps are linear).
     bias: f32 = 0.002,
     // Scene radius factor the light camera's fovy must cover. Bounds
@@ -236,9 +235,8 @@ pub const Pass = struct {
     /// the light VP: captured from the matrices BeginMode3D installed,
     /// with a square ortho (tight near/far) forced via
     /// rlSetMatrixProjection — BeginMode3D alone would pick the aspect
-    /// and raylib's far default from the window framebuffer (the
-    /// shadowmap session's aspect lesson; consistency comes from the
-    /// capture, tight depth resolution from the override).
+    /// and raylib's far default from the window framebuffer; this
+    /// capture forces a tight square ortho and full depth resolution.
     pub fn begin(self: *const Pass, caster: Caster) rl.Matrix {
         const to_target: [3]f32 = .{
             caster.target[0] - caster.pos[0],

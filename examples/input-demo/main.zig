@@ -1,4 +1,4 @@
-// Phase 4 session 2: input-demo is a pure Janet script over the shared
+// input-demo is a pure Janet script over the shared
 // host harness — the whole Zig side is one host.run call (plus the
 // emscripten entry shim). Scene behavior and visuals live in
 // scripts/main.janet (fbl.scene + fbl.input + fbl.draw).

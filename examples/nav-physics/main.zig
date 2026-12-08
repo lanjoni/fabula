@@ -1,4 +1,4 @@
-// Phase 4 session 5: nav-physics as a pure Janet script over the shared
+// nav-physics as a pure Janet script over the shared
 // host harness (docs/protocol.md thin-main). The navmesh bake, static
 // bodies, pushable crates, CharacterVirtual agents and the camera
 // follow all live in scripts/main.janet over fbl.nav + fbl.phys +

@@ -1,6 +1,6 @@
-# Phase 4 session 1 gate (docs/roadmap.md): thin main over the shared
+# Thin main over the shared
 # harness. Boots the engine, exercises the fbl.input / fbl.render
-# bridge; all other namespace calls are stub-errors until their sessions.
+# bridge; other namespaces report not-yet-bound errors.
 #
 # The engine binds the fbl.<ns> members at boot (no import needed at
 # runtime); the import is for editor static resolution — it points at

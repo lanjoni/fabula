@@ -1,4 +1,4 @@
-// Phase 4 session 4: nav-agents as a pure Janet script over the shared
+// nav-agents as a pure Janet script over the shared
 // host harness (docs/protocol.md thin-main). Level soup -> fbl.nav/bake!,
 // Detour paths via fbl.nav/find-path, wander goals via random-point;
 // visuals script-drawn via fbl.draw.
