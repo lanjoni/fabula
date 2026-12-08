@@ -2161,3 +2161,12 @@ Agents read this first; the latest entry is the current truth.
     - Engine hookup picks ONE directional/ONE spot (the shader has
       single slots; the budget default rig holds). Scripts adding
       several directionals get first-enabled-wins, documented.
+
+- Post-item-6 decision (user call, 2026-12-07): the cube GLB assets
+  shipped with the ports are a rejected workaround. Because Janet has
+  no mesh-generation surface, the port demos needed committed baked
+  files to draw boxes — exactly the boilerplate the reset kills. The
+  roadmap item 6 now carries a NEXT block: a primitive-mesh protocol
+  surface (fbl.render/gen-mesh! spec + optional color over a harness
+  hook) that makes the ports look/behave like the Zig originals, then
+  deletes assets/examples/cube-*.glb and its generator tool.
