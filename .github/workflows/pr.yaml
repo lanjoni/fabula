@@ -38,13 +38,15 @@ jobs:
 
       - run: tools/install.sh zig
 
-      # The compile graph (raylib/janet objects + the Debug test
-      # binary of every suite) dominates this job; restore-keys keep
-      # the cache warm across PRs since zig invalidates by content.
+      # Zig's object cache is content-addressed: restore staleness is
+      # safe (unchanged inputs reuse objects, changed ones recompile),
+      # so the key must NOT hash build.zig — every session adds an
+      # example and churned keys made the exact-key restore never hit.
+      # Bump v1 manually when the toolchain or cache layout changes.
       - uses: actions/cache@v4
         with:
           path: .zig-cache
-          key: zig-test-${{ runner.os }}-${{ hashFiles('build.zig', 'build.zig.zon') }}
+          key: zig-test-${{ runner.os }}-v1
           restore-keys: zig-test-${{ runner.os }}-
 
       - run: tools/zig/zig build test --summary all
@@ -69,14 +71,13 @@ jobs:
 
       - run: tools/install.sh zig
 
-      # Separate key from the test job so the ReleaseSafe link graph
-      # does not thrash the Debug one (each PR adds examples, which is
-      # where the 11-minute growth came from).
+      # Same stable-key rule as the test job (build.zig changes every
+      # session; content-addressing makes restore staleness safe).
       - name: Cache ReleaseSafe compile graph
         uses: actions/cache@v4
         with:
           path: .zig-cache
-          key: zig-native-${{ runner.os }}-${{ hashFiles('build.zig', 'build.zig.zon') }}
+          key: zig-native-${{ runner.os }}-v1
           restore-keys: zig-native-${{ runner.os }}-
 
       - run: tools/zig/zig build -Doptimize=ReleaseSafe --summary all
@@ -108,11 +109,13 @@ jobs:
       # whole emcc input set, so flag/vendor changes rebuild from
       # scratch (deliberate: a stale .o under changed flags would ship
       # the wrong bundle).
+      # Same stable-key rule as the zig steps (hashing a build file
+      # here would break the emcc object reuse every session).
       - name: Cache emcc objects + archives
         uses: actions/cache@v4
         with:
           path: zig-out/web/tmp
-          key: wasm-cc-${{ hashFiles('scripts/wasm', 'vendor/**/*.c', 'vendor/**/*.cpp', 'vendor/**/*.h') }}
+          key: wasm-cc-v1
 
       - run: ./scripts/wasm
 
