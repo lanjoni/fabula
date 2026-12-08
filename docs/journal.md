@@ -2272,7 +2272,7 @@ Agents read this first; the latest entry is the current truth.
 
 - Post-item-6 flag, widened (user, 2026-12-08): not just gen-mesh!'s
   spec — ALL tagged-tuple data shapes in the cfun surface go map-first
-  in the human's refactor (roadmap step 11). The audit so far finds
+  (roadmap step 11; the AGENT refactors, human reviews). The audit so far finds
   two: gen-mesh! spec (agent fill) and fbl.phys/body-add!'s :shape
   prop ([:box hx hy hz] — signed-off protocol-day text, human's call).
   Number tuples for transforms/colors stay tuples per the protocol

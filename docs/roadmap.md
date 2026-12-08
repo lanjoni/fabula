@@ -261,21 +261,23 @@ Restart plan (session boundaries flex). NEXT SESSION starts at 2.
     health in ent/data, impulse knockback) and score (HUD). Their
     known gaps (text/HUD surface, sensor/trigger overlap) get a mini
     tuning round when they are reached.
-11. Human-refactor (flagged by the item-6 review, 2026-12-08): ALL
-    TAGGED-TUPLE data shapes in the cfun surface go map-first — the
-    human rejects tuple-as-variant encodings, not just gen-mesh!'s
-    spec. Known instances: gen-mesh! spec (`[:cube w h d]`, agent
-    fill) and fbl.phys/body-add!'s :shape prop (`[:box hx hy hz]`,
-    signed-off protocol text; the human's call either way). Reshape
-    to map form (e.g. `{:kind :cube :size [...]}` / `{:kind :box
-    :size [...]}`; the human picks the shape) across the spec/shape
-    parsers (genSpecOf in src/render_assets_api.zig; the shape parse
-    in src/phys_api.zig), the docs (protocol.md render/ + phys/
-    entries and their veto flags, regenerated editor stubs), and the
-    call sites (shadowmap, shadow-boxes cube-spec; physics-shapes,
-    nav-physics shape props). Number tuples (`[x y z]` positions,
-    `[x y z w]` rotations, `[r g b]` colors) stay tuples — the
-    protocol's transform-data rule; only VARIANT encodings change.
+11. Agent-refactor (flagged by the item-6 review, 2026-12-08; the
+    agent does it, the human reviews): ALL TAGGED-TUPLE data shapes
+    in the cfun surface go map-first — the human rejects
+    tuple-as-variant encodings, not just gen-mesh!'s spec. Known
+    instances: gen-mesh! spec (`[:cube w h d]`, agent fill) and
+    fbl.phys/body-add!'s :shape prop (`[:box hx hy hz]`, signed-off
+    protocol text — reshape carries a protocol.md amendment for the
+    human to sign off in review). New shape (agent fill until
+    sign-off): `{:kind :cube :size [w h d]}` / `{:kind :box :size
+    [hx hy hz]}`. Touch the spec/shape parsers (render_assets_api
+    genSpecOf; the shape parse in phys_api), the docs (protocol.md
+    render/ + phys/ entries with veto flags, regenerated editor
+    stubs), and the call sites (shadowmap, shadow-boxes cube-spec;
+    physics-shapes, nav-physics shape props). Number tuples (`[x y
+    z]` positions, `[x y z w]` rotations, `[r g b]` colors) stay
+    tuples — the protocol's transform-data rule; only VARIANT
+    encodings change.
 
 The earlier attempt's engine-side learnings stay in journal.md history
 (Janet keyword-call dispatch, fixed-timestep accumulator design, host
