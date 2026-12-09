@@ -37,28 +37,28 @@
 (def col-hud [35 45 55])
 
 (defn soup-plane [verts tris pos he]
-  (def base (/ (length verts) 3))
-  (def x0 (- (pos 0) (he 0)))
-  (def x1 (+ (pos 0) (he 0)))
-  (def z0 (- (pos 2) (he 1)))
-  (def z1 (+ (pos 2) (he 1)))
-  (array/push verts x0 (pos 1) z1 x1 (pos 1) z1 x1 (pos 1) z0 x0 (pos 1) z0)
-  (array/push tris base (+ base 1) (+ base 2) base (+ base 2) (+ base 3)))
+  (let [base (/ (length verts) 3)
+        x0 (- (pos 0) (he 0))
+        x1 (+ (pos 0) (he 0))
+        z0 (- (pos 2) (he 1))
+        z1 (+ (pos 2) (he 1))]
+    (array/push verts x0 (pos 1) z1 x1 (pos 1) z1 x1 (pos 1) z0 x0 (pos 1) z0)
+    (array/push tris base (+ base 1) (+ base 2) base (+ base 2) (+ base 3))))
 
 (defn soup-box [verts tris pos he]
   # Axis-aligned box, 8 verts, upward-facing top and outward faces.
-  (def base (/ (length verts) 3))
-  (def corners @[])
-  (each [sx sy sz] [[-1 -1 -1] [1 -1 -1] [1 -1 1] [-1 -1 1]
-                    [-1 1 -1] [1 1 -1] [1 1 1] [-1 1 1]]
-    (array/push corners [(+ (pos 0) (* sx (he 0)))
-                         (+ (pos 1) (* sy (he 1)))
-                         (+ (pos 2) (* sz (he 2)))]))
-  (each c corners (array/push verts (c 0) (c 1) (c 2)))
-  # top, -Z, +Z, -X, +X (the bake only needs up-facing ground; the
-  # walls' sides are marked unwalkable by Recast's slope check anyway)
-  (def idx (fn [n] (+ base n)))
-  (array/push tris
+  (let [base (/ (length verts) 3)
+        idx (fn [n] (+ base n))
+        corners @[]]
+    (each [sx sy sz] [[-1 -1 -1] [1 -1 -1] [1 -1 1] [-1 -1 1]
+                      [-1 1 -1] [1 1 -1] [1 1 1] [-1 1 1]]
+      (array/push corners [(+ (pos 0) (* sx (he 0)))
+                           (+ (pos 1) (* sy (he 1)))
+                           (+ (pos 2) (* sz (he 2)))]))
+    (each c corners (array/push verts (c 0) (c 1) (c 2)))
+    # top, -Z, +Z, -X, +X (the bake only needs up-facing ground; the
+    # walls' sides are marked unwalkable by Recast's slope check anyway)
+    (array/push tris
               (idx 4) (idx 5) (idx 6)
               (idx 4) (idx 6) (idx 7)
               (idx 0) (idx 1) (idx 5)
@@ -68,66 +68,65 @@
               (idx 3) (idx 0) (idx 4)
               (idx 3) (idx 4) (idx 7)
               (idx 1) (idx 2) (idx 6)
-              (idx 1) (idx 6) (idx 5)))
+              (idx 1) (idx 6) (idx 5))))
 
 (defn bake-level []
-  (def verts @[])
-  (def tris @[])
-  (soup-plane verts tris [0 0 0] [floor-half floor-half])
-  (each o obstacles (soup-box verts tris (o :pos) (o :he)))
-  (fbl.nav/bake! [{:verts verts :tris tris}] {:radius 0.3}))
+  (let [verts @[]
+        tris @[]]
+    (soup-plane verts tris [0 0 0] [floor-half floor-half])
+    (each o obstacles (soup-box verts tris (o :pos) (o :he)))
+    (fbl.nav/bake! [{:verts verts :tris tris}] {:radius 0.3})))
 
 # Agents: pos, path (array of [x y z]), next waypoint index, goal.
 (var agents @[])
 
 (defn send-agent [agent goal]
-  (def path (fbl.nav/find-path (agent :pos) goal))
-  (put agent :goal (if path goal nil))
-  (put agent :path (if path (array/slice path 1) @[]))
-  (put agent :wp 0))
+  (let [path (fbl.nav/find-path (agent :pos) goal)]
+    (put agent :goal (if path goal nil))
+    (put agent :path (if path (array/slice path 1) @[]))
+    (put agent :wp 0)))
 
 (defn wander [agent]
   (var tries 0)
   (while (< tries 8)
-    (def goal (fbl.nav/random-point))
-    (when goal
-      (send-agent agent goal)
-      (when (agent :goal) (break)))
+    (let [goal (fbl.nav/random-point)]
+      (when goal
+        (send-agent agent goal)
+        (when (agent :goal) (break))))
     (++ tries)))
 
 (defn spawn-agents []
   (set agents @[])
   (each speed agent-speeds
-    (def start (fbl.nav/random-point))
-    (def a @{:pos (if start (array ;start) (array 0 0 0)) :path @[] :wp 0
+    (let [start (fbl.nav/random-point)
+          a @{:pos (if start (array ;start) (array 0 0 0)) :path @[] :wp 0
              :speed speed
-             :arrive 0.25 :goal nil})
-    (wander a)
-    (array/push agents a)))
+             :arrive 0.25 :goal nil}]
+      (wander a)
+      (array/push agents a))))
 
 (defn agents-update [arg]
-  (def dt (arg :delta))
-  (each a agents
-    (def path (a :path))
-    (if (empty? path)
-      (wander a)
-      (do
-        (def wp (path (a :wp)))
-        (def pos (a :pos))
-        (def dx (- (wp 0) (pos 0)))
-        (def dz (- (wp 2) (pos 2)))
-        (def dist (math/sqrt (+ (* dx dx) (* dz dz))))
-        (if (< dist (a :arrive))
+  (let [dt (arg :delta)]
+    (each a agents
+      (let [path (a :path)]
+        (if (empty? path)
+          (wander a)
           (do
-            (put a :wp (+ 1 (a :wp)))
-            (when (>= (a :wp) (length path))
-              (put a :path @[])
-              (put a :goal nil)
-              (wander a)))
-          (do
-            (def move (min (* (a :speed) dt) dist))
-            (put pos 0 (+ (pos 0) (* (/ dx dist) move)))
-            (put pos 2 (+ (pos 2) (* (/ dz dist) move)))))))))
+            (let [wp (path (a :wp))
+                  pos (a :pos)
+                  dx (- (wp 0) (pos 0))
+                  dz (- (wp 2) (pos 2))
+                  dist (math/sqrt (+ (* dx dx) (* dz dz)))]
+              (if (< dist (a :arrive))
+                (do
+                  (put a :wp (+ 1 (a :wp)))
+                  (when (>= (a :wp) (length path))
+                    (put a :path @[])
+                    (put a :goal nil)
+                    (wander a)))
+                (let [move (min (* (a :speed) dt) dist)]
+                  (put pos 0 (+ (pos 0) (* (/ dx dist) move)))
+                  (put pos 2 (+ (pos 2) (* (/ dz dist) move))))))))))))
 
 (defn agents-draw []
   (fbl.draw/grid! 40 1)
@@ -148,8 +147,8 @@
   (fbl.draw/text!
     "nav-agents: agents wander the navmesh and route around obstacles"
     12 12 17 col-hud)
-  (def s (fbl.render/stats))
-  (fbl.draw/text! (string "FPS " (s :fps)) 12 36 17 col-hud))
+  (let [s (fbl.render/stats)]
+    (fbl.draw/text! (string "FPS " (s :fps)) 12 36 17 col-hud)))
 
 (fbl.scene/register! {:world {:create (fn []
                                         # Bake errors surface as engine

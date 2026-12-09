@@ -20,9 +20,9 @@
     (when (nil? found)
       # Fiber probe: a failed load yields a non-dead fiber; no protect
       # shape guessing.
-      (def f (fiber/new (fn [] (fbl.render/load-gltf p)) :ti))
-      (def res (resume f))
-      (when (= (fiber/status f) :dead) (set found res))))
+      (let [f (fiber/new (fn [] (fbl.render/load-gltf p)) :ti)
+            res (resume f)]
+        (when (= (fiber/status f) :dead) (set found res)))))
   (or found (error "load-gltf: waterfall fixture not found")))
 
 (var fixture nil)
@@ -36,23 +36,23 @@
    {:create
     (fn []
       (set fixture (load-fixture))
-      (def nodes (fbl.render/gltf-nodes fixture))
-      (set node-count (length nodes))
-      (each n nodes
-        (when (n :name) (set named-count (+ named-count 1)))
-        (when (n :extras) (set extras-count (+ extras-count 1))))
+      (let [nodes (fbl.render/gltf-nodes fixture)]
+        (set node-count (length nodes))
+        (each n nodes
+          (when (n :name) (set named-count (+ named-count 1)))
+          (when (n :extras) (set extras-count (+ extras-count 1)))))
       (set level-id (fbl.ent/new! :level {:mesh fixture})))
     :update
     (fn [_]
-      (def stats (fbl.render/stats))
-      (fbl.draw/text! "fabula gltf-view: drag orbit, wheel zoom" 10 10 18 [26 74 41])
-      (fbl.draw/text! (string "glTF nodes " node-count
-                              "  named " named-count
-                              "  extras " extras-count)
-                      10 34 16 [30 60 40])
-      (fbl.draw/text! (string "stats " (stats :fps) " fps, "
-                              (stats :draw-calls) " draws, "
-                              (stats :meshes) " meshes")
-                      10 56 16 [30 60 40]))}})
+      (let [stats (fbl.render/stats)]
+        (fbl.draw/text! "fabula gltf-view: drag orbit, wheel zoom" 10 10 18 [26 74 41])
+        (fbl.draw/text! (string "glTF nodes " node-count
+                                "  named " named-count
+                                "  extras " extras-count)
+                        10 34 16 [30 60 40])
+        (fbl.draw/text! (string "stats " (stats :fps) " fps, "
+                                (stats :draw-calls) " draws, "
+                                (stats :meshes) " meshes")
+                        10 56 16 [30 60 40])))}})
 
 (fbl.scene/switch! :world)

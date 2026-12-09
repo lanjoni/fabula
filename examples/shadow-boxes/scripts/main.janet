@@ -53,18 +53,18 @@
 (def shadow-bias 0.0009)
 
 (defn yaw-quat [a]
-  (def h (/ a 2))
-  [0 (math/sin h) 0 (math/cos h)])
+  (let [h (/ a 2)]
+    [0 (math/sin h) 0 (math/cos h)]))
 
 (var spot-id nil)
 (var sweep 0.0)
 
 (defn bulb-toward [t]
-  (def x (* bulb-radius (math/cos t)))
-  (def z (* bulb-radius (math/sin t)))
-  (def l (math/sqrt (+ (* x x) (* bulb-y bulb-y) (* z z))))
-  # dir = bulb -> center, like the demo's setSpot.
-  [(- (/ x l)) (- (/ bulb-y l)) (- (/ z l))])
+  (let [x (* bulb-radius (math/cos t))
+        z (* bulb-radius (math/sin t))
+        l (math/sqrt (+ (* x x) (* bulb-y bulb-y) (* z z)))]
+    # dir = bulb -> center, like the demo's setSpot.
+    [(- (/ x l)) (- (/ bulb-y l)) (- (/ z l))]))
 
 (defn bulb-pos [t]
   [(* bulb-radius (math/cos t)) bulb-y (* bulb-radius (math/sin t))])
@@ -97,26 +97,26 @@
       (fbl.ent/new! :room {:mesh (fbl.render/gen-mesh! (cube-spec (get-in assets [:ground :size]))
                                                       (get-in assets [:ground :color]))
                            :pos [0 -0.5 0]})
-      (def box-mesh (fbl.render/gen-mesh! (cube-spec (get-in assets [:box :size]))
-                                          (get-in assets [:box :color])))
-      (each b boxes
-        (fbl.ent/new! :room {:mesh box-mesh
-                             :pos [(b 0) (b 1) (b 2)]
-                             :rot (yaw-quat (b 6))
-                             :scale [(b 3) (b 4) (b 5)]}))
+      (let [box-mesh (fbl.render/gen-mesh! (cube-spec (get-in assets [:box :size]))
+                                           (get-in assets [:box :color]))]
+        (each b boxes
+          (fbl.ent/new! :room {:mesh box-mesh
+                               :pos [(b 0) (b 1) (b 2)]
+                               :rot (yaw-quat (b 6))
+                               :scale [(b 3) (b 4) (b 5)]})))
       (fbl.camera/set-mode! :orbit {:center [0 2 0] :distance 46.2
                                     :pitch 1.29 :yaw 0.7}))
     :update
     (fn [arg]
-      (def t (+ sweep (* sweep-speed (arg :delta))))
-      (set sweep t)
-      (def sp (bulb-pos t))
-      (fbl.render/light-set! spot-id {:pos sp :dir (bulb-toward t)})
-      # Bulb marker: wire ball at the bulb, aim line to the center.
-      (fbl.draw/sphere-wires! sp 0.25 [240 40 220])
-      (fbl.draw/line! sp [0 0 0] [240 40 220])
-      (def stats (fbl.render/stats))
-      (fbl.draw/text! "fabula shadow-boxes: dark room + moving spotlight + shadows"
-                      10 10 18 [135 206 235])
-      (fbl.draw/text! (string "FPS " (stats :fps)) 10 34 18 [135 206 235]))}})
+      (let [t (+ sweep (* sweep-speed (arg :delta)))
+            sp (bulb-pos t)
+            stats (fbl.render/stats)]
+        (set sweep t)
+        (fbl.render/light-set! spot-id {:pos sp :dir (bulb-toward t)})
+        # Bulb marker: wire ball at the bulb, aim line to the center.
+        (fbl.draw/sphere-wires! sp 0.25 [240 40 220])
+        (fbl.draw/line! sp [0 0 0] [240 40 220])
+        (fbl.draw/text! "fabula shadow-boxes: dark room + moving spotlight + shadows"
+                        10 10 18 [135 206 235])
+        (fbl.draw/text! (string "FPS " (stats :fps)) 10 34 18 [135 206 235])))}})
 (fbl.scene/switch! :world)

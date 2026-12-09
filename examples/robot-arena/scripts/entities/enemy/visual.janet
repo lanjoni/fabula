@@ -38,9 +38,9 @@
 (defn update!
   "Follow the collider and point the status light toward the player."
   [visual pos target data]
-  (def head (part-position pos head-offset))
-  (fbl.ent/set-pos! (visual :body) (part-position pos body-base-offset))
-  (fbl.ent/set-pos! (visual :head) head)
-  (def [x z] (planar/direction pos target))
-  (fbl.draw/sphere! [(+ (head 0) (* 0.27 x)) (head 1) (+ (head 2) (* 0.27 z))]
-                    0.12 (status-color data)))
+  (let [head (part-position pos head-offset)
+        [x z] (planar/direction pos target)]
+    (fbl.ent/set-pos! (visual :body) (part-position pos body-base-offset))
+    (fbl.ent/set-pos! (visual :head) head)
+    (fbl.draw/sphere! [(+ (head 0) (* 0.27 x)) (head 1) (+ (head 2) (* 0.27 z))]
+                      0.12 (status-color data))))

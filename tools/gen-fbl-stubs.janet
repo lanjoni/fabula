@@ -19,31 +19,30 @@
 
 (defn emit
   [ns members]
-  (def out @"")
-  (buffer/push-string out
-    (string/replace-all "<ns>" (string "fbl." ns) header))
-  (each [k v] members
-    (def doc (get v :doc))
-    (if doc
-      # Raw newlines inside the literal: editors render the doc as
-      # written, not as escaped \n runs.
-      (buffer/format out "(def %s\n  %s\n  nil)\n\n"
-                     k
-                     (string/replace-all "\\n" "\n" (string/format "%j" doc)))
-      (buffer/format out "(def %s nil)\n" k)))
-  (spit (string "scripts/lib/fbl/" ns ".janet") (string out))
-  (print (string "stub-gen: fbl." ns)))
+  (let [out @""]
+    (buffer/push-string out
+      (string/replace-all "<ns>" (string "fbl." ns) header))
+    (each [k v] members
+      (if (get v :doc)
+        # Raw newlines inside the literal: editors render the doc as
+        # written, not as escaped \n runs.
+        (buffer/format out "(def %s\n  %s\n  nil)\n\n"
+                       k
+                       (string/replace-all "\\n" "\n" (string/format "%j" (get v :doc))))
+        (buffer/format out "(def %s nil)\n" k)))
+    (spit (string "scripts/lib/fbl/" ns ".janet") (string out))
+    (print (string "stub-gen: fbl." ns))))
 
 (each ns nss
-  (def mod (require (string "fbl/" ns)))
-  (def keys @[])
-  (loop [[k v] :pairs mod
-         :when (symbol? k)
-         :when (not (get v :private))
-         :when (not (nil? (get v :value)))]
-    (array/push keys k))
-  (sort keys)
-  (def members @[])
-  (each k keys
-    (array/push members [k (get mod k)]))
-  (emit ns members))
+  (let [mod (require (string "fbl/" ns))
+        keys @[]
+        members @[]]
+    (loop [[k v] :pairs mod
+           :when (symbol? k)
+           :when (not (get v :private))
+           :when (not (nil? (get v :value)))]
+      (array/push keys k))
+    (sort keys)
+    (each k keys
+      (array/push members [k (get mod k)]))
+    (emit ns members)))

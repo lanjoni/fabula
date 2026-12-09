@@ -6,10 +6,10 @@
 (defn direction
   "Return a unit XZ direction or zero."
   [from to]
-  (def dist (distance from to))
-  (if (> dist 0.001)
-    [(/ (- (to 0) (from 0)) dist) (/ (- (to 2) (from 2)) dist)]
-    [0 0]))
+  (let [dist (distance from to)]
+    (if (> dist 0.001)
+      [(/ (- (to 0) (from 0)) dist) (/ (- (to 2) (from 2)) dist)]
+      [0 0])))
 
 (defn at-height
   "Replace the Y coordinate of a position."

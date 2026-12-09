@@ -16,16 +16,16 @@
 (defn- box-soup
   "Make a navmesh obstacle from a box collider."
   [[x y z] [hx hy hz]]
-  (def x0 (- x hx))
-  (def x1 (+ x hx))
-  (def y0 (- y hy))
-  (def y1 (+ y hy))
-  (def z0 (- z hz))
-  (def z1 (+ z hz))
-  {:verts [x0 y0 z0  x1 y0 z0  x1 y0 z1  x0 y0 z1
-           x0 y1 z0  x1 y1 z0  x1 y1 z1  x0 y1 z1]
-   :tris [0 1 2  0 2 3  4 7 6  4 6 5  0 4 5  0 5 1
-          1 5 6  1 6 2  2 6 7  2 7 3  3 7 4  3 4 0]})
+  (let [x0 (- x hx)
+        x1 (+ x hx)
+        y0 (- y hy)
+        y1 (+ y hy)
+        z0 (- z hz)
+        z1 (+ z hz)]
+    {:verts [x0 y0 z0  x1 y0 z0  x1 y0 z1  x0 y0 z1
+             x0 y1 z0  x1 y1 z0  x1 y1 z1  x0 y1 z1]
+     :tris [0 1 2  0 2 3  4 7 6  4 6 5  0 4 5  0 5 1
+            1 5 6  1 6 2  2 6 7  2 7 3  3 7 4  3 4 0]}))
 
 (defn- static-box! [pos half]
   (fbl.phys/body-add! {:origin :arena-world :shape {:kind :box :size half}
@@ -34,30 +34,30 @@
 (defn create!
   "Build the arena geometry, colliders, and navigation mesh."
   [radius]
-  (def edge (- size 0.25))
-  (def soups @[
-    {:verts [(- edge) 0 edge  edge 0 edge  edge 0 (- edge)  (- edge) 0 (- edge)]
-     :tris [0 1 2  0 2 3]}])
-  (each pos blockers
-    (array/push soups (box-soup pos blocker-size)))
-  (fbl.nav/bake! soups {:radius radius})
+  (let [edge (- size 0.25)
+        soups @[
+          {:verts [(- edge) 0 edge  edge 0 edge  edge 0 (- edge)  (- edge) 0 (- edge)]
+           :tris [0 1 2  0 2 3]}]]
+    (each pos blockers
+      (array/push soups (box-soup pos blocker-size)))
+    (fbl.nav/bake! soups {:radius radius})
 
-  (static-box! [0 -0.5 0] [size 0.5 size])
-  (each wall walls
-    (static-box! (wall :pos) (wall :half)))
-  (each pos blockers
-    (static-box! pos blocker-size))
+    (static-box! [0 -0.5 0] [size 0.5 size])
+    (each wall walls
+      (static-box! (wall :pos) (wall :half)))
+    (each pos blockers
+      (static-box! pos blocker-size))
 
-  (def width (* 2 size))
-  (def floor (fbl.render/gen-mesh! {:kind :cube :size [width 1 width]} [0.19 0.29 0.33]))
-  (fbl.ent/new! :arena-world {:mesh floor :pos [0 -0.5 0]})
-  (def block (fbl.render/gen-mesh! {:kind :cube :size (map |(* 2 $) blocker-size)}
-                                    [0.40 0.52 0.56]))
-  (def batch (fbl.render/bake! (map |{:mesh block :pos $} blockers)))
-  (fbl.ent/new! :arena-world {:mesh batch})
-  (fbl.render/light-add! {:kind :directional :dir [0.5 0.9 -0.35]
-                          :color [1 0.93 0.81]
-                          :cast-shadows true}))
+    (let [width (* 2 size)
+          floor (fbl.render/gen-mesh! {:kind :cube :size [width 1 width]} [0.19 0.29 0.33])
+          block (fbl.render/gen-mesh! {:kind :cube :size (map |(* 2 $) blocker-size)}
+                                       [0.40 0.52 0.56])
+          batch (fbl.render/bake! (map |{:mesh block :pos $} blockers))]
+      (fbl.ent/new! :arena-world {:mesh floor :pos [0 -0.5 0]})
+      (fbl.ent/new! :arena-world {:mesh batch})
+      (fbl.render/light-add! {:kind :directional :dir [0.5 0.9 -0.35]
+                              :color [1 0.93 0.81]
+                              :cast-shadows true}))))
 
 (defn destroy!
   "Release the arena geometry and its light."
