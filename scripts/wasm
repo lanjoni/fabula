@@ -10,6 +10,7 @@
 # bridge).
 set -e
 cd "$(dirname "$0")/.."
+. ./scripts/web-bundles
 
 ZIG=tools/zig/zig
 EMSDK=tools/emsdk
@@ -44,68 +45,51 @@ emcc "$R/rmodels.c" -c -o "$TMP/rmodels.o" \
     -I"$R" -I"$R/external/glfw/include"
 
 BUNDLE="-sALLOW_MEMORY_GROWTH=1 -sUSE_GLFW=3 -sASYNCIFY -sMAX_WEBGL_VERSION=2 \
-    -sEXPORTED_RUNTIME_METHODS=ccall -sEXPORT_ALL --post-js $TMP/hotreload.js"
+    -sEXPORTED_RUNTIME_METHODS=ccall -sEXPORT_ALL"
 # Physics bundle runs one frame per emscripten_set_main_loop callback
 # instead of the synchronous raylib loop, so no ASYNCIFY: the global
 # instrument measured 6x on Jolt hot loops and the sync loop unwinds/
 # rewinds the whole stack every frame (emscripten_sleep inside
 # WindowShouldClose).
 BUNDLE_NO_ASYNC="-sALLOW_MEMORY_GROWTH=1 -sUSE_GLFW=3 -sMAX_WEBGL_VERSION=2 \
-    -sEXPORTED_RUNTIME_METHODS=ccall -sEXPORT_ALL --post-js $TMP/hotreload.js"
+    -sEXPORTED_RUNTIME_METHODS=ccall -sEXPORT_ALL"
 
-# Web hot reload: the web shell polls the game's
-# script files served from the REPO ROOT (open /zig-out/web/<bundle>.html
-# from a repo-root server) and mirrors changes into the bundle's
-# virtual FS; the engine's own stat-watcher reloads — save a script,
-# the running wasm re-evaluates it (src/reload.zig). The one-server
-# web dev loop, no proxy tool. scripts/lib is engine-owned (stays
-# cached, reloaded only via engine updates) and is not polled.
 cat > "$TMP/hotreload.js" <<'EOF'
-// fabula hot reload (dev bundles): poll the served script files and
-// mirror changes into the Emscripten virtual FS; the engine's mtime
-// watcher reloads on its own (same machinery as native). The bundle
-// must be served with the repo root as the web root so the source
-// files are reachable next to it.
-EOF
-printf 'var FABULA_HOTRELOAD_FILES = [\n' >> "$TMP/hotreload.js"
-find examples/*/scripts -type f | sort | while read -r f; do
-    printf '  "/%s",\n' "$f" >> "$TMP/hotreload.js"
-done
-printf '];\n' >> "$TMP/hotreload.js"
-cat >> "$TMP/hotreload.js" <<'EOF'
-var FABULA_HOTRELOAD_MS = 1000;
 (function () {
   'use strict';
-  var state = FABULA_HOTRELOAD_FILES.map(function (p) { return { path: p, skipped: false, since: null }; });
-  function pollOne(entry) {
-    if (entry.skipped) return Promise.resolve();
-    var headers = {};
-    if (entry.since) headers['If-Modified-Since'] = entry.since;
-    return fetch(entry.path, { headers: headers, cache: 'no-store' })
-      .then(function (r) {
-        if (r.status === 404) { entry.skipped = true; return; }
-        if (r.status === 304) return;
-        entry.since = r.headers.get('Last-Modified');
-        if (r.status !== 200) return;
-        return r.text().then(function (text) {
-          var FS = Module.FS;
-          if (!FS) return;
-          var cur = null;
-          try { cur = FS.readFile(entry.path, { encoding: 'utf8' }); } catch (e) {
-            entry.skipped = true;
-            return;
-          }
-          if (cur === text) return;
-          FS.writeFile(entry.path, text);
-          console.log('fabula: hot reload source changed: ' + entry.path);
+  var polling = false;
+  function pollOne(path) {
+    return fetch(new URL(path.slice(1), document.baseURI), { cache: 'no-store' })
+      .then(function (response) {
+        if (!response.ok) return;
+        return response.text().then(function (text) {
+          var fs = Module.FS;
+          if (!fs) return;
+          var current;
+          try { current = fs.readFile(path, { encoding: 'utf8' }); } catch (e) { return; }
+          if (current === text) return;
+          fs.writeFile(path, text);
+          console.log('fabula: hot reload source changed: ' + path);
         });
       })
-      .catch(function () { /* server hiccup: retried next tick */ });
+      .catch(function () { /* Retry on the next poll. */ });
   }
-  function pollAll() { state.forEach(function (e) { pollOne(e); }); }
-  setInterval(pollAll, FABULA_HOTRELOAD_MS);
+  setInterval(function () {
+    if (polling) return;
+    polling = true;
+    Promise.all(FABULA_HOTRELOAD_FILES.map(pollOne)).finally(function () { polling = false; });
+  }, 1000);
 })();
 EOF
+for bundle in $WEB_BUNDLES; do
+    script_root="examples/$bundle/scripts"
+    if [ ! -d "$script_root" ]; then continue; fi
+    find "$script_root" -type f -name '*.janet' -print0 | node -e '
+        const paths = require("fs").readFileSync(0, "utf8").split("\0").filter(Boolean).sort();
+        console.log("var FABULA_HOTRELOAD_FILES = " + JSON.stringify(paths.map(path => "/" + path)) + ";");
+    ' > "$TMP/hotreload-$bundle.js"
+    cat "$TMP/hotreload.js" >> "$TMP/hotreload-$bundle.js"
+done
 
 # Jolt C++ (vendored zjolt). Source list mirrors vendor/zjolt/build.zig —
 # keep the two in sync when the vendored dependency changes. Compile-time
@@ -416,7 +400,7 @@ emcc "$TMP/gltf-view.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \
     --preload-file examples/gltf-view/scripts@/examples/gltf-view/scripts \
     --preload-file assets/test/croctile/waterfallGuide18.gltf@/waterfallGuide18.gltf \
     -sSTACK_SIZE=8388608 \
-    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
+    -sEXPORTED_FUNCTIONS='["_main"]' --post-js "$TMP/hotreload-gltf-view.js" $BUNDLE
 
 # batch-view as a pure Janet script over the shared
 # harness (features_off: no phys/nav archives). The Crocotile fixture
@@ -441,7 +425,7 @@ emcc "$TMP/batch-view.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \
     --preload-file examples/batch-view/scripts@/examples/batch-view/scripts \
     --preload-file assets/test/croctile/waterfallGuide18.gltf@/waterfallGuide18.gltf \
     -sSTACK_SIZE=8388608 \
-    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE_NO_ASYNC
+    -sEXPORTED_FUNCTIONS='["_main"]' --post-js "$TMP/hotreload-batch-view.js" $BUNDLE_NO_ASYNC
 
 # shadowmap and shadow-boxes as pure Janet scripts over
 # the shared harness (features_off: no phys/nav archives; 8 MB stack for
@@ -466,7 +450,7 @@ emcc "$TMP/shadow-boxes.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \
     --preload-file scripts/lib@/scripts/lib \
     --preload-file examples/shadow-boxes/scripts@/examples/shadow-boxes/scripts \
     -sSTACK_SIZE=8388608 \
-    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE_NO_ASYNC
+    -sEXPORTED_FUNCTIONS='["_main"]' --post-js "$TMP/hotreload-shadow-boxes.js" $BUNDLE_NO_ASYNC
 
 "$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
     --dep host --dep engine \
@@ -488,7 +472,7 @@ emcc "$TMP/shadowmap.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \
     --preload-file examples/shadowmap/scripts@/examples/shadowmap/scripts \
     --preload-file assets/examples/robot.glb@/robot.glb \
     -sSTACK_SIZE=8388608 \
-    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE_NO_ASYNC
+    -sEXPORTED_FUNCTIONS='["_main"]' --post-js "$TMP/hotreload-shadowmap.js" $BUNDLE_NO_ASYNC
 
 # physics-shapes and nav-agents as pure Janet scripts
 # over the shared harness. Each bundle compiles the engine module with
@@ -522,7 +506,7 @@ emcc "$TMP/physics-shapes.o" "$TMP/janet.o" "$TMP/joltc.a" "$TMP/rcore.o" "$TMP/
     --preload-file examples/physics-shapes/scripts@/examples/physics-shapes/scripts \
     -sDEFAULT_TO_CXX \
     -sSTACK_SIZE=8388608 \
-    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE_NO_ASYNC
+    -sEXPORTED_FUNCTIONS='["_main"]' --post-js "$TMP/hotreload-physics-shapes.js" $BUNDLE_NO_ASYNC
 
 "$ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
     --dep host --dep engine \
@@ -547,7 +531,7 @@ emcc "$TMP/nav-agents.o" "$TMP/janet.o" "$TMP/zrecast.a" "$TMP/rcore.o" "$TMP/rs
     --preload-file examples/nav-agents/scripts@/examples/nav-agents/scripts \
     -sDEFAULT_TO_CXX \
     -sSTACK_SIZE=8388608 \
-    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE_NO_ASYNC
+    -sEXPORTED_FUNCTIONS='["_main"]' --post-js "$TMP/hotreload-nav-agents.js" $BUNDLE_NO_ASYNC
 
 # nav-physics as a pure Janet script over the shared
 # harness. Both engine seams compile in (features_phys_nav): zjolt for
@@ -581,7 +565,7 @@ emcc "$TMP/nav-physics.o" "$TMP/janet.o" "$TMP/zrecast.a" "$TMP/joltc.a" "$TMP/r
     --preload-file examples/nav-physics/scripts@/examples/nav-physics/scripts \
     -sDEFAULT_TO_CXX \
     -sSTACK_SIZE=8388608 \
-    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE_NO_ASYNC
+    -sEXPORTED_FUNCTIONS='["_main"]' --post-js "$TMP/hotreload-nav-physics.js" $BUNDLE_NO_ASYNC
 
 # Harness gate: the shared src/host.zig harness + engine module (janet
 # externs; the harness bundles link no physics/nav archives, just the
@@ -606,7 +590,7 @@ emcc "$TMP/hello-main.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \
     --shell-file "$R/minshell.html" \
     --preload-file scripts/lib@/scripts/lib \
     --preload-file examples/hello-main/scripts@/examples/hello-main/scripts \
-    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
+    -sEXPORTED_FUNCTIONS='["_main"]' --post-js "$TMP/hotreload-hello-main.js" $BUNDLE
 
 # input-demo as a pure Janet script over the harness.
 # Same link set as hello-main + rmodels (the script draws primitives),
@@ -629,9 +613,13 @@ emcc "$TMP/input-demo.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \
     --shell-file "$R/minshell.html" \
     --preload-file scripts/lib@/scripts/lib \
     --preload-file examples/input-demo/scripts@/examples/input-demo/scripts \
-    -sEXPORTED_FUNCTIONS='["_main"]' $BUNDLE
+    -sEXPORTED_FUNCTIONS='["_main"]' --post-js "$TMP/hotreload-input-demo.js" $BUNDLE
 
-echo "wasm ok: $OUT/fabula-triangle.html $OUT/fabula-gltf-view.html $OUT/fabula-batch-view.html $OUT/fabula-shadow-boxes.html $OUT/fabula-shadowmap.html $OUT/fabula-physics-shapes.html $OUT/fabula-nav-agents.html $OUT/fabula-nav-physics.html $OUT/fabula-hello-main.html $OUT/fabula-input-demo.html"
+printf 'wasm ok:'
+for bundle in $WEB_BUNDLES; do
+    printf ' %s/fabula-%s.html' "$OUT" "$bundle"
+done
+printf '\n'
 
 # Web hot reload reachability: the shells fetch /examples/... next to
 # the bundle, and the save must edit the REAL source file, so the

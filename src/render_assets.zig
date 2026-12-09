@@ -45,6 +45,30 @@ pub const GenSpec = struct {
     kind: GenKind,
     params: [4]f32 = .{ 0, 0, 0, 0 },
     color: [3]f32 = .{ 1, 1, 1 },
+
+    pub fn valid(self: GenSpec) bool {
+        for (self.color) |value| if (!std.math.isFinite(value)) return false;
+        const dimensions: usize = switch (self.kind) {
+            .cube => 3,
+            .plane, .cylinder => 2,
+            .sphere => 1,
+        };
+        for (self.params[0..dimensions]) |value| {
+            if (!std.math.isFinite(value) or value <= 0) return false;
+        }
+        const count: usize = switch (self.kind) {
+            .cube => return true,
+            .plane, .sphere => 2,
+            .cylinder => 1,
+        };
+        const min_segments: f32 = if (self.kind == .plane) 1 else 3;
+        const rows = self.params[dimensions];
+        const cols: f32 = if (count == 2) self.params[dimensions + 1] else 10;
+        for ([_]f32{ rows, cols }) |value| {
+            if (!(value >= min_segments and value <= std.math.maxInt(u16) and @floor(value) == value)) return false;
+        }
+        return (@as(f64, rows) + 1) * (@as(f64, cols) + 1) <= @as(f64, 65536);
+    }
 };
 
 pub const GenHooks = struct {
@@ -100,12 +124,19 @@ pub const State = struct {
     }
 
     pub fn deinit(self: *State) void {
+        if (self.loader) |loader| {
+            var baked = self.entries.iterator();
+            while (baked.next()) |kv| {
+                if (kv.value_ptr.deps.len > 0) loader.unload(loader.ctx, kv.key_ptr.*);
+            }
+        }
         var it = self.entries.iterator();
         while (it.next()) |kv| {
-            var entry = kv.value_ptr.*;
-            if (entry.refs > 0) {
+            const entry = kv.value_ptr;
+            if (entry.deps.len == 0) {
                 if (self.loader) |l| l.unload(l.ctx, kv.key_ptr.*);
             }
+            self.allocator.free(entry.deps);
             entry.doc.deinit();
         }
         self.entries.deinit(self.allocator);
@@ -131,15 +162,10 @@ pub const State = struct {
     // Allocates the entry for a hook-built handle. False drops it.
     fn admit(self: *State, deps: []const u32) ?u32 {
         const handle = self.next_handle;
+        self.entries.ensureUnusedCapacity(self.allocator, 1) catch return null;
+        const doc = gltf_nodes.emptyDoc(self.allocator) catch return null;
+        self.entries.putAssumeCapacityNoClobber(handle, .{ .doc = doc, .refs = 0, .deps = deps });
         self.next_handle += 1;
-        var doc = gltf_nodes.emptyDoc(self.allocator) catch return null;
-        for (deps) |d| self.retain(d);
-        self.entries.put(self.allocator, handle, .{ .doc = doc, .refs = 0, .deps = deps }) catch {
-            for (deps) |d| self.release(d);
-            doc.deinit();
-            self.next_handle -= 1;
-            return null;
-        };
         return handle;
     }
 
@@ -147,6 +173,7 @@ pub const State = struct {
     // and uploads the GPU side under the allocated handle.
     pub fn gen(self: *State, spec: GenSpec) LoadError!u32 {
         const hooks = self.gen_hooks orelse return error.GenFailed;
+        if (!spec.valid()) return error.GenFailed;
         const handle = self.admit(&.{}) orelse return error.OutOfMemory;
         if (!hooks.gen(hooks.ctx, handle, spec)) {
             self.drop(handle);
@@ -160,12 +187,14 @@ pub const State = struct {
     // sources pinned so the borrowed GPU data outlives the batch.
     pub fn bake(self: *State, entries: []const BakeEntry) LoadError!u32 {
         const hooks = self.bake_hooks orelse return error.GenFailed;
+        if (entries.len == 0) return error.LoadFailed;
         // Dedup deps (retain once per source) while keeping first-seen
         // order: releases walk entries back in reverse-safe order.
         var deps: std.ArrayListUnmanaged(u32) = .empty;
         defer deps.deinit(self.allocator);
         for (entries) |e| {
-            if (!self.exists(e.handle)) return error.LoadFailed;
+            const entry = self.entries.get(e.handle) orelse return error.LoadFailed;
+            if (entry.deps.len > 0) return error.LoadFailed;
             var seen = false;
             for (deps.items) |d| {
                 if (d == e.handle) seen = true;
@@ -181,6 +210,7 @@ pub const State = struct {
             self.drop(handle);
             return error.GenFailed;
         }
+        for (owned) |source| self.retain(source);
         return handle;
     }
 
@@ -191,11 +221,8 @@ pub const State = struct {
         return fn_bounds(l.ctx, handle);
     }
 
-    // Rolls back a failed hook: unpin deps, free the doc, remove the
-    // entry (the GPU half was never built or owns nothing).
     fn drop(self: *State, handle: u32) void {
         if (self.entries.getPtr(handle)) |e| {
-            for (e.deps) |d| self.release(d);
             self.allocator.free(e.deps);
             e.doc.deinit();
         }
@@ -213,13 +240,14 @@ pub const State = struct {
         errdefer doc.deinit();
 
         const handle = self.next_handle;
-        self.next_handle += 1;
+        try self.entries.ensureUnusedCapacity(self.allocator, 1);
         if (self.loader) |l| {
             var pbuf: [1024]u8 = undefined;
             const zpath = std.fmt.bufPrintZ(&pbuf, "{s}", .{path}) catch return error.OutOfMemory;
             if (!l.load(l.ctx, handle, zpath)) return error.LoadFailed;
         }
-        try self.entries.put(self.allocator, handle, .{ .doc = doc, .refs = 0 });
+        self.entries.putAssumeCapacityNoClobber(handle, .{ .doc = doc, .refs = 0 });
+        self.next_handle += 1;
         return handle;
     }
 
@@ -350,6 +378,46 @@ test "bake pins source deps; release unpins in order" {
 
     // Unknown handles raise before any hook runs.
     try std.testing.expectError(error.LoadFailed, st.bake(&entries));
+}
+
+test "failed bakes preserve sources and shutdown unloads unused handles" {
+    const Hooks = struct {
+        reject: bool = true,
+        unloaded: [2]u32 = undefined,
+        count: usize = 0,
+
+        fn load(_: *anyopaque, _: u32, _: [:0]const u8) bool {
+            return true;
+        }
+
+        fn unload(ctx: *anyopaque, handle: u32) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.unloaded[self.count] = handle;
+            self.count += 1;
+        }
+
+        fn bake(ctx: *anyopaque, _: u32, _: []const BakeEntry) bool {
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            return !self.reject;
+        }
+    };
+    var hooks: Hooks = .{};
+    const handles = block: {
+        var state = State.init(std.testing.allocator);
+        defer state.deinit();
+        state.setLoader(.{ .ctx = &hooks, .load = Hooks.load, .unload = Hooks.unload });
+        state.setBakeHooks(.{ .ctx = &hooks, .bake = Hooks.bake });
+        const source = try state.load("assets/test/croctile/waterfallGuide18.gltf");
+        const entries = [_]BakeEntry{.{ .handle = source }};
+        try std.testing.expectError(error.GenFailed, state.bake(&entries));
+        try std.testing.expect(state.exists(source));
+        try std.testing.expectEqual(@as(usize, 0), hooks.count);
+
+        hooks.reject = false;
+        const baked = try state.bake(&entries);
+        break :block [_]u32{ baked, source };
+    };
+    try std.testing.expectEqualSlices(u32, &handles, hooks.unloaded[0..hooks.count]);
 }
 
 test "mesh-bounds goes through the optional loader hook" {

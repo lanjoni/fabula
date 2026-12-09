@@ -78,9 +78,11 @@ pub const State = struct {
         scripts_root: []const u8,
         main_path: []const u8,
     ) fbl.Error!void {
+        const root = try allocator.dupe(u8, std.mem.trimEnd(u8, scripts_root, "/"));
+        errdefer allocator.free(root);
         self.* = .{
             .allocator = allocator,
-            .scripts_root = try allocator.dupe(u8, scripts_root),
+            .scripts_root = root,
             .main_path = try allocator.dupe(u8, main_path),
         };
     }
@@ -138,22 +140,20 @@ pub const State = struct {
     }
 
     fn run(self: *State, e: eng.Engine) eng.Error!void {
-        // Drop the game modules from the module cache so re-import
-        // re-evaluates the file: the cache keys are the canonical
-        // (root-relative) script paths, matched by root prefix.
-        var buf: [1100]u8 = undefined;
-        const clear = std.fmt.bufPrintZ(
-            &buf,
-            "(each k (keys module/cache) (when (string/has-prefix? \"{s}/\" k) (put module/cache k nil)))",
-            .{self.scripts_root},
-        ) catch return error.OutOfMemory;
-        _ = try e.eval(clear);
+        const cache = try moduleCache(e);
+        // Janet table removal leaves the other buckets in place.
+        for (cache.*.data[0..@intCast(cache.*.capacity)]) |entry| {
+            if (self.modulePath(entry.key) != null) _ = j.janet_table_remove(cache, entry.key);
+        }
 
         // Scenes rebind through a fresh register!: active scenes run
         // :destroy and the whole registration graph clears, so main's
         // re-evaluated registration map commits the new definitions.
-        try e.scene.reset();
+        const teardown = e.scene.reset();
+        e.game.clearUpdate();
+        try teardown;
 
+        errdefer e.game.clearUpdate();
         _ = try e.evalFile(self.main_path);
         fbl.logLine("fabula: hot reload applied\n");
         if (comptime watcherOn()) {
@@ -172,49 +172,27 @@ pub const State = struct {
 
     // main + every script-root module in the cache, with fresh mtimes.
     fn buildWatchList(self: *State, e: eng.Engine) eng.Error!void {
-        var buf: [1100]u8 = undefined;
-        const list = std.fmt.bufPrintZ(
-            &buf,
-            "(do (def out @[]) (each k (keys module/cache) (when (string/has-prefix? \"{s}/\" k) (array/push out k))) out)",
-            .{self.scripts_root},
-        ) catch return error.OutOfMemory;
-        const arr = try e.eval(list);
-        if (j.janet_checktype(arr, j.JANET_ARRAY) == 0) return error.EvalFailed;
-
+        const cache = try moduleCache(e);
         self.clearWatch();
-
-        // main.janet is not a require (the host dostrings it), so it
-        // never sits in the cache; add it by hand.
-        const main_path0 = self.allocator.dupeZ(u8, self.main_path) catch return error.OutOfMemory;
-        self.watched.append(self.allocator, .{ .path = main_path0, .mtime = 0 }) catch {
-            self.allocator.free(main_path0);
-            return error.OutOfMemory;
-        };
-
-        const n = @as(usize, @intCast(j.janet_length(arr)));
-        var i: usize = 0;
-        var oom = false;
-        while (i < n and !oom) : (i += 1) {
-            const v = j.janet_getindex(arr, @intCast(i));
-            const path_v = j.janet_unwrap_string(v);
-            const head = j.janet_string_head(path_v);
-            const owned = self.allocator.dupeZ(u8, path_v[0..@intCast(head.*.length)]) catch {
-                oom = true;
-                continue;
-            };
-            self.watched.append(self.allocator, .{ .path = owned, .mtime = 0 }) catch {
-                self.allocator.free(owned);
-                oom = true;
-            };
+        errdefer self.clearWatch();
+        try self.addWatch(self.main_path);
+        for (cache.*.data[0..@intCast(cache.*.capacity)]) |entry| {
+            if (self.modulePath(entry.key)) |path| try self.addWatch(path);
         }
-        if (oom) {
-            self.clearWatch();
-            return error.OutOfMemory;
-        }
-        // Stat once before the first comparison run: the list is
-        // baseline now, not a trigger set.
-        for (self.watched.items) |*w| w.mtime = statMtime(w.path) orelse 0;
         self.watch_built = true;
+    }
+
+    fn addWatch(self: *State, path: []const u8) eng.Error!void {
+        const owned = try self.allocator.dupeZ(u8, path);
+        errdefer self.allocator.free(owned);
+        try self.watched.append(self.allocator, .{ .path = owned, .mtime = statMtime(owned) orelse 0 });
+    }
+
+    fn modulePath(self: *const State, key: j.Janet) ?[]const u8 {
+        if (j.janet_checktype(key, j.JANET_STRING) == 0) return null;
+        const path = fbl.valueName(key).?;
+        if (path.len <= self.scripts_root.len or path[self.scripts_root.len] != '/') return null;
+        return if (std.mem.startsWith(u8, path, self.scripts_root)) path else null;
     }
 
     fn pollWatch(self: *State) void {
@@ -228,6 +206,12 @@ pub const State = struct {
         }
     }
 };
+
+fn moduleCache(e: eng.Engine) eng.Error![*c]j.JanetTable {
+    const value = fbl.resolve(e.env, "module/cache");
+    if (j.janet_checktype(value, j.JANET_TABLE) == 0) return error.EvalFailed;
+    return j.janet_unwrap_table(value);
+}
 
 fn cfunReload(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     _ = argc;

@@ -133,22 +133,20 @@ fn cfunGenMesh(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
         const c = readVecN(argv[1], 3, "gen-mesh!", "color");
         spec.color = .{ c[0], c[1], c[2] };
     }
-    const handle = st.gen(spec) catch return genFail(st, spec);
+    if (!spec.valid()) j.janet_panic("fbl.render/gen-mesh!: invalid dimensions, resolution or color");
+    const handle = st.gen(spec) catch return genFail(spec);
     return j.janet_wrap_integer(@intCast(handle));
 }
 
-fn genFail(st: *render_assets.State, spec: render_assets.GenSpec) j.Janet {
+fn genFail(spec: render_assets.GenSpec) j.Janet {
     // GenFailed covers both "no host hook" and a failed GPU build; the
     // engine side has nothing more to say. Re-raise as a Janet panic.
-    _ = st;
     var buf: [96]u8 = undefined;
     const kind = @tagName(spec.kind);
     const msg = std.fmt.bufPrintZ(&buf, "fbl.render/gen-mesh!: {s} generation failed (no host hook or GPU build failed)", .{kind}) catch
         @as([:0]const u8, "fbl.render/gen-mesh!: generation failed");
     j.janet_panic(msg.ptr);
 }
-
-var spec_buf: [32]u8 = undefined;
 
 fn genSpecOf(v: j.Janet) render_assets.GenSpec {
     const is_dict = j.janet_checktype(v, j.JANET_TABLE) != 0 or
@@ -167,9 +165,7 @@ fn genSpecOf(v: j.Janet) render_assets.GenSpec {
     else if (std.mem.eql(u8, name, "cylinder"))
         3
     else {
-        const msg = std.fmt.bufPrint(&spec_buf, "fbl.render/gen-mesh!: unknown kind :{s}", .{name}) catch
-            "fbl.render/gen-mesh!: unknown kind";
-        j.janet_panic(msg.ptr);
+        fbl.panicFmt(&msg_buf, "fbl.render/gen-mesh!: unknown kind :{s}", .{name});
     };
     spec.kind = if (std.mem.eql(u8, name, "cube"))
         .cube
@@ -189,25 +185,12 @@ fn genSpecOf(v: j.Janet) render_assets.GenSpec {
     while (li < len) : (li += 1) {
         spec.params[@intCast(li)] = numberAt(j.janet_get(size, j.janet_wrap_integer(li)), "gen-mesh!");
     }
-    // Size-like params (dims, radius) must be positive; resolution
-    // segments are free.
-    const check: usize = switch (spec.kind) {
-        .cube => 3,
-        .plane => 2,
-        else => 1,
-    };
-    for (0..check) |i| {
-        if (spec.params[i] <= 0)
-            j.janet_panic("fbl.render/gen-mesh!: spec params must be > 0");
-    }
     return spec;
 }
 
 fn numberAt(v: j.Janet, comptime fname: []const u8) f32 {
-    if (j.janet_checktype(v, j.JANET_NUMBER) == 0) {
-        fbl.panicFmt(&msg_buf, "fbl.render/{s}: spec params must be numbers", .{fname});
-    }
-    return @floatCast(j.janet_unwrap_number(v));
+    return fbl.finiteFloat(v) orelse
+        fbl.panicFmt(&msg_buf, "fbl.render/{s}: expected a finite number", .{fname});
 }
 
 fn cfunBake(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
@@ -228,19 +211,20 @@ fn cfunBake(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
         const pos = j.janet_get(item, j.janet_ckeywordv("pos"));
         if (j.janet_checktype(pos, j.JANET_NIL) == 0) _ = readVecN(pos, 3, "bake!", ":pos");
     }
-    const entries = fbl.allocator.alloc(render_assets.BakeEntry, @intCast(len)) catch
-        j.janet_panic("fbl.render/bake!: out of memory");
-    defer fbl.allocator.free(entries);
-    i = 0;
-    while (i < len) : (i += 1) {
-        const item = j.janet_get(argv[0], j.janet_wrap_integer(i));
-        const pos = j.janet_get(item, j.janet_ckeywordv("pos"));
-        entries[@intCast(i)] = .{
-            .handle = readHandle(j.janet_get(item, j.janet_ckeywordv("mesh")), "bake!"),
-            .pos = if (j.janet_checktype(pos, j.JANET_NIL) == 0) vec3Of(pos) else .{ 0, 0, 0 },
-        };
-    }
-    const handle = st.bake(entries) catch
+    const handle = bake: {
+        const entries = fbl.allocator.alloc(render_assets.BakeEntry, @intCast(len)) catch
+            j.janet_panic("fbl.render/bake!: out of memory");
+        defer fbl.allocator.free(entries);
+        for (entries, 0..) |*entry, index| {
+            const item = j.janet_get(argv[0], j.janet_wrap_integer(@intCast(index)));
+            const pos = j.janet_get(item, j.janet_ckeywordv("pos"));
+            entry.* = .{
+                .handle = readHandle(j.janet_get(item, j.janet_ckeywordv("mesh")), "bake!"),
+                .pos = if (j.janet_checktype(pos, j.JANET_NIL) == 0) vec3Of(pos) else .{ 0, 0, 0 },
+            };
+        }
+        break :bake st.bake(entries);
+    } catch
         j.janet_panic("fbl.render/bake!: bake failed (no host hook or GPU build failed)");
     return j.janet_wrap_integer(@intCast(handle));
 }
@@ -298,8 +282,8 @@ fn indexArg(v: j.Janet, what: []const u8) c_int {
         fbl.panicFmt(&msg_buf, "fbl.render/anim-frame!: :{s} must be a non-negative integer", .{what});
     }
     const n = j.janet_unwrap_number(v);
-    if (!(n >= 0 and @floor(n) == n))
-        fbl.panicFmt(&msg_buf, "fbl.render/anim-frame!: :{s} must be a non-negative integer", .{what});
+    if (!(n >= 0 and n <= std.math.maxInt(c_int) and @floor(n) == n))
+        fbl.panicFmt(&msg_buf, "fbl.render/anim-frame!: :{s} must be an integer in 0..{d}", .{ what, std.math.maxInt(c_int) });
     return @intFromFloat(n);
 }
 
@@ -481,6 +465,8 @@ test "gen-mesh! validates specs and forwards to the hook" {
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/gen-mesh! {:kind :blob :size [1 1 1]})"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/gen-mesh! {:kind :cube :size [1 1]})"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/gen-mesh! {:kind :cube :size [-1 1 1]})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/gen-mesh! {:kind :plane :size [1 1 256 256]})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/gen-mesh! {:kind :sphere :size [1 2 3]})"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/gen-mesh! {:kind :cube :size [1 1 1]} 3)"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/gen-mesh! {:kind :cube :size [1 1 1]} [1 2 3 4])"));
     // gltf-nodes of a generated handle is an empty node list.

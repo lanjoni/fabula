@@ -3,9 +3,15 @@
 # changes are overwritten. A running engine binds the real cfuns to
 # these names at boot; the surface is docs/protocol.md.
 (def configure
-  "(fbl.input/configure {:key->action {code :action} ... :button->action {...} :axis-index->action {...}})
+  "(fbl.input/configure bindings)
 
-Install the action bindings. Actions are keywords. Game codes are raw device codes (raylib key/mouse-button numbers, gamepad axis indices). Gamepad button and axis maps must be configured together or the config is rejected; one code may not bind two actions. Re-configuring replaces all previous bindings."
+Compatibility alias for fbl.input/configure!."
+  nil)
+
+(def configure!
+  "(fbl.input/configure! {:key->action {code :action} ... :button->action {...} :axis-index->action {...}})
+
+Install action bindings. Actions are keywords. Keys, mouse buttons, and gamepad axes use raylib codes. Add 256 to a raylib gamepad button code. The button and axis maps must be configured together. Re-configuring replaces the previous bindings."
   nil)
 
 (def just-pressed?

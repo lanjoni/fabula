@@ -53,8 +53,13 @@ pub const State = struct {
     }
 
     pub fn deinit(self: *State) void {
-        if (self.update_fn) |v| _ = j.janet_gcunroot(v);
+        self.clearUpdate();
         self.* = undefined;
+    }
+
+    pub fn clearUpdate(self: *State) void {
+        if (self.update_fn) |v| _ = j.janet_gcunroot(v);
+        self.update_fn = null;
     }
 
     // Called by the engine loop before the scene updates.
@@ -94,7 +99,7 @@ fn cfunSetUpdate(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     const st = registered orelse j.janet_panic("game state not initialized");
     if (j.janet_checktype(argv[0], j.JANET_FUNCTION) == 0)
         j.janet_panic("fbl.game/set-update! expects a function");
-    if (st.update_fn) |old| _ = j.janet_gcunroot(old);
+    st.clearUpdate();
     j.janet_gcroot(argv[0]);
     st.update_fn = argv[0];
     return j.janet_wrap_nil();

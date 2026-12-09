@@ -12,7 +12,7 @@
 (import fbl/render :as fbl.render)
 
 # Bindings are data configured once through the protocol.
-(fbl.input/configure
+(fbl.input/configure!
   {:key->action {87 :forward 83 :back 65 :left 68 :right 71 :toggle-grid}
    :button->action {1 :fire}
    :axis-index->action {5 :fire}})

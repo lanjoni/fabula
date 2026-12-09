@@ -1,0 +1,4 @@
+WEB_ASYNC="triangle gltf-view hello-main input-demo"
+WEB_NO_ASYNC="batch-view shadow-boxes shadowmap physics-shapes nav-agents nav-physics"
+WEB_SCRIPT_ONLY="hello-main input-demo gltf-view shadow-boxes shadowmap batch-view"
+WEB_BUNDLES="$WEB_ASYNC $WEB_NO_ASYNC"

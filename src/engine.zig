@@ -110,29 +110,62 @@ pub const Engine = struct {
     pub fn boot(opts: BootOpts) Error!Engine {
         if (c.janet_init() != 0) return error.JanetInitFailed;
         errdefer c.janet_deinit();
-        var out_phys: ?*phys_api.State = null;
-        var out_nav: ?*nav_api.State = null;
         const env = c.janet_core_env(null) orelse return error.JanetInitFailed;
-        const st = fbl.allocator.create(input.State) catch return error.OutOfMemory;
+        const st = try fbl.allocator.create(input.State);
         st.* = input.State.init(fbl.allocator);
-        const rs = fbl.allocator.create(render_stats.State) catch return error.OutOfMemory;
+        errdefer {
+            input_api.clearRegistered(st);
+            st.deinit();
+            fbl.allocator.destroy(st);
+        }
+        const rs = try fbl.allocator.create(render_stats.State);
         rs.* = .{};
-        const sc = fbl.allocator.create(scene_api.State) catch return error.OutOfMemory;
+        errdefer {
+            render_stats_api.clearRegistered(rs);
+            fbl.allocator.destroy(rs);
+        }
+        const sc = try fbl.allocator.create(scene_api.State);
         sc.* = scene_api.State.init(fbl.allocator);
-        const dq = fbl.allocator.create(draw.Queue) catch return error.OutOfMemory;
+        errdefer {
+            scene_api.clearRegistered(sc);
+            sc.deinit();
+            fbl.allocator.destroy(sc);
+        }
+        const dq = try fbl.allocator.create(draw.Queue);
         dq.* = draw.Queue.init(fbl.allocator);
-        const gm = fbl.allocator.create(game_api.State) catch return error.OutOfMemory;
+        errdefer {
+            draw_api.clearRegistered(dq);
+            dq.deinit();
+            fbl.allocator.destroy(dq);
+        }
+        const gm = try fbl.allocator.create(game_api.State);
         gm.* = game_api.State.init(fbl.allocator);
-        // Camera state: harness-published pos/target (camera cfuns).
-        const cm = fbl.allocator.create(camera_api.State) catch return error.OutOfMemory;
-        cm.* = .{};
-        // Assets before entities: new! wires mesh handles into the store.
-        const ra = fbl.allocator.create(render_assets.State) catch return error.OutOfMemory;
+        errdefer {
+            game_api.clearRegistered(gm);
+            gm.deinit();
+            fbl.allocator.destroy(gm);
+        }
+        const ra = try fbl.allocator.create(render_assets.State);
         ra.* = render_assets.State.init(fbl.allocator);
-        const en = fbl.allocator.create(ent_api.State) catch return error.OutOfMemory;
+        errdefer {
+            render_assets_api.clearRegistered(ra);
+            ra.deinit();
+            fbl.allocator.destroy(ra);
+        }
+        const en = try fbl.allocator.create(ent_api.State);
         en.* = ent_api.State.init(fbl.allocator, ra);
-        // Camera follow resolves entity poses through the store.
-        cm.ent = en;
+        errdefer {
+            ent_api.clearRegistered(en);
+            en.deinit();
+            fbl.allocator.destroy(en);
+        }
+        const cm = try fbl.allocator.create(camera_api.State);
+        cm.* = .{ .ent = en };
+        errdefer {
+            camera_api.clearRegistered(cm);
+            cm.deinit();
+            fbl.allocator.destroy(cm);
+        }
         // The fbl.<ns> stubs must be importable before the api modules
         // bind the real cfuns into them.
         try fbl.importAll(env, opts.fbl_lib);
@@ -143,36 +176,61 @@ pub const Engine = struct {
         try game_api.register(env, gm);
         try ent_api.register(env, en);
         try camera_api.register(env, cm);
-        const lg = fbl.allocator.create(light_api.State) catch return error.OutOfMemory;
+        const lg = try fbl.allocator.create(light_api.State);
         lg.* = .{ .allocator = fbl.allocator };
+        errdefer {
+            light_api.clearRegistered(lg);
+            lg.deinit();
+            fbl.allocator.destroy(lg);
+        }
         try light_api.register(env, lg);
+
+        var out_phys: ?*phys_api.State = null;
+        errdefer if (comptime features.phys) {
+            if (out_phys) |ph| {
+                phys_api.clearRegistered(ph);
+                ph.deinit();
+                fbl.allocator.destroy(ph);
+            }
+        };
         if (comptime features.phys) {
-            const ph = fbl.allocator.create(phys_api.State) catch return error.OutOfMemory;
+            const ph = try fbl.allocator.create(phys_api.State);
             ph.* = phys_api.State.init(fbl.allocator, en) catch |err| {
                 fbl.allocator.destroy(ph);
                 return err;
             };
-            try phys_api.register(env, ph);
             out_phys = ph;
-        } else {
-            out_phys = null;
+            try phys_api.register(env, ph);
         }
+
+        var out_nav: ?*nav_api.State = null;
+        errdefer if (comptime features.nav) {
+            if (out_nav) |nv| {
+                nav_api.clearRegistered(nv);
+                nv.deinit();
+                fbl.allocator.destroy(nv);
+            }
+        };
         if (comptime features.nav) {
-            const nv = fbl.allocator.create(nav_api.State) catch return error.OutOfMemory;
+            const nv = try fbl.allocator.create(nav_api.State);
             nv.* = nav_api.State.init(fbl.allocator);
             nv.seedRng();
-            try nav_api.register(env, nv);
             out_nav = nv;
-        } else {
-            out_nav = null;
+            try nav_api.register(env, nv);
         }
         try render_assets_api.register(env, ra);
         var out_reload: ?*reload.State = null;
+        errdefer if (out_reload) |rld| {
+            reload.clearRegistered(rld);
+            rld.deinit();
+            fbl.allocator.destroy(rld);
+        };
         if (opts.scripts) |root| {
-            const rld = fbl.allocator.create(reload.State) catch return error.OutOfMemory;
+            try fbl.addModulePath(env, root);
+            const rld = try fbl.allocator.create(reload.State);
             errdefer fbl.allocator.destroy(rld);
             var default_main_buf: [1024]u8 = undefined;
-            const main_path = std.fmt.bufPrint(
+            const main_path = opts.main orelse std.fmt.bufPrint(
                 &default_main_buf,
                 "{s}/main.janet",
                 .{root},
@@ -280,12 +338,17 @@ pub const Engine = struct {
         // Hot reload applies at the same boundary (a reload! from a
         // script update schedules it for the next frame; the mtime
         // watcher applies its detections here too).
-        if (self.reload) |rld| try rld.tick(self);
-        try self.game.tick(self.game.frame, dt_raw);
-        try self.scene.step(self.game.frame, dt_raw);
+        if (self.reload) |rld| {
+            last_error_len = 0;
+            try rld.tick(self);
+        }
+        const game_result = self.game.tick(self.game.frame, dt_raw);
+        const scene_result = self.scene.step(self.game.frame, dt_raw);
         if (comptime features.phys) {
             if (self.phys) |p| p.stepFrame(dt_raw);
         }
+        try game_result;
+        try scene_result;
     }
 
     pub fn shouldQuit(self: Engine) bool {
@@ -301,21 +364,20 @@ pub const Engine = struct {
         return out;
     }
 
-    // Thin main contract: hosts evaluate scripts/<main>.janet at boot.
-    // Janet's slurp reads the file so the same call works on the web
-    // build (emscripten virtual FS) and native.
     pub fn evalFile(self: Engine, path: []const u8) Error!c.Janet {
-        var buf: [1024]u8 = undefined;
-        const src = std.fmt.bufPrintZ(&buf, "(slurp \"{s}\")", .{path}) catch return error.OutOfMemory;
-        const raw = try self.eval(src);
-        // janet's slurp gives a mutable buffer; convert once.
-        const text = c.janet_to_string(raw);
+        const text = fbl.readFile(fbl.allocator, path) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.FileOpenFailed => {
+                captureEvalError(path, c.janet_cstringv("could not read script file"));
+                return error.EvalFailed;
+            },
+        };
+        defer fbl.allocator.free(text);
+        const len = std.math.cast(i32, text.len) orelse return error.OutOfMemory;
         var pbuf: [1024]u8 = undefined;
         const zpath = std.fmt.bufPrintZ(&pbuf, "{s}", .{path}) catch return error.OutOfMemory;
         var out: c.Janet = undefined;
-        if (c.janet_dostring(self.env, text, zpath.ptr, &out) != 0) {
-            // captureEvalError logs AND keeps the message: the harness
-            // draws the last reload failure on screen (hot-reload hint).
+        if (c.janet_dobytes(self.env, text.ptr, len, zpath.ptr, &out) != 0) {
             captureEvalError(path, out);
             return error.EvalFailed;
         }
@@ -374,7 +436,7 @@ test "input cfuns configure bindings and query actions" {
     const engine = try Engine.boot(.{});
     defer engine.shutdown();
     _ = try engine.eval(
-        "(fbl.input/configure {:key->action {87 :forward 71 :toggle} :button->action {1 :fire} :axis-index->action {5 :fire}})",
+        "(fbl.input/configure! {:key->action {87 :forward 71 :toggle} :button->action {1 :fire} :axis-index->action {5 :fire}})",
     );
 
     const none = try engine.eval("(tuple (fbl.input/pressed? :forward) (fbl.input/just-pressed? :forward))");
@@ -388,9 +450,20 @@ test "input cfuns configure bindings and query actions" {
     const on = try engine.eval("(tuple (fbl.input/pressed? :forward) (fbl.input/just-pressed? :forward))");
     try std.testing.expectEqual(@as(c_int, 1), c.janet_truthy(c.janet_unwrap_tuple(on)[0]));
     try std.testing.expectEqual(@as(c_int, 1), c.janet_truthy(c.janet_unwrap_tuple(on)[1]));
+
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.input/configure! {:key->action {71 :new} :button->action {1 :fire}})"));
+    try std.testing.expect(engine.input.lookup("new") == null);
+    engine.input.poll(.{ .keys = &.{87} });
+    try std.testing.expect(try engine.evalBoolean("(fbl.input/pressed? :forward)"));
+
     engine.input.endFrame();
     const after = try engine.eval("(fbl.input/just-pressed? :forward)");
     try std.testing.expectEqual(@as(c_int, 0), c.janet_truthy(after));
+    _ = try engine.eval("(fbl.input/configure @{:key->action @{71 :forward}})");
+    engine.input.poll(.{ .keys = &.{87} });
+    try std.testing.expect(!try engine.evalBoolean("(fbl.input/pressed? :forward)"));
+    engine.input.poll(.{ .keys = &.{71} });
+    try std.testing.expect(try engine.evalBoolean("(fbl.input/just-pressed? :forward)"));
 }
 
 test "render cfun returns the last published frame snapshot" {
@@ -418,10 +491,10 @@ test "render cfun returns the last published frame snapshot" {
 test "input cfuns reject invalid configs and unknown actions" {
     const engine = try Engine.boot(.{});
     defer engine.shutdown();
-    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.input/configure {:button->action {1 :fire}})"));
-    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.input/configure {:key->action {87 :fire :a 87}})"));
-    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.input/configure {:key->action {87 1}})"));
-    _ = try engine.eval("(fbl.input/configure {:key->action {87 :forward}})");
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.input/configure! {:button->action {1 :fire}})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.input/configure! {:key->action {87 :fire :a 87}})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.input/configure! {:key->action {87 1}})"));
+    _ = try engine.eval("(fbl.input/configure! {:key->action {87 :forward}})");
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.input/pressed? :missing)"));
     // Unknown module: the fbl module tree does not leak bare aliases.
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.config :bad :key->action)"));
@@ -669,8 +742,6 @@ const reload_sleep_ms = 40;
 test "reload! drops the module cache and re-registers scenes" {
     const engine = try Engine.boot(.{ .repl = false, .scripts = "assets/test/reload/scripts" });
     defer engine.shutdown();
-    // The host harness's module path insert, mirrored for the suite.
-    _ = try engine.eval("(array/insert module/paths 0 [\"assets/test/reload/scripts/:all:.janet\" :source nil])");
     _ = try engine.eval("(spit \"assets/test/reload/scripts/dep.janet\" \"(defn value [] 1)\")");
     _ = try engine.evalFile("assets/test/reload/scripts/main.janet");
     var i: usize = 0;
@@ -711,7 +782,6 @@ test "the mtime watch re-evaluates changed scripts" {
     defer engine.shutdown();
     const rld = engine.reload.?;
     rld.poll_every = 1;
-    _ = try engine.eval("(array/insert module/paths 0 [\"assets/test/reload/scripts/:all:.janet\" :source nil])");
     _ = try engine.eval("(spit \"assets/test/reload/scripts/dep.janet\" \"(defn value [] 1)\")");
     _ = try engine.evalFile("assets/test/reload/scripts/main.janet");
     // First poll builds the watch list (main + the dep module).
@@ -733,6 +803,38 @@ test "the mtime watch re-evaluates changed scripts" {
     _ = try engine.eval("(spit \"assets/test/reload/scripts/dep.janet\" \"(defn value [] 1)\")");
 }
 
+test "reload uses the configured main and treats script paths as data" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDir(std.testing.io, "game \"scripts\"/", .default_dir);
+    var root_buf: [128]u8 = undefined;
+    const root = try std.fmt.bufPrint(&root_buf, ".zig-cache/tmp/{s}/game \"scripts\"/", .{tmp.sub_path});
+    var main_buf: [128]u8 = undefined;
+    const main = try std.fmt.bufPrint(&main_buf, "{s}custom \"main\".janet", .{root});
+    const custom_main = "game \"scripts\"/custom \"main\".janet";
+    const dep = "game \"scripts\"/dep.janet";
+    const main_source = "(import dep)\n(def value (dep/value))";
+    try tmp.dir.writeFile(std.testing.io, .{
+        .sub_path = custom_main,
+        .data = main_source ++ "\n(fbl.game/set-update! (fn [_] (error \"replace this hook\")))",
+    });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = dep, .data = "(defn value [] 1)" });
+
+    const engine = try Engine.boot(.{ .repl = false, .scripts = root, .main = main });
+    defer engine.shutdown();
+    _ = try engine.evalFile(main);
+    try std.testing.expect(try engine.evalBoolean("(= value 1)"));
+
+    _ = try engine.eval("(fbl.scene/register! {:safe {}}) (fbl.scene/switch! :safe)");
+    try std.testing.expectError(error.EvalFailed, engine.runFrame(0));
+    try std.testing.expectEqual(@as(usize, 1), engine.scene.active.items.len);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = custom_main, .data = main_source });
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = dep, .data = "(defn value [] 2)" });
+    _ = try engine.eval("(fbl.game/reload!)");
+    try engine.runFrame(0);
+    try std.testing.expect(try engine.evalBoolean("(= value 2)"));
+}
+
 test "reload! without a scripts root fails as an eval error" {
     const engine = try Engine.boot(.{});
     defer engine.shutdown();
@@ -742,7 +844,6 @@ test "reload! without a scripts root fails as an eval error" {
 test "the reload failure message is sticky and heals" {
     const engine = try Engine.boot(.{ .repl = false, .scripts = "assets/test/reload/scripts" });
     defer engine.shutdown();
-    _ = try engine.eval("(array/insert module/paths 0 [\"assets/test/reload/scripts/:all:.janet\" :source nil])");
     // Keep the committed main content for the heal step.
     _ = try engine.eval("(def orig-main (slurp \"assets/test/reload/scripts/main.janet\"))");
     _ = try engine.evalFile("assets/test/reload/scripts/main.janet");

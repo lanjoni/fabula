@@ -13,7 +13,7 @@
 (import fbl/draw :as fbl.draw)
 (import fbl/camera :as fbl.camera)
 
-(fbl.input/configure
+(fbl.input/configure!
   {:key->action {263 :light-left 262 :light-right 265 :light-up 264 :light-down}})
 
 (def assets

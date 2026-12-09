@@ -21,14 +21,36 @@ pub const allocator = if (builtin.target.cpu.arch == .wasm32)
 else
     std.heap.c_allocator;
 
+pub fn resolve(env: [*c]j.JanetTable, name: [*:0]const u8) j.Janet {
+    var value = j.janet_wrap_nil();
+    _ = j.janet_resolve(env, j.janet_csymbol(name), &value);
+    return value;
+}
+
+pub fn addModulePath(env: [*c]j.JanetTable, root: []const u8) Error!void {
+    const value = resolve(env, "module/paths");
+    if (j.janet_checktype(value, j.JANET_ARRAY) == 0) return error.EvalFailed;
+    const paths = j.janet_unwrap_array(value);
+    const suffix = if (std.mem.endsWith(u8, root, "/")) ":all:.janet" else "/:all:.janet";
+    const template = try std.mem.concat(allocator, u8, &.{ root, suffix });
+    defer allocator.free(template);
+    const template_len = std.math.cast(i32, template.len) orelse return error.OutOfMemory;
+    const entry = [_]j.Janet{
+        j.janet_stringv(template.ptr, template_len),
+        j.janet_ckeywordv("source"),
+        j.janet_wrap_nil(),
+    };
+    const count: usize = @intCast(paths.*.count);
+    j.janet_array_push(paths, j.janet_wrap_nil());
+    @memmove(paths.*.data[1 .. count + 1], paths.*.data[0..count]);
+    paths.*.data[0] = j.janet_wrap_tuple(j.janet_tuple_n(&entry, entry.len));
+}
+
 pub fn importAll(env: [*c]j.JanetTable, lib: []const u8) Error!void {
     // Prepend so the engine's stubs win over any system-wide janet
     // libpath. :all: keeps the fbl/<ns> directory prefix; nil checker =
     // always try, file existence is checked by module/find itself.
-    var buf: [512]u8 = undefined;
-    const push = std.fmt.bufPrintZ(&buf, "(array/insert module/paths 0 [\"{s}/:all:.janet\" :source nil])", .{lib}) catch
-        return error.OutOfMemory;
-    _ = try doStringZ(env, push);
+    try addModulePath(env, lib);
     inline for (namespaces) |ns| try merge(env, ns);
 }
 
@@ -42,8 +64,8 @@ pub fn merge(env: [*c]j.JanetTable, comptime ns: []const u8) Error!void {
 }
 
 // The module table for fbl.<ns>: require returns the module's own env
-// table (cached by janet). cfuns bind into it: janet_def(mod, "configure",
-// ...) reaches scripts as fbl.input/configure once merged above.
+// table (cached by janet). cfuns bind into it: janet_def(mod, "configure!",
+// ...) reaches scripts as fbl.input/configure! once merged above.
 pub fn module(env: [*c]j.JanetTable, comptime ns: []const u8) Error![*c]j.JanetTable {
     const v = try doStringZ(env, "(require \"fbl/" ++ ns ++ "\")");
     if (j.janet_checktype(v, j.JANET_TABLE) == 0) {
@@ -60,6 +82,16 @@ pub fn asStruct(v: j.Janet) ?j.JanetStruct {
     if (j.janet_checktype(v, j.JANET_STRUCT) != 0)
         return j.janet_unwrap_struct(v);
     return null;
+}
+
+pub fn isMap(v: j.Janet) bool {
+    return j.janet_checktype(v, j.JANET_TABLE) != 0 or j.janet_checktype(v, j.JANET_STRUCT) != 0;
+}
+
+pub fn finiteFloat(v: j.Janet) ?f32 {
+    if (j.janet_checktype(v, j.JANET_NUMBER) == 0) return null;
+    const value: f32 = @floatCast(j.janet_unwrap_number(v));
+    return if (std.math.isFinite(value)) value else null;
 }
 
 // Keyword/symbol bytes without a leading ':' (Janet carries none
@@ -107,13 +139,11 @@ pub fn readFile(alloc: std.mem.Allocator, path: []const u8) ReadFileError![]u8 {
     const f = fopen(z.ptr, "rb") orelse return error.FileOpenFailed;
     defer _ = fclose(f);
     if (fseek(f, 0, seek_end) != 0) return error.FileOpenFailed;
-    const size: usize = @intCast(ftell(f));
-    _ = fseek(f, 0, seek_start);
-    // Bounded by the 1 KB path stack frame above; oversized hosts fail
-    // the open instead of feeding the game a truncated name.
-    const buf = alloc.alloc(u8, size) catch return error.OutOfMemory;
-    const got = fread(buf.ptr, 1, size, f);
-    if (got != size) return error.FileOpenFailed;
+    const size = std.math.cast(usize, ftell(f)) orelse return error.FileOpenFailed;
+    if (fseek(f, 0, seek_start) != 0) return error.FileOpenFailed;
+    const buf = try alloc.alloc(u8, size);
+    errdefer alloc.free(buf);
+    if (fread(buf.ptr, 1, size, f) != size) return error.FileOpenFailed;
     return buf;
 }
 
@@ -136,7 +166,7 @@ pub fn logError(what: []const u8, out: j.Janet) void {
     const s = j.janet_to_string(out);
     const head = j.janet_string_head(s);
     var buf: [2048]u8 = undefined;
-    const line = std.fmt.bufPrintZ(&buf, "fabula: {s}: {s}", .{ what, s[0..@intCast(head.*.length)] }) catch
+    const line = std.fmt.bufPrintZ(&buf, "fabula: {s}: {s}\n", .{ what, s[0..@intCast(head.*.length)] }) catch
         return;
     _ = fputs(line.ptr, stderr);
 }

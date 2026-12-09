@@ -139,6 +139,7 @@ extern fn rlClearScreenBuffers() void;
 extern fn rlViewport(x: c_int, y: c_int, w: c_int, h: c_int) void;
 extern fn rlEnableDepthTest() void;
 extern fn rlLoadFramebuffer() c_uint;
+extern fn rlGetShaderIdDefault() c_uint;
 extern fn rlFramebufferAttach(id: c_uint, tex_id: c_uint, attach_type: c_int, tex_type: c_int, mip: c_int) void;
 extern fn rlFramebufferComplete(id: c_uint) bool;
 extern fn rlUnloadFramebuffer(id: c_uint) void;
@@ -208,14 +209,16 @@ pub const Pass = struct {
     pub fn init(settings: Settings) Error!Pass {
         const fbo = rlLoadFramebuffer();
         if (fbo == 0) return error.FboFailed;
+        errdefer rlUnloadFramebuffer(fbo);
         const depth_tex = loadDepthTexture(settings.size);
+        if (depth_tex == 0) return error.FboFailed;
         rlFramebufferAttach(fbo, depth_tex, attach_depth, attach_tex2d, 0);
         if (!rlFramebufferComplete(fbo)) return error.FboIncomplete;
         const shader: rl.Shader = if (es2)
             rl.LoadShaderFromMemory(vs_es2.ptr, fs_es2.ptr)
         else
             rl.LoadShaderFromMemory(vs_gl33.ptr, fs_gl33.ptr);
-        if (shader.id == 0) return error.FboFailed;
+        if (shader.id == 0 or shader.id == rlGetShaderIdDefault()) return error.FboFailed;
         rl.SetShaderValue(shader, rl.GetShaderLocation(shader, "alphaCutoff"), &settings.alpha_cutoff, rl.SHADER_UNIFORM_FLOAT);
         return .{
             .fbo = fbo,

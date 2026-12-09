@@ -11,11 +11,7 @@ const std = @import("std");
 // button and axis maps are required together or the config is invalid.
 
 pub const Action = u16;
-
-const ActionDef = struct {
-    name: []const u8,
-    internal_id: Action,
-};
+pub const gamepad_button_base: u32 = 256;
 
 pub const KeyBind = struct { key: u32, action: Action };
 pub const ButtonBind = struct { button: u32, action: Action };
@@ -55,7 +51,7 @@ pub const Config = struct {
 pub const State = struct {
     allocator: std.mem.Allocator,
 
-    names: std.StringHashMapUnmanaged(Action) = .empty,
+    names: std.StringArrayHashMapUnmanaged(void) = .empty,
     key_to_action: std.AutoHashMapUnmanaged(u32, Action) = .empty,
     button_to_action: std.AutoHashMapUnmanaged(u32, Action) = .empty,
     axis_to_action: std.AutoHashMapUnmanaged(u32, Action) = .empty,
@@ -70,8 +66,7 @@ pub const State = struct {
     }
 
     pub fn deinit(self: *State) void {
-        var it = self.names.iterator();
-        while (it.next()) |kv| self.allocator.free(kv.key_ptr.*);
+        for (self.names.keys()) |name| self.allocator.free(name);
         self.names.deinit(self.allocator);
         self.key_to_action.deinit(self.allocator);
         self.button_to_action.deinit(self.allocator);
@@ -86,20 +81,25 @@ pub const State = struct {
     // copied: Janet keywords/symbols are GC-managed and may move or be
     // collected, so the map must own its keys.
     pub fn action(self: *State, name: []const u8) std.mem.Allocator.Error!Action {
-        if (self.names.get(name)) |a| return a;
+        if (self.lookup(name)) |a| return a;
+        const id = std.math.cast(Action, self.names.count()) orelse return error.OutOfMemory;
         const owned = try self.allocator.dupe(u8, normalize(name));
         errdefer self.allocator.free(owned);
-        const a: Action = @intCast(self.names.count());
-        try self.names.put(self.allocator, owned, a);
-        return a;
+        try self.names.put(self.allocator, owned, {});
+        return id;
     }
 
     pub fn lookup(self: *const State, name: []const u8) ?Action {
-        return self.names.get(name);
+        const id = self.names.getIndex(normalize(name)) orelse return null;
+        return @intCast(id);
     }
 
-    // Drops key/button/axis bindings; action names stay interned so ids
-    // referenced by a re-configure keep their meaning.
+    pub fn truncateActions(self: *State, count: usize) void {
+        while (self.names.count() > count) {
+            self.allocator.free(self.names.pop().?.key);
+        }
+    }
+
     pub fn resetBindings(self: *State) void {
         self.key_to_action.clearRetainingCapacity();
         self.button_to_action.clearRetainingCapacity();
@@ -107,36 +107,43 @@ pub const State = struct {
     }
 
     pub fn bind(self: *State, config: *const Config) Config.Error!void {
-        try config.validate();
-        for (config.keys) |b| _ = try self.key_to_action.put(self.allocator, b.key, b.action);
-        for (config.buttons) |b| _ = try self.button_to_action.put(self.allocator, b.button, b.action);
-        for (config.axes) |b| _ = try self.axis_to_action.put(self.allocator, b.axis, b.action);
+        try self.applyBindings(config, false);
+    }
 
-        // State arrays sized to the max known action id.
-        var max: usize = 0;
-        var it = self.names.iterator();
-        while (it.next()) |kv| {
-            max = @max(max, @as(usize, kv.value_ptr.*));
-        }
-        try self.resizeState(max + 1);
+    pub fn replaceBindings(self: *State, config: *const Config) Config.Error!void {
+        try self.applyBindings(config, true);
+    }
+
+    fn applyBindings(self: *State, config: *const Config, replace: bool) Config.Error!void {
+        try config.validate();
+        try self.key_to_action.ensureUnusedCapacity(self.allocator, @intCast(config.keys.len));
+        try self.button_to_action.ensureUnusedCapacity(self.allocator, @intCast(config.buttons.len));
+        try self.axis_to_action.ensureUnusedCapacity(self.allocator, @intCast(config.axes.len));
+        try self.resizeState(self.names.count());
+        if (replace) self.resetBindings();
+        for (config.keys) |b| self.key_to_action.putAssumeCapacity(b.key, b.action);
+        for (config.buttons) |b| self.button_to_action.putAssumeCapacity(b.button, b.action);
+        for (config.axes) |b| self.axis_to_action.putAssumeCapacity(b.axis, b.action);
     }
 
     fn resizeState(self: *State, n: usize) std.mem.Allocator.Error!void {
         if (self.held_flags.len >= n) return;
-        const old_held = self.held_flags;
-        const old_just = self.just_pressed;
-        self.held_flags = try self.allocator.alloc(bool, n);
-        self.desired = try self.allocator.alloc(bool, n);
-        self.just_pressed = try self.allocator.alloc(bool, n);
-        @memset(self.desired, false);
-        @memset(self.held_flags, false);
-        @memset(self.just_pressed, false);
-        const copy = @min(old_held.len, n);
-        @memcpy(self.held_flags[0..copy], old_held[0..copy]);
-        @memcpy(self.just_pressed[0..copy], old_just[0..copy]);
-        _ = &copy;
-        if (old_held.len > 0) self.allocator.free(old_held);
-        if (old_just.len > 0) self.allocator.free(old_just);
+        const held_flags = try self.allocator.alloc(bool, n);
+        errdefer self.allocator.free(held_flags);
+        const desired = try self.allocator.alloc(bool, n);
+        errdefer self.allocator.free(desired);
+        const just_pressed = try self.allocator.alloc(bool, n);
+        const old_len = self.held_flags.len;
+        @memcpy(held_flags[0..old_len], self.held_flags);
+        @memcpy(just_pressed[0..old_len], self.just_pressed);
+        @memset(held_flags[old_len..], false);
+        @memset(just_pressed[old_len..], false);
+        self.allocator.free(self.held_flags);
+        self.allocator.free(self.desired);
+        self.allocator.free(self.just_pressed);
+        self.held_flags = held_flags;
+        self.desired = desired;
+        self.just_pressed = just_pressed;
     }
 
     // Update action state from one frame of raw device state.
@@ -175,12 +182,6 @@ pub const State = struct {
             if (c == code) return true;
         }
         return false;
-    }
-
-    fn setAction(self: *State, a: Action, now_held: bool) void {
-        const was_held = self.held_flags[a];
-        self.held_flags[a] = now_held;
-        if (now_held and !was_held) self.just_pressed[a] = true;
     }
 
     // Action names exclude the leading ':' of Janet keywords.

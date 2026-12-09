@@ -5,7 +5,7 @@
 (def bake!
   "(fbl.nav/bake! meshes opts)
 
-Bake a navmesh, replacing the previous one (a rebake swaps it). meshes is an array of {:verts [...] :tris [...]} soup tables (flat x y z triangles, winding facing up); opts: :radius (agent radius, drives the cell size; default 0.4). Mesh handles from fbl.render/load-gltf are not supported as bake input yet; pass soup tables {:verts :tris}. A failed bake throws with Recast's log."
+Bake a navmesh, replacing the previous one (a rebake swaps it). Pass one soup table or a sequence of {:verts [...] :tris [...]} tables. Use flat x y z coordinates and local triangle indices with upward winding. opts: :radius sets the agent radius (default 0.4). A failed bake keeps the current navmesh."
   nil)
 
 (def find-path

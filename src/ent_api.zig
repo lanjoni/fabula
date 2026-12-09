@@ -176,34 +176,39 @@ fn cfunNew(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     j.janet_fixarity(argc, 2);
     const st = state();
     const origin = originOf(argv[0]);
-    const e = st.store.spawnNamed(origin) catch
-        j.janet_panic("fbl.ent/new!: out of memory");
-
     const props = argv[1];
-    const bag = copyBag(props);
+    if (!fbl.isMap(props)) j.janet_panic("fbl.ent/new!: props must be a table or struct");
 
-    // Transform seeds from the engine-managed keys.
-    const t = st.store.transform(e).?;
-    if (hasKey(props, "pos")) t.pos = readVecN(j.janet_get(props, j.janet_ckeywordv("pos")), 3, "new!", "pos");
-    if (hasKey(props, "rot")) t.rot = readVecN(j.janet_get(props, j.janet_ckeywordv("rot")), 4, "new!", "rot");
-    if (hasKey(props, "scale")) t.scale = readVecN(j.janet_get(props, j.janet_ckeywordv("scale")), 3, "new!", "scale");
+    var transform: ecs.Transform = .{};
+    if (hasKey(props, "pos")) transform.pos = readVecN(j.janet_get(props, j.janet_ckeywordv("pos")), 3, "new!", "pos");
+    if (hasKey(props, "rot")) transform.rot = readVecN(j.janet_get(props, j.janet_ckeywordv("rot")), 4, "new!", "rot");
+    if (hasKey(props, "scale")) transform.scale = readVecN(j.janet_get(props, j.janet_ckeywordv("scale")), 3, "new!", "scale");
 
-    if (hasKey(props, "mesh")) {
-        const mesh = j.janet_get(props, j.janet_ckeywordv("mesh"));
-        if (j.janet_checktype(mesh, j.JANET_NUMBER) == 0)
-            j.janet_panic("fbl.ent/new!: :mesh must be a mesh handle (fbl.render/load-gltf)");
-        const n = j.janet_unwrap_number(mesh);
-        if (!(n >= 1 and @floor(n) == n and n <= std.math.maxInt(u32))) {
-            j.janet_panic("fbl.ent/new!: unknown mesh handle");
-        }
-        const handle: u32 = @intFromFloat(n);
-        if (!st.assets.exists(handle)) j.janet_panic("fbl.ent/new!: unknown mesh handle");
-        st.assets.retain(handle);
-        st.meshes.put(st.allocator, e.id(), handle) catch j.janet_panic("fbl.ent/new!: out of memory");
+    const mesh = j.janet_get(props, j.janet_ckeywordv("mesh"));
+    const handle: ?u32 = if (j.janet_checktype(mesh, j.JANET_NIL) != 0) null else meshHandle(st, mesh);
+    st.data.ensureUnusedCapacity(st.allocator, 1) catch j.janet_panic("fbl.ent/new!: out of memory");
+    if (handle != null) {
+        st.meshes.ensureUnusedCapacity(st.allocator, 1) catch j.janet_panic("fbl.ent/new!: out of memory");
     }
-
-    st.data.put(st.allocator, e.id(), bag) catch j.janet_panic("fbl.ent/new!: out of memory");
+    const e = st.store.spawnNamed(origin) catch j.janet_panic("fbl.ent/new!: out of memory");
+    st.store.transform(e).?.* = transform;
+    st.data.putAssumeCapacityNoClobber(e.id(), copyBag(props));
+    if (handle) |id| {
+        st.assets.retain(id);
+        st.meshes.putAssumeCapacityNoClobber(e.id(), id);
+    }
     return j.janet_wrap_integer(@intCast(e.id()));
+}
+
+fn meshHandle(st: *State, mesh: j.Janet) u32 {
+    if (j.janet_checktype(mesh, j.JANET_NUMBER) == 0)
+        j.janet_panic("fbl.ent/new!: :mesh must be a mesh handle (fbl.render/load-gltf)");
+    const n = j.janet_unwrap_number(mesh);
+    if (!(n >= 1 and @floor(n) == n and n <= std.math.maxInt(u32)))
+        j.janet_panic("fbl.ent/new!: unknown mesh handle");
+    const handle: u32 = @intFromFloat(n);
+    if (!st.assets.exists(handle)) j.janet_panic("fbl.ent/new!: unknown mesh handle");
+    return handle;
 }
 
 fn cfunDestroy(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
@@ -219,12 +224,16 @@ fn cfunRemoveByOrigin(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     j.janet_fixarity(argc, 1);
     const st = state();
     const origin = originOf(argv[0]);
-    const o = st.store.intern(origin) catch j.janet_panic("fbl.ent/new!: out of memory");
+    const o = st.store.origin_names.get(origin) orelse return j.janet_wrap_integer(0);
     var removed: usize = 0;
-    for (st.store.entries.items) |entry| {
+    var index: usize = 0;
+    while (index < st.store.entries.items.len) {
+        const entry = st.store.entries.items[index];
         if (entry.origin == o) {
-            removed += 1;
             st.teardown(entry.id);
+            removed += 1;
+        } else {
+            index += 1;
         }
     }
     return j.janet_wrap_integer(@intCast(removed));
@@ -310,6 +319,9 @@ test "ent cfuns: spawn, data bag, transforms, teardown" {
     // Errors: bad origin, unknown ids, bad vector shapes.
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/new!)"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/new! 7 {})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/new! :invalid {:pos [1 2]})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/new! :invalid {:mesh 999})"));
+    try std.testing.expect(try engine.evalBoolean("(= 0 (fbl.ent/remove-by-origin! :invalid))"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/get-pos 42)"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/set-pos! 1 [0 0])"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/set-rot! 1 [1 2 3])"));

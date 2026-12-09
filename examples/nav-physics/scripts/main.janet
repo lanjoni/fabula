@@ -27,7 +27,7 @@
 (import fbl/render :as fbl.render)
 (import fbl/game :as fbl.game)
 
-(fbl.input/configure
+(fbl.input/configure!
   {:key->action {}
    :button->action {0 :send}
    :axis-index->action {6 :send}})  # left trigger: gamepads send agents too

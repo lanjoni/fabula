@@ -6,7 +6,7 @@ const std = @import("std");
 // and on registered ones; missing and cyclic deps are rejected. Pure
 // module: the Janet marshaling lives in scene_api.zig.
 
-pub const Error = error{ MissingDependency, CyclicDependency, OutOfMemory };
+pub const Error = error{ DuplicateScene, MissingDependency, CyclicDependency, OutOfMemory };
 
 pub const Entry = struct {
     name: []const u8,
@@ -14,17 +14,26 @@ pub const Entry = struct {
 };
 
 pub fn validate(allocator: std.mem.Allocator, entries: []const Entry) Error!void {
+    var indices: std.StringHashMapUnmanaged(usize) = .empty;
+    defer indices.deinit(allocator);
+    for (entries, 0..) |entry, i| {
+        const slot = try indices.getOrPut(allocator, entry.name);
+        if (slot.found_existing) return error.DuplicateScene;
+        slot.value_ptr.* = i;
+    }
+
     const marks = try allocator.alloc(Mark, entries.len);
     defer allocator.free(marks);
     @memset(marks, .unvisited);
 
-    for (0..entries.len) |i| try visit(entries, marks, i);
+    for (0..entries.len) |i| try visit(entries, &indices, marks, i);
 }
 
 const Mark = enum { unvisited, visiting, done };
 
 fn visit(
     entries: []const Entry,
+    indices: *const std.StringHashMapUnmanaged(usize),
     marks: []Mark,
     i: usize,
 ) Error!void {
@@ -35,17 +44,10 @@ fn visit(
     }
     marks[i] = .visiting;
     for (entries[i].deps) |dep| {
-        const j = indexOf(entries, dep) orelse return Error.MissingDependency;
-        try visit(entries, marks, j);
+        const j = indices.get(dep) orelse return error.MissingDependency;
+        try visit(entries, indices, marks, j);
     }
     marks[i] = .done;
-}
-
-fn indexOf(entries: []const Entry, name: []const u8) ?usize {
-    for (entries, 0..) |e, i| {
-        if (std.mem.eql(u8, e.name, name)) return i;
-    }
-    return null;
 }
 
 test "validate accepts independent and chained entries" {

@@ -147,9 +147,8 @@ the game (docs/protocol.md game/):
   except after a cache drop; make each behavior a named defn instead).
 - A broken edit fails the reload with the error logged and a sticky
   red `hot-reload failed: <message>` line on the window (the harness
-  draws it until the next successful reload clears it); the game
-  keeps running on the old definitions. Fixing the file reloads
-  cleanly.
+  draws it until the next successful reload clears it). The window
+  keeps running. Fixing the file reloads the scenes.
 - The watcher is dev-bundle tooling: game-release native builds
   (`-Dnetrepl=false`) carry neither the netrepl server nor the
   watcher; web dev bundles carry the poller (below). The
@@ -162,9 +161,10 @@ watcher applies it within about half a second; over the wire call
 `(fbl.game/reload!)` instead. Tune the reloaded behavior with
 var/set or `(setdyn ...)` values from the client.
 
-Workflow (web): serve the repo root (`python3 -m http.server 8000`)
-and open `/zig-out/web/<bundle>.html`; the page polls the served
-script files every second and mirrors any save into its virtual FS,
-where the same watcher reloads it — save a script, the running wasm
-re-evaluates it. Every applied reload logs `fabula: hot reload
-applied`; a changed source logs `fabula: hot reload source changed:<path>`.
+Workflow (web): run `npx http-server zig-out/web -g` and open
+`/<bundle>.html`. The page polls the served script files every second
+and mirrors saves into its virtual FS for the watcher to reload.
+Rebuild the bundle after adding new script files so the poller can
+include them.
+The console logs `fabula: hot reload source changed: <path>` when
+it sees a save and `fabula: hot reload applied` after a successful reload.

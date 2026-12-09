@@ -46,7 +46,8 @@ so a future renderer swap stays contained.
 
 ## Platforms
 
-- Native: Linux (primary), Windows, macOS (raylib platform backends).
+- Native: Linux with glibc and X11. Windows and macOS need platform
+  build wiring and verification.
 - Web: wasm32 (zig objects + emsdk link, `scripts/wasm`). Single-threaded
   Jolt. Assets bundled via Emscripten file system. COOP/COEP only if
   SharedArrayBuffer/threads ever adopted. Web renderer is WebGL2
@@ -151,9 +152,10 @@ materials) explicitly, never relying on the GC.
 
 - Janet is compiled into the binary (amalgamated `janet.c`).
 - The engine boots a Janet environment with the protocol cfuns registered.
-- A netrepl server starts with the engine (TCP on native, WebSocket bridge
-  on web). Line protocol, netcat-friendly (`= result` / `E error`).
-  Dev tooling with a build-time switch: game releases compile with
+- Native dev builds start a TCP netrepl server. It supports the spork
+  netrepl protocol and a line protocol (`= result` / `E error`).
+  Web dev bundles use [script hot reload](scripting.md#hot-reload).
+  Game releases compile with
   `-Dnetrepl=false` and ship zero server code (the Phase 6 game template
   defaults to that). Live evaluation against a running game is a core
   feature of the dev loop.

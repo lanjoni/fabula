@@ -119,6 +119,9 @@ Game code queries actions, never raw keys:
 - `(fbl.input/configure! {:key->action ... :button->action ...
   :axis-index->action ...})` — gamepad keys optional, but both gamepad
   maps required together or neither; invalid config throws
+  (`fbl.input/configure` remains a compatibility alias)
+- `:button->action` uses raylib mouse button codes as-is and gamepad
+  button codes plus 256. For example, gamepad button 7 uses code 263.
 - `(fbl.input/pressed? action)`, `(fbl.input/just-pressed? action)`
 - `just-pressed?` flags clear at end of frame after update callbacks
 
@@ -161,11 +164,11 @@ steps characters — scripts only set velocities:
 
 ## fbl.nav/ — pathfinding (Recast/Detour)
 
-- `(fbl.nav/bake! meshes opts)` — high-level: `meshes` is an array of
-  mesh handles (level geometry) or an explicit soup table
-  `{:verts [...] :tris [...]}`; opts: `:radius` (agent radius, drives
-  cell size). A rebake replaces the active navmesh. Soup winding must
-  face up.
+- `(fbl.nav/bake! meshes opts)` — pass one soup table
+  `{:verts [...] :tris [...]}` or a sequence of soup tables. Triangle
+  indices refer to vertices in the same table. Soup winding must
+  face up. The agent `:radius` option drives the cell size. A successful
+  bake replaces the active navmesh.
 - `(fbl.nav/find-path from to)` -> array of `[x y z]` waypoints or nil;
   unreachable goals yield a partial path when one exists
 - `(fbl.nav/random-point)` -> `[x y z]` on the navmesh or nil (kept
@@ -178,7 +181,9 @@ steps characters — scripts only set velocities:
   - `(fbl.render/gltf-nodes handle)` -> node tables
     `{:name :extras :pos :rot :scale}` — names + custom properties as
     data for the feles-tales-style adapter pattern (glb scene ->
-    entities). The full level/ mapping lands with Phase 5.
+    entities). Transforms are local to each node. A node matrix is
+    decomposed into local translation, rotation and scale. The full
+    level/ mapping lands with Phase 5.
   - `(fbl.render/anim-count handle)` -> n — skinned animations on the
     asset (0 when none); `(fbl.render/anim-frame! handle anim frame)`
     — apply a pose per frame; `frame` is a script-owned counting value
@@ -187,8 +192,11 @@ steps characters — scripts only set velocities:
   - `(fbl.render/gen-mesh! spec color?)` -> mesh handle — a primitive
     mesh from a spec map (`{:kind :cube :size [w h d]}`, `{:kind
     :plane :size [w len res-x res-z]}`, `{:kind :sphere :size [radius
-    rings slices]}`, `{:kind :cylinder :size [radius height slices]}`);
-    optional `color` is the material albedo tint, floats
+    rings slices]}`, `{:kind :cylinder :size [radius height slices]}`).
+    Resolutions are whole numbers. Plane resolution starts at one.
+    Sphere and cylinder resolutions start at three. Tessellation
+    must fit in the renderer's 16-bit vertex index space.
+    The optional `color` is the material albedo tint, floats
     0-1 (default white). The handle is the same type load-gltf
     returns: attachable to `:mesh` entities, lit, shadow-casting.
     Agent fill flagged for veto (replaces the cube-GLB stopgaps the
@@ -286,7 +294,8 @@ from `:update`/`:create` freely). Colors are `[r g b]` 0–255 tuples or
   from Janet's module cache, active scenes run :destroy and the
   registration graph clears, then the engine-loaded main
   re-evaluates in the same env (re-definitions replace; the fresh
-  register! rebinds the new closures). Entities come back through
+  register! rebinds the new closures). The main script must install
+  its game update hook again after reload. Entities come back through
   the re-created scenes. Top-level defs from other sources, dyn
   bindings and engine states survive — agent fill flagged for veto,
   amended right along with the code
