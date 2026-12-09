@@ -87,12 +87,13 @@ pub const State = struct {
                 break;
             }
             for (self.world.characters.items) |character| character.update(dt);
-            // Jolt's update only fails on invalid step settings; a
-            // failure here keeps the loop alive (scripts never crash
-            // the engine) at the cost of one unstepped tick.
-            self.world.step(dt) catch {
+            self.world.step(dt) catch |err| {
+                var buf: [128]u8 = undefined;
+                const msg = std.fmt.bufPrintZ(&buf, "fabula: physics step: {s}\n", .{@errorName(err)}) catch
+                    "fabula: physics step failed\n";
+                fbl.logLine(msg);
                 self.accumulator = 0;
-                return;
+                break;
             };
             self.accumulator -= self.fixed_dt;
         }
@@ -109,9 +110,8 @@ var msg_buf: [256]u8 = undefined;
 
 fn numberAt(v: j.Janet, i: i32, comptime fname: []const u8, what: []const u8) f32 {
     const item = j.janet_get(v, j.janet_wrap_integer(i));
-    if (j.janet_checktype(item, j.JANET_NUMBER) == 0)
-        fbl.panicFmt(&msg_buf, "fbl.phys/{s}: {s} entries must be numbers", .{ fname, what });
-    return @floatCast(j.janet_unwrap_number(item));
+    return fbl.finiteFloat(item) orelse
+        fbl.panicFmt(&msg_buf, "fbl.phys/{s}: {s} entries must be finite numbers", .{ fname, what });
 }
 
 fn readVecN(v: j.Janet, comptime n: usize, comptime fname: []const u8, comptime what: []const u8) [n]f32 {
@@ -161,9 +161,8 @@ fn hasKey(v: j.Janet, name: [*:0]const u8) bool {
 fn numOpt(v: j.Janet, name: [*:0]const u8, default: f32) f32 {
     if (!hasKey(v, name)) return default;
     const n = j.janet_get(v, j.janet_ckeywordv(name));
-    if (j.janet_checktype(n, j.JANET_NUMBER) == 0)
-        fbl.panicFmt(&msg_buf, "fbl.phys: :{s} must be a number", .{name});
-    return @floatCast(j.janet_unwrap_number(n));
+    return fbl.finiteFloat(n) orelse
+        fbl.panicFmt(&msg_buf, "fbl.phys: :{s} must be a finite number", .{name});
 }
 
 fn shapeOf(v: j.Janet, comptime fname: []const u8) physics.Shape {

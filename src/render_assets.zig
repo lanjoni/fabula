@@ -45,6 +45,30 @@ pub const GenSpec = struct {
     kind: GenKind,
     params: [4]f32 = .{ 0, 0, 0, 0 },
     color: [3]f32 = .{ 1, 1, 1 },
+
+    pub fn valid(self: GenSpec) bool {
+        for (self.color) |value| if (!std.math.isFinite(value)) return false;
+        const dimensions: usize = switch (self.kind) {
+            .cube => 3,
+            .plane, .cylinder => 2,
+            .sphere => 1,
+        };
+        for (self.params[0..dimensions]) |value| {
+            if (!std.math.isFinite(value) or value <= 0) return false;
+        }
+        const count: usize = switch (self.kind) {
+            .cube => return true,
+            .plane, .sphere => 2,
+            .cylinder => 1,
+        };
+        const min_segments: f32 = if (self.kind == .plane) 1 else 3;
+        const rows = self.params[dimensions];
+        const cols: f32 = if (count == 2) self.params[dimensions + 1] else 10;
+        for ([_]f32{ rows, cols }) |value| {
+            if (!(value >= min_segments and value <= std.math.maxInt(u16) and @floor(value) == value)) return false;
+        }
+        return (@as(f64, rows) + 1) * (@as(f64, cols) + 1) <= @as(f64, 65536);
+    }
 };
 
 pub const GenHooks = struct {
@@ -149,6 +173,7 @@ pub const State = struct {
     // and uploads the GPU side under the allocated handle.
     pub fn gen(self: *State, spec: GenSpec) LoadError!u32 {
         const hooks = self.gen_hooks orelse return error.GenFailed;
+        if (!spec.valid()) return error.GenFailed;
         const handle = self.admit(&.{}) orelse return error.OutOfMemory;
         if (!hooks.gen(hooks.ctx, handle, spec)) {
             self.drop(handle);

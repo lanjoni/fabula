@@ -69,17 +69,20 @@ pub const Store = struct {
     pub fn intern(self: *Store, name: []const u8) std.mem.Allocator.Error!Origin {
         if (self.origin_names.get(name)) |o| return o;
         const owned = try self.allocator.dupe(u8, name);
+        errdefer self.allocator.free(owned);
         const o: Origin = @enumFromInt(self.next_origin);
-        self.next_origin += 1;
         try self.origin_names.put(self.allocator, owned, o);
+        self.next_origin += 1;
         return o;
     }
 
     pub fn spawn(self: *Store, origin: Origin) std.mem.Allocator.Error!Entity {
+        try self.index.ensureUnusedCapacity(self.allocator, 1);
+        try self.entries.ensureUnusedCapacity(self.allocator, 1);
         const e: Entity = @enumFromInt(self.next_id);
+        self.index.putAssumeCapacityNoClobber(e.id(), @intCast(self.entries.items.len));
+        self.entries.appendAssumeCapacity(.{ .id = e, .origin = origin, .transform = .{} });
         self.next_id += 1;
-        try self.index.put(self.allocator, e.id(), @intCast(self.entries.items.len));
-        try self.entries.append(self.allocator, .{ .id = e, .origin = origin, .transform = .{} });
         return e;
     }
 
@@ -96,7 +99,7 @@ pub const Store = struct {
         const last = self.entries.items.len - 1;
         const moved = self.entries.items[last];
         self.entries.items[i] = moved;
-        self.index.put(self.allocator, moved.id.id(), i) catch {};
+        self.index.getPtr(moved.id.id()).?.* = i;
         _ = self.index.remove(e.id());
         self.entries.items.len = last;
         return true;

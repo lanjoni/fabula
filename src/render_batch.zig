@@ -165,6 +165,7 @@ pub fn batch(
     }
 
     var cur: Buffers = .{};
+    defer cur.deinit(allocator);
     var cur_sources: usize = 0;
     var i: usize = 0;
     while (i < sorted.len) {
@@ -174,16 +175,15 @@ pub fn batch(
         while (i < sorted.len and sorted[i].material == mat) {
             const m = sorted[i];
             if (m.mesh.vertices == null or m.mesh.texcoords == null or m.mesh.normals == null) {
-                cur.deinit(allocator);
                 return Error.MeshWithoutRequiredBuffers;
             }
             const v: usize = @intCast(m.mesh.vertexCount);
             if (v > max_vertices) {
-                cur.deinit(allocator);
                 return Error.IndexOverflow;
             }
             if (vbase + v > max_vertices) {
                 try cur.flush(allocator, &out, cur_sources);
+                cur_sources = 0;
                 vbase = 0;
             }
             try cur.vertices.ensureUnusedCapacity(allocator, v * 3);
@@ -202,7 +202,6 @@ pub fn batch(
                 try cur.indices.ensureUnusedCapacity(allocator, ic);
                 for (m.mesh.indices[0..ic]) |idx| {
                     if (@as(usize, idx) >= v) {
-                        cur.deinit(allocator);
                         return Error.IndexOverflow;
                     }
                     cur.indices.appendAssumeCapacity(@intCast(vbase + @as(usize, idx)));
@@ -222,7 +221,6 @@ pub fn batch(
         try cur.flush(allocator, &out, cur_sources);
         cur_sources = 0;
     }
-    defer cur.deinit(allocator);
     return try out.toOwnedSlice(allocator);
 }
 

@@ -1,4 +1,5 @@
 const std = @import("std");
+const rm = @import("raymath");
 
 // Minimal glTF scene-graph reader for fbl.render/gltf-nodes (protocol.md
 // render/). raylib's LoadModel flattens the node hierarchy into merged
@@ -62,7 +63,7 @@ pub fn parse(child: std.mem.Allocator, bytes: []const u8) Error!Doc {
         arena.deinit();
         child.destroy(arena);
     }
-    const json_bytes_raw = glbJsonChunk(bytes) orelse bytes;
+    const json_bytes_raw = (try glbJsonChunk(bytes)) orelse bytes;
     // All plain slices point into the PARSED buffer; dupe the input
     // into the arena so the doc owns every byte and outlives the file
     // read.
@@ -94,6 +95,10 @@ pub fn parse(child: std.mem.Allocator, bytes: []const u8) Error!Doc {
             .scale = vec3Of(member(obj, "scale")),
             .extras = member(obj, "extras"),
         };
+        if (member(obj, "matrix")) |matrix| {
+            const values = vecOf(16, matrix) orelse return error.ParseFailed;
+            try readMatrix(&nodes[i], values);
+        }
     }
     return .{ .arena = arena, .nodes = nodes };
 }
@@ -101,16 +106,56 @@ pub fn parse(child: std.mem.Allocator, bytes: []const u8) Error!Doc {
 // GLB binary container: magic "glTF", version, total length, then the
 // JSON chunk header (length + "JSON"). Returns the JSON bytes or null
 // when the input is a plain JSON document.
-fn glbJsonChunk(bytes: []const u8) ?[]const u8 {
-    if (bytes.len < 20) return null;
-    if (!std.mem.eql(u8, bytes[0..4], "glTF")) return null;
-    const version = std.mem.readInt(u32, bytes[4..8], .little);
-    if (version != 1 and version != 2) return null;
-    const chunk_len = std.mem.readInt(u32, bytes[12..16], .little);
-    if (!std.mem.eql(u8, bytes[16..20], "JSON")) return null;
-    const start = 20;
-    const end = start + @min(chunk_len, bytes.len - start);
-    return bytes[start..end];
+fn glbJsonChunk(bytes: []const u8) Error!?[]const u8 {
+    if (!std.mem.startsWith(u8, bytes, "glTF")) return null;
+    if (bytes.len < 20 or std.mem.readInt(u32, bytes[4..8], .little) != 2)
+        return error.ParseFailed;
+    if (std.mem.readInt(u32, bytes[8..12], .little) != bytes.len or
+        !std.mem.eql(u8, bytes[16..20], "JSON")) return error.ParseFailed;
+    const json_len = std.mem.readInt(u32, bytes[12..16], .little);
+    var offset: usize = 12;
+    while (offset < bytes.len) {
+        if (bytes.len - offset < 8) return error.ParseFailed;
+        const length = std.mem.readInt(u32, bytes[offset..][0..4], .little);
+        offset += 8;
+        if (length % 4 != 0 or length > bytes.len - offset) return error.ParseFailed;
+        offset += length;
+    }
+    return bytes[20..][0..json_len];
+}
+
+fn readMatrix(node: *Node, values: [16]f64) Error!void {
+    var matrix: [16]f32 = undefined;
+    for (values, &matrix) |value, *dest| {
+        dest.* = @floatCast(value);
+        if (!std.math.isFinite(dest.*)) return error.ParseFailed;
+    }
+    if (matrix[3] != 0 or matrix[7] != 0 or matrix[11] != 0 or matrix[15] != 1) return error.ParseFailed;
+    const m: rm.Matrix = .{
+        .m0 = matrix[0],
+        .m1 = matrix[1],
+        .m2 = matrix[2],
+        .m3 = matrix[3],
+        .m4 = matrix[4],
+        .m5 = matrix[5],
+        .m6 = matrix[6],
+        .m7 = matrix[7],
+        .m8 = matrix[8],
+        .m9 = matrix[9],
+        .m10 = matrix[10],
+        .m11 = matrix[11],
+        .m12 = matrix[12],
+        .m13 = matrix[13],
+        .m14 = matrix[14],
+        .m15 = matrix[15],
+    };
+    var translation: rm.Vector3 = undefined;
+    var rotation: rm.Quaternion = undefined;
+    var scale: rm.Vector3 = undefined;
+    rm.MatrixDecompose(m, &translation, &rotation, &scale);
+    node.translation = .{ translation.x, translation.y, translation.z };
+    node.rotation = .{ rotation.x, rotation.y, rotation.z, rotation.w };
+    node.scale = .{ scale.x, scale.y, scale.z };
 }
 
 fn member(members: []const Member, key: []const u8) ?Json {
@@ -414,6 +459,20 @@ test "glb container parses robot fixture" {
     var doc = try expectDoc(bytes);
     defer doc.deinit();
     try std.testing.expect(doc.nodes.len > 0);
+    try std.testing.expectError(error.ParseFailed, expectDoc(bytes[0 .. bytes.len - 1]));
+}
+
+test "node matrix and child translation are local" {
+    var doc = try expectDoc(
+        \\{"nodes": [
+        \\  {"translation": [0, 8, 0], "children": [1]},
+        \\  {"matrix": [2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 4, 0, 1, 2, 3, 1]}]}
+    );
+    defer doc.deinit();
+    try std.testing.expectEqual([3]f64{ 0, 8, 0 }, doc.nodes[0].translation.?);
+    try std.testing.expectEqual([3]f64{ 1, 2, 3 }, doc.nodes[1].translation.?);
+    try std.testing.expectEqual([3]f64{ 2, 3, 4 }, doc.nodes[1].scale.?);
+    try std.testing.expectEqual([4]f64{ 0, 0, 0, 1 }, doc.nodes[1].rotation.?);
 }
 
 test "malformed input fails cleanly" {

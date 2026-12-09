@@ -162,10 +162,7 @@ fn isDict(v: j.Janet) bool {
 fn numAt(props: j.Janet, name: [*:0]const u8, comptime fname: []const u8, default: f32) f32 {
     const v = j.janet_get(props, j.janet_ckeywordv(name));
     if (j.janet_checktype(v, j.JANET_NIL) != 0) return default;
-    if (j.janet_checktype(v, j.JANET_NUMBER) == 0) {
-        fbl.panicFmt(&msg_buf, "fbl.camera/{s}: :{s} must be a number", .{ fname, name });
-    }
-    return @floatCast(j.janet_unwrap_number(v));
+    return fbl.finiteFloat(v) orelse fbl.panicFmt(&msg_buf, "fbl.camera/{s}: :{s} must be a finite number", .{ fname, name });
 }
 
 fn vec3At(props: j.Janet, name: [*:0]const u8, comptime fname: []const u8, default: [3]f32) [3]f32 {
@@ -180,10 +177,8 @@ fn vec3At(props: j.Janet, name: [*:0]const u8, comptime fname: []const u8, defau
     var out: [3]f32 = undefined;
     inline for (0..3) |i| {
         const item = j.janet_get(v, j.janet_wrap_integer(@intCast(i)));
-        if (j.janet_checktype(item, j.JANET_NUMBER) == 0) {
-            fbl.panicFmt(&msg_buf, "fbl.camera/{s}: :{s} entries must be numbers", .{ fname, name });
-        }
-        out[i] = @floatCast(j.janet_unwrap_number(item));
+        out[i] = fbl.finiteFloat(item) orelse
+            fbl.panicFmt(&msg_buf, "fbl.camera/{s}: :{s} entries must be finite numbers", .{ fname, name });
     }
     return out;
 }
@@ -233,37 +228,37 @@ fn vec3From(v: [3]f32) [3]f32 {
 fn cfunSetMode(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     j.janet_fixarity(argc, 2);
     const s = state();
-    s.script_driven = true;
+    var candidate = s.*;
+    candidate.script_driven = true;
     const name = fbl.valueName(argv[0]) orelse
         j.janet_panic("fbl.camera/set-mode!: mode must be a keyword");
     if (std.mem.eql(u8, name, "orbit")) {
-        s.mode = .orbit;
+        candidate.mode = .orbit;
     } else if (std.mem.eql(u8, name, "follow")) {
-        var fresh = false;
-        if (s.mode != .follow) {
-            s.mode = .follow;
-            fresh = true;
-        }
-        if (fresh) {
-            // First entry: seed the followed point on tick (no jump from
-            // a stale position).
-            s.follow_have = false;
-        }
+        if (candidate.mode != .follow) candidate.follow_have = false;
+        candidate.mode = .follow;
     } else if (std.mem.eql(u8, name, "first-person")) {
-        s.mode = .first_person;
+        candidate.mode = .first_person;
     } else {
         fbl.panicFmt(&msg_buf, "fbl.camera/set-mode!: unknown mode :{s}", .{name});
     }
-    if (isDict(argv[1])) applyProps(s, argv[1], "set-mode!");
+    if (isDict(argv[1])) {
+        applyProps(&candidate, argv[1], "set-mode!");
+    } else if (j.janet_checktype(argv[1], j.JANET_NIL) == 0) {
+        j.janet_panic("fbl.camera/set-mode!: props must be a table or struct");
+    }
+    s.* = candidate;
     return j.janet_wrap_nil();
 }
 
 fn cfunUpdate(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     j.janet_fixarity(argc, 1);
     const s = state();
-    s.script_driven = true;
     if (!isDict(argv[0])) j.janet_panic("fbl.camera/update!: props must be a table or struct");
-    applyProps(s, argv[0], "update!");
+    var candidate = s.*;
+    candidate.script_driven = true;
+    applyProps(&candidate, argv[0], "update!");
+    s.* = candidate;
     return j.janet_wrap_nil();
 }
 
@@ -414,6 +409,9 @@ test "camera cfuns: modes, props, published pose and screen-ray" {
 
     // first-person: pose looks along yaw/pitch from pos (yaw 0 = +z).
     _ = try engine.eval("(fbl.camera/set-mode! :first-person {:pos [1 2 3] :yaw 0 :pitch 0})");
+    try testing.expectError(error.EvalFailed, engine.eval("(fbl.camera/set-mode! :orbit {:distance :bad})"));
+    try testing.expectEqual(Mode.first_person, s.mode);
+    try testing.expectError(error.EvalFailed, engine.eval("(fbl.camera/update! {:pos [9 9 9] :yaw :bad})"));
     s.tick(0.016);
     try testing.expectApproxEqAbs(@as(f64, 2), @as(f64, s.pos[1]), 0.001);
     const tgt = try engine.eval("(fbl.camera/target)");

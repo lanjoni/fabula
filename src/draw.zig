@@ -27,9 +27,9 @@ pub const Item = struct {
     // cube/cube-wires: half-extents [hx hy hz]; sphere/sphere-wires:
     // params[0] = radius; capsule/cylinder: params[0] = half-height,
     // params[1] = radius; plane: params[0] = hx, params[1] = hz;
-    // grid: params[0] = rows, params[1] = spacing; text: params[0] = x,
-    // params[1] = y, params[2] = size; line: 3D end point.
+    // grid: spacing; line: 3D end point.
     params: [3]f32 = .{ 0, 0, 0 },
+    pixels: [3]c_int = .{ 0, 0, 0 },
     color: [4]u8 = .{ 255, 255, 255, 255 },
     // Optional rotation for cube/cube-wires (quaternion [x y z w]);
     // identity draws axis-aligned.
@@ -50,9 +50,7 @@ pub const Queue = struct {
     }
 
     pub fn deinit(self: *Queue) void {
-        for (self.items.items) |item| {
-            if (item.kind == .text) self.allocator.free(item.text);
-        }
+        self.clear();
         self.items.deinit(self.allocator);
         self.* = undefined;
     }
@@ -65,7 +63,7 @@ pub const Queue = struct {
     // text copies too).
     pub fn clear(self: *Queue) void {
         for (self.items.items) |item| {
-            if (item.kind == .text and item.text.len > 0) self.allocator.free(item.text);
+            if (item.kind == .text) self.allocator.free(item.text);
         }
         self.items.clearRetainingCapacity();
     }
@@ -80,7 +78,7 @@ test "push and clear items; text copies are owned" {
     defer q.deinit();
 
     try q.push(.{ .kind = .cube, .pos = .{ 1, 2, 3 } });
-    try q.push(.{ .kind = .text, .params = .{ 10, 20, 16 }, .text = try std.testing.allocator.dupeZ(u8, "hello") });
+    try q.push(.{ .kind = .text, .pixels = .{ 10, 20, 16 }, .text = try std.testing.allocator.dupeZ(u8, "hello") });
 
     try std.testing.expectEqual(@as(usize, 2), q.len());
     try std.testing.expectEqual(Kind.cube, q.items.items[0].kind);

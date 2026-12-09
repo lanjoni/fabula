@@ -2677,3 +2677,21 @@ Agents read this first; the latest entry is the current truth.
     are on PR #27.
   - `scripts/check` passed. Native probes confirmed the texture lifetime,
     entity validation, and multi-soup navigation findings.
+- 2026-12-09 — Resolved the engine review findings in PR #27.
+  - Validate draw, mesh, physics and camera inputs before changing live
+    state. Failed entity and physics spawns leave their stores intact.
+  - Rebase local navigation indices per soup and keep the current mesh
+    on bake failure. Release textures with their models and clean up
+    partial render and navigation allocations.
+  - Keep scene and physics stages running after an update hook error.
+    Reload replaces the hook. Cache mesh bounds and match shadow
+    casters to active shader slots.
+  - Feed gamepad buttons, buffer unfinished NetREPL replies, and retry
+    web reload after missing files. Document local glTF transforms and
+    the native Linux support boundary.
+  - All 270 tests and all ten WASM builds passed. Chromium passed a
+    save and restore and resumed after a temporary HTTP 404. Native
+    probes confirmed the recorded navigation, entity and texture fixes.
+  - All ten native examples matched the pre-PR screenshots on frame
+    120 with the same fixed 60 Hz step. The old 51 GiB local Zig
+    cache was removed before rebuilding.

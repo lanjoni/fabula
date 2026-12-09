@@ -337,19 +337,19 @@ pub fn hookupOf(s: *State) ?Hookup {
         if (!e.enabled) continue;
         switch (e.kind) {
             .directional => {
-                if (h.caster == null and e.casts_shadow) {
-                    h.caster = .{ .directional = .{
-                        .dir = norm3(e.dir),
-                        .bias = e.shadow_bias orelse defaultBias(.directional),
-                        .strength = e.shadow_strength orelse 0.4,
-                    } };
-                }
                 // First enabled directional owns the shader's single
                 // directional slot.
                 if (!have_dir) {
                     have_dir = true;
                     h.dir = norm3(e.dir);
                     h.light_color = .{ e.color[0] * e.intensity, e.color[1] * e.intensity, e.color[2] * e.intensity, 1 };
+                    if (h.caster == null and e.casts_shadow) {
+                        h.caster = .{ .directional = .{
+                            .dir = h.dir,
+                            .bias = e.shadow_bias orelse defaultBias(.directional),
+                            .strength = e.shadow_strength orelse 0.4,
+                        } };
+                    }
                 }
             },
             .point => {
@@ -363,16 +363,16 @@ pub fn hookupOf(s: *State) ?Hookup {
                 }
             },
             .spot => {
-                if (h.caster == null and e.casts_shadow) {
-                    h.caster = .{ .spot = .{
-                        .pos = e.pos,
-                        .range = e.range,
-                        .bias = e.shadow_bias orelse defaultBias(.spot),
-                        .strength = e.shadow_strength orelse 0.4,
-                    } };
-                }
                 // First enabled spot owns the shader's single spot slot.
                 if (h.spot == null) {
+                    if (h.caster == null and e.casts_shadow) {
+                        h.caster = .{ .spot = .{
+                            .pos = e.pos,
+                            .range = e.range,
+                            .bias = e.shadow_bias orelse defaultBias(.spot),
+                            .strength = e.shadow_strength orelse 0.4,
+                        } };
+                    }
                     h.spot = .{
                         .pos = e.pos,
                         .dir = norm3(e.dir),

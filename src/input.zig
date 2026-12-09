@@ -11,6 +11,7 @@ const std = @import("std");
 // button and axis maps are required together or the config is invalid.
 
 pub const Action = u16;
+pub const gamepad_button_base: u32 = 256;
 
 pub const KeyBind = struct { key: u32, action: Action };
 pub const ButtonBind = struct { button: u32, action: Action };

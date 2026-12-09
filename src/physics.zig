@@ -126,7 +126,18 @@ fn objectLayerFor(motion: Motion) zphy.ObjectLayer {
     };
 }
 
+fn positive(value: f32) bool {
+    return std.math.isFinite(value) and value > 0;
+}
+
 fn makeShape(desc: Shape) !*zphy.Shape {
+    const valid = switch (desc) {
+        .box => |he| positive(he[0]) and positive(he[1]) and positive(he[2]),
+        .sphere => |radius| positive(radius),
+        .cylinder => |d| positive(d.half_height) and positive(d.radius),
+        .capsule => |d| std.math.isFinite(d.half_height) and d.half_height >= 0 and positive(d.radius),
+    };
+    if (!valid) return error.InvalidShape;
     const settings = switch (desc) {
         .box => |he| (try zphy.BoxShapeSettings.create(he)).asShapeSettings(),
         .sphere => |r| (try zphy.SphereShapeSettings.create(r)).asShapeSettings(),
@@ -220,6 +231,11 @@ pub const World = struct {
     }
 
     pub fn addBody(self: *World, desc: BodyDesc) !zphy.BodyId {
+        for (desc.pos) |coordinate| if (!std.math.isFinite(coordinate)) return error.InvalidBody;
+        var rotation_length_sq: f64 = 0;
+        for (desc.rot) |component| rotation_length_sq += @as(f64, component) * component;
+        if (!std.math.isFinite(rotation_length_sq) or rotation_length_sq == 0) return error.InvalidBody;
+        const rotation_length = @sqrt(rotation_length_sq);
         const shape = try makeShape(desc.shape);
         defer shape.release();
         var settings = zphy.BodyCreationSettings{};
@@ -230,7 +246,7 @@ pub const World = struct {
         settings.friction = desc.friction;
         settings.restitution = desc.restitution;
         settings.angular_damping = desc.angular_damping;
-        settings.rotation = .{ desc.rot[0], desc.rot[1], desc.rot[2], desc.rot[3] };
+        for (desc.rot, 0..) |component, i| settings.rotation[i] = @floatCast(component / rotation_length);
         if (desc.mass > 0) {
             settings.override_mass_properties = .calc_inertia;
             settings.mass_properties_override.mass = desc.mass;
@@ -261,12 +277,13 @@ pub const World = struct {
         origin: ecs.Origin,
         desc: BodyDesc,
     ) !Link {
+        try self.links.ensureUnusedCapacity(self.allocator, 1);
         const body = try self.addBody(desc);
         errdefer self.removeBody(body);
         const entity = try store.spawn(origin);
         store.transform(entity).?.pos = desc.pos;
         const link = Link{ .body = body, .entity = entity };
-        try self.links.append(self.allocator, link);
+        self.links.appendAssumeCapacity(link);
         return link;
     }
 
@@ -278,6 +295,10 @@ pub const World = struct {
         origin: ecs.Origin,
         desc: CharacterDesc,
     ) !*Character {
+        for (desc.pos) |coordinate| if (!std.math.isFinite(coordinate)) return error.InvalidCharacter;
+        try self.characters.ensureUnusedCapacity(self.allocator, 1);
+        const character = try self.allocator.create(Character);
+        errdefer self.allocator.destroy(character);
         const shape = try makeShape(.{ .capsule = .{ .half_height = desc.half_height, .radius = desc.radius } });
         defer shape.release();
         const settings = try zphy.CharacterVirtualSettings.create();
@@ -299,10 +320,8 @@ pub const World = struct {
         errdefer impl.destroy();
         const entity = try store.spawn(origin);
         store.transform(entity).?.pos = desc.pos;
-        const character = try self.allocator.create(Character);
-        errdefer self.allocator.destroy(character);
         character.* = .{ .world = self, .entity = entity, .impl = impl };
-        try self.characters.append(self.allocator, character);
+        self.characters.appendAssumeCapacity(character);
         return character;
     }
 

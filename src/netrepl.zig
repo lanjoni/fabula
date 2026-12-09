@@ -66,6 +66,10 @@ pub const LinuxServer = struct {
     pub const Conn = struct {
         fd: i32,
         buf: std.ArrayListUnmanaged(u8) = .empty,
+        output: std.ArrayListUnmanaged(u8) = .empty,
+        read_closed: bool = false,
+        failed: bool = false,
+
         // Dialect: still undecided until the first bytes decide. Text
         // lines cannot look like spork frames (their byte 1..3 are
         // ASCII, a frame's are zero).
@@ -73,6 +77,12 @@ pub const LinuxServer = struct {
         // Framed mode: the first bare payload is the client name
         // (spork step 1); later bare payloads are code.
         named: bool = false,
+
+        fn deinit(self: *Conn, allocator: std.mem.Allocator) void {
+            _ = linux.close(self.fd);
+            self.buf.deinit(allocator);
+            self.output.deinit(allocator);
+        }
     };
 
     alloc: std.mem.Allocator,
@@ -84,21 +94,20 @@ pub const LinuxServer = struct {
     }
 
     pub fn start(alloc: std.mem.Allocator, port: u16) !Self {
-        const fd: i32 = @intCast(linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.NONBLOCK, linux.IPPROTO.TCP));
-        if (fd < 0) return error.SocketFailed;
+        const fd_result = linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.NONBLOCK, linux.IPPROTO.TCP);
+        if (errOf(fd_result)) return error.SocketFailed;
+        const fd: i32 = @intCast(fd_result);
+        errdefer _ = linux.close(fd);
         // Rebind while old connections sit in TIME_WAIT.
         _ = linux.setsockopt(fd, linux.SOL.SOCKET, linux.SO.REUSEADDR, @ptrCast(&@as(c_int, 1)), 4);
         const sa = sockaddr_in{ .port = @byteSwap(port), .addr = 0x0100007f };
         if (errOf(linux.bind(fd, @ptrCast(&sa), @sizeOf(sockaddr_in)))) return error.BindFailed;
-        if (errOf(linux.listen(fd, 8))) {
-            _ = linux.close(fd);
-            return error.ListenFailed;
-        }
+        if (errOf(linux.listen(fd, 8))) return error.ListenFailed;
         return .{ .alloc = alloc, .fd = fd };
     }
 
     pub fn deinit(self: *Self) void {
-        for (self.conns.items) |c| _ = linux.close(c.fd);
+        for (self.conns.items) |*c| c.deinit(self.alloc);
         self.conns.deinit(self.alloc);
         _ = linux.close(self.fd);
     }
@@ -110,49 +119,49 @@ pub const LinuxServer = struct {
         var i: usize = 0;
         while (i < self.conns.items.len) {
             const c = &self.conns.items[i];
-            var closed = false;
-            var chunk: [4096]u8 = undefined;
-            while (true) {
-                const rc = linux.read(c.fd, &chunk, chunk.len);
-                const sc: isize = @bitCast(rc);
-
-                if (sc < 0) {
-                    // -EAGAIN: no data this frame; other errors drop.
-                    if (sc == -11) break;
-                    closed = true;
-                    break;
-                }
-                if (rc == 0) {
-                    closed = true;
-                    break;
-                }
-                c.buf.appendSlice(self.alloc, chunk[0..rc]) catch {
-                    closed = true;
-                    break;
-                };
-                // Undecided connections wait for four prefix bytes or a
-                // newline; decided connections drain until EAGAIN (a
-                // frame may span socket reads across polls otherwise).
-                if (c.framed == null and std.mem.indexOfScalar(u8, c.buf.items, '\n') == null and
-                    c.buf.items.len < 4) continue;
-                break;
-            }
-            if (closed) {
-                _ = linux.close(c.fd);
-                _ = self.conns.swapRemove(i);
-                continue;
-            }
+            if (!c.read_closed) self.read(c);
             if (c.framed == null) c.framed = detectDialect(c.buf.items);
-            if (c.framed) |framed| {
-                closed = if (framed) self.drainFramed(e, c) else self.drainLines(e, c);
+            if (!c.failed) {
+                if (c.framed) |framed| {
+                    if (framed) self.drainFramed(e, c) else self.drainLines(e, c);
+                }
             }
-            if (closed) {
-                _ = linux.close(c.fd);
+            if (!c.failed) flush(c);
+            if (c.failed or (c.read_closed and c.output.items.len == 0)) {
+                c.deinit(self.alloc);
                 _ = self.conns.swapRemove(i);
                 continue;
             }
             i += 1;
         }
+    }
+
+    fn read(self: *Self, c: *Conn) void {
+        var chunk: [4096]u8 = undefined;
+        while (true) {
+            const rc = linux.read(c.fd, &chunk, chunk.len);
+            switch (linux.errno(rc)) {
+                .INTR => continue,
+                .AGAIN => return,
+                .SUCCESS => {
+                    if (rc == 0) {
+                        c.read_closed = true;
+                    } else {
+                        c.buf.appendSlice(self.alloc, chunk[0..rc]) catch {
+                            c.failed = true;
+                        };
+                    }
+                },
+                else => c.failed = true,
+            }
+            return;
+        }
+    }
+
+    fn consume(buffer: *std.ArrayListUnmanaged(u8), count: usize) void {
+        const tail = buffer.items[count..];
+        @memmove(buffer.items[0..tail.len], tail);
+        buffer.shrinkRetainingCapacity(tail.len);
     }
 
     // Framed iff the first four bytes are a sane spork length prefix:
@@ -183,31 +192,24 @@ pub const LinuxServer = struct {
 
     // --- line mode (netcat) ---
 
-    fn drainLines(self: *Self, e: eng.Engine, c: *Conn) bool {
-        while (std.mem.indexOfScalar(u8, c.buf.items, '\n')) |nl| {
+    fn drainLines(self: *Self, e: eng.Engine, c: *Conn) void {
+        while (!c.failed) {
+            const nl = std.mem.indexOfScalar(u8, c.buf.items, '\n') orelse break;
             var line_buf: [1025]u8 = undefined;
-            if (nl <= line_buf.len - 1) {
-                @memcpy(line_buf[0..nl], c.buf.items[0..nl]);
-                line_buf[nl] = 0; // janet_dostring scans for NUL
-                const line = std.mem.trim(u8, line_buf[0..nl :0], " \r\t");
-                const tail = self.alloc.dupe(u8, c.buf.items[nl + 1 ..]) catch return true;
-                c.buf.clearRetainingCapacity();
-                c.buf.appendSlice(self.alloc, tail) catch {};
-                self.alloc.free(tail);
-                evalLine(e, c.fd, line_buf[0..line.len :0]);
+            if (nl < line_buf.len) {
+                const line = std.mem.trim(u8, c.buf.items[0..nl], " \r\t");
+                @memcpy(line_buf[0..line.len], line);
+                line_buf[line.len] = 0;
+                self.evalLine(e, c, line_buf[0..line.len :0]);
             } else {
-                // Oversized form: reject instead of stalling.
-                sendAll(c.fd, "E form too long (max 1024 bytes)\n");
-                const tail = self.alloc.dupe(u8, c.buf.items[nl + 1 ..]) catch return true;
-                c.buf.clearRetainingCapacity();
-                c.buf.appendSlice(self.alloc, tail) catch {};
-                self.alloc.free(tail);
+                self.queueReply(c, "E form too long (max 1024 bytes)\n");
             }
+            consume(&c.buf, nl + 1);
         }
-        return false;
+        if (c.buf.items.len > max_frame) c.failed = true;
     }
 
-    fn evalLine(e: eng.Engine, fd: i32, line: [:0]const u8) void {
+    fn evalLine(self: *Self, e: eng.Engine, c: *Conn, line: [:0]const u8) void {
         if (line.len == 0) return;
         var reply: [560]u8 = undefined;
         const result = e.eval(line) catch {
@@ -217,7 +219,7 @@ pub const LinuxServer = struct {
             const n = @min(last.len, reply.len - 3);
             @memcpy(reply[2 .. 2 + n], last[0..n]);
             reply[2 + n] = '\n';
-            sendAll(fd, reply[0 .. 3 + n]);
+            self.queueReply(c, reply[0 .. 3 + n]);
             return;
         };
         // Janet's own pretty printer (what the REPL shows): structs/
@@ -227,32 +229,23 @@ pub const LinuxServer = struct {
         j.janet_buffer_push_u8(b, ' ');
         _ = j.janet_pretty(b, 4, j.JANET_PRETTY_ONELINE | j.JANET_PRETTY_NOTRUNC, result);
         j.janet_buffer_push_u8(b, '\n');
-        sendAll(fd, b.data[0..@intCast(b.count)]);
+        self.queueReply(c, b.data[0..@intCast(b.count)]);
     }
 
     // --- spork framing (Conjure) ---
 
-    fn drainFramed(self: *Self, e: eng.Engine, c: *Conn) bool {
-        while (c.buf.items.len >= 4) {
-            const b = c.buf.items;
-            const plen: u32 = @as(u32, b[0]) | (@as(u32, b[1]) << 8) |
-                (@as(u32, b[2]) << 16) | (@as(u32, b[3]) << 24);
-            if (plen > max_frame) return true; // corrupt stream: drop
-            if (b.len < 4 + plen) break; // incomplete frame
-            const payload = self.alloc.dupe(u8, b[4 .. 4 + plen]) catch return true;
-            const tail = self.alloc.dupe(u8, b[4 + plen ..]) catch {
-                self.alloc.free(payload);
-                return true;
-            };
-            // Spork-sized payloads drain by hand: a range-free clear on
-            // the live buffer leaves it un-drained.
-            c.buf.clearRetainingCapacity();
-            c.buf.appendSlice(self.alloc, tail) catch {};
-            self.alloc.free(tail);
-            self.handleFrame(e, c, payload);
-            self.alloc.free(payload);
+    fn drainFramed(self: *Self, e: eng.Engine, c: *Conn) void {
+        while (!c.failed and c.buf.items.len >= 4) {
+            const bytes = c.buf.items;
+            const len = std.mem.readInt(u32, bytes[0..4], .little);
+            if (len > max_frame) {
+                c.failed = true;
+                return;
+            }
+            if (bytes.len < 4 + len) return;
+            self.handleFrame(e, c, bytes[4 .. 4 + len]);
+            consume(&c.buf, 4 + len);
         }
-        return false;
     }
 
     // Spork netrepl protocol (netrepl.janet "NETREPL Protocol").
@@ -268,24 +261,24 @@ pub const LinuxServer = struct {
                 const code = std.mem.trim(u8, payload[1..], " \r\t\n");
                 const reply = self.evalWrapped(e, code);
                 defer self.alloc.free(reply);
-                sendFrame(c.fd, reply);
+                self.sendFrame(c, reply);
             },
             0xFE => {
                 // The outbuf flush (empty here) + the next prompt: the
                 // two chunks Conjure's queue expects for this cycle.
-                sendFrame(c.fd, "");
-                sendFrame(c.fd, "fbl> ");
+                self.sendFrame(c, "");
+                self.sendFrame(c, "fbl> ");
             },
             else => {
                 if (!c.named) {
                     c.named = true;
-                    sendFrame(c.fd, "fbl> ");
+                    self.sendFrame(c, "fbl> ");
                     return;
                 }
                 const reply = self.evalWrapped(e, std.mem.trim(u8, payload, " \r\t\n"));
                 defer self.alloc.free(reply);
-                sendFrame(c.fd, reply);
-                sendFrame(c.fd, "fbl> ");
+                self.sendFrame(c, reply);
+                self.sendFrame(c, "fbl> ");
             },
         }
     }
@@ -404,26 +397,75 @@ pub const LinuxServer = struct {
 
     // --- low-level IO ---
 
-    fn sendFrame(fd: i32, payload: []const u8) void {
+    fn sendFrame(self: *Self, c: *Conn, payload: []const u8) void {
+        if (payload.len > max_frame) {
+            c.failed = true;
+            return;
+        }
         var header: [4]u8 = undefined;
-        header[0] = @truncate(payload.len);
-        header[1] = @truncate(payload.len >> 8);
-        header[2] = @truncate(payload.len >> 16);
-        header[3] = @truncate(payload.len >> 24);
-        sendAll(fd, &header);
-        sendAll(fd, payload);
+        std.mem.writeInt(u32, &header, @intCast(payload.len), .little);
+        self.queueReply(c, &header);
+        self.queueReply(c, payload);
     }
 
-    fn sendAll(fd: i32, bytes: []const u8) void {
-        var off: usize = 0;
-        while (off < bytes.len) {
-            const rc = linux.write(fd, bytes.ptr + off, bytes.len - off);
-            const sc: isize = @bitCast(rc);
-            if (sc <= 0) return; // RST / other: drop the reply
-            off += rc;
+    fn queueReply(self: *Self, c: *Conn, bytes: []const u8) void {
+        if (c.failed) return;
+        if (bytes.len > 2 * max_frame - c.output.items.len) {
+            c.failed = true;
+            return;
         }
+        c.output.appendSlice(self.alloc, bytes) catch {
+            c.failed = true;
+        };
+    }
+
+    fn flush(c: *Conn) void {
+        var sent: usize = 0;
+        while (sent < c.output.items.len) {
+            const bytes = c.output.items[sent..];
+            const rc = linux.sendto(c.fd, bytes.ptr, bytes.len, linux.MSG.NOSIGNAL, null, 0);
+            switch (linux.errno(rc)) {
+                .INTR => continue,
+                .AGAIN => break,
+                .SUCCESS => {
+                    if (rc == 0) break;
+                    sent += rc;
+                },
+                else => {
+                    c.failed = true;
+                    break;
+                },
+            }
+        }
+        if (sent > 0) consume(&c.output, sent);
     }
 };
+
+test "netrepl keeps pending replies across nonblocking writes" {
+    if (is_web) return error.SkipZigTest;
+    const linux = LinuxServer.linux;
+    var fds: [2]i32 = undefined;
+    try std.testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.NONBLOCK, 0, &fds)));
+    defer _ = linux.close(fds[1]);
+    var conn: LinuxServer.Conn = .{ .fd = fds[0] };
+    defer conn.deinit(std.testing.allocator);
+    const reply = "A reply stays in order across writes.\n" ** 4096;
+    const send_buffer: c_int = 4096;
+    try std.testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.setsockopt(fds[0], linux.SOL.SOCKET, linux.SO.SNDBUF, @ptrCast(&send_buffer), @sizeOf(c_int))));
+    try conn.output.appendSlice(std.testing.allocator, reply);
+    LinuxServer.flush(&conn);
+    try std.testing.expect(conn.output.items.len > 0);
+    var received: usize = 0;
+    var buf: [8192]u8 = undefined;
+    while (received < reply.len) {
+        const n = linux.read(fds[1], &buf, buf.len);
+        try std.testing.expect(linux.errno(n) == .SUCCESS and n > 0);
+        try std.testing.expectEqualSlices(u8, reply[received..][0..n], buf[0..n]);
+        received += n;
+        LinuxServer.flush(&conn);
+    }
+    try std.testing.expectEqual(@as(usize, 0), conn.output.items.len);
+}
 
 test "netrepl line round-trip: connect, eval, error, result" {
     if (is_web) return error.SkipZigTest;

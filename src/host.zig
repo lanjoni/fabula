@@ -152,12 +152,22 @@ fn fblAlloc() std.mem.Allocator {
 // outlives the batch).
 const GltfStore = struct {
     lit: rl.Shader,
-    models: std.AutoHashMapUnmanaged(u32, rl.Model) = .empty,
+    models: std.AutoHashMapUnmanaged(u32, LoadedModel) = .empty,
     // Per-handle baked batch meshes (fbl.render/bake!).
     bakes: std.AutoHashMapUnmanaged(u32, []BakeMesh) = .empty,
     // Per-handle skinned-asset animations (protocol render/): the
     // robot.glb dance in the shadowmap port, and any future skinned prop.
     anims: std.AutoHashMapUnmanaged(u32, AnimSet) = .empty,
+
+    const LoadedModel = struct {
+        model: rl.Model,
+        bounds: [2][3]f32,
+
+        fn init(model: rl.Model) LoadedModel {
+            const b = rl.GetModelBoundingBox(model);
+            return .{ .model = model, .bounds = .{ .{ b.min.x, b.min.y, b.min.z }, .{ b.max.x, b.max.y, b.max.z } } };
+        }
+    };
 
     const AnimSet = struct {
         ptr: [*]rl.ModelAnimation,
@@ -188,7 +198,7 @@ const GltfStore = struct {
         const kf = a.ptr[@intCast(anim)].keyframeCount;
         if (kf <= 0) return;
         // The demo's per-frame advance: frame wraps at the keyframes.
-        rl.UpdateModelAnimation(model, a.ptr[@intCast(anim)], @floatFromInt(@mod(frame, kf)));
+        rl.UpdateModelAnimation(model.model, a.ptr[@intCast(anim)], @floatFromInt(@mod(frame, kf)));
     }
 
     // rlgl state fns compiled into raylib but absent from raylib.h
@@ -227,8 +237,8 @@ const GltfStore = struct {
         while (mi < @as(usize, @intCast(model.materialCount))) : (mi += 1) {
             model.materials[mi].shader = self.lit;
         }
-        self.models.put(fblAlloc(), handle, model) catch {
-            rl.UnloadModel(model);
+        self.models.put(fblAlloc(), handle, LoadedModel.init(model)) catch {
+            unloadModel(model);
             return false;
         };
         // Skinned assets with animations load them alongside the model
@@ -251,13 +261,35 @@ const GltfStore = struct {
             fblAlloc().free(kb.value);
             return;
         }
-        if (self.models.fetchRemove(handle)) |kv| rl.UnloadModel(kv.value);
+        if (self.models.fetchRemove(handle)) |kv| unloadModel(kv.value.model);
+    }
+
+    extern fn rlGetTextureIdDefault() c_uint;
+
+    fn unloadModel(model: rl.Model) void {
+        const default_texture = rlGetTextureIdDefault();
+        const map_count = rl.MATERIAL_MAP_BRDF + 1;
+        const materials = model.materials[0..@intCast(model.materialCount)];
+        for (materials, 0..) |material, i| {
+            if (material.maps == null) continue;
+            for (material.maps[0..map_count]) |map| {
+                if (map.texture.id == 0 or map.texture.id == default_texture) continue;
+                rl.UnloadTexture(map.texture);
+                for (materials[i..]) |other| {
+                    if (other.maps == null) continue;
+                    for (other.maps[0..map_count]) |*slot| {
+                        if (slot.texture.id == map.texture.id) slot.texture.id = 0;
+                    }
+                }
+            }
+        }
+        rl.UnloadModel(model);
     }
 
     fn setShader(self: *GltfStore, shader: rl.Shader) void {
         var it = self.models.iterator();
         while (it.next()) |kv| {
-            const model = kv.value_ptr.*;
+            const model = kv.value_ptr.model;
             var mi: usize = 0;
             while (mi < @as(usize, @intCast(model.materialCount))) : (mi += 1) {
                 model.materials[mi].shader = shader;
@@ -290,8 +322,8 @@ const GltfStore = struct {
         var model = model_v;
         model.materials[0].maps[@intCast(rl.MATERIAL_MAP_ALBEDO)].color = tint(spec.color);
         model.materials[0].shader = self.lit;
-        self.models.put(fblAlloc(), handle, model) catch {
-            rl.UnloadModel(model);
+        self.models.put(fblAlloc(), handle, LoadedModel.init(model)) catch {
+            unloadModel(model);
             return false;
         };
         return true;
@@ -317,7 +349,7 @@ const GltfStore = struct {
         var start: usize = 0;
         while (start < entries.len) {
             const handle = entries[start].handle;
-            const model = self.models.get(handle) orelse return error.MissingSourceModel;
+            const model = (self.models.get(handle) orelse return error.MissingSourceModel).model;
             var end = start + 1;
             while (end < entries.len and entries[end].handle == handle) : (end += 1) {}
 
@@ -365,19 +397,7 @@ const GltfStore = struct {
         var min: [3]f32 = .{ std.math.floatMax(f32), std.math.floatMax(f32), std.math.floatMax(f32) };
         var max: [3]f32 = .{ -std.math.floatMax(f32), -std.math.floatMax(f32), -std.math.floatMax(f32) };
         var any = false;
-        if (self.models.get(handle)) |model| {
-            var mi: usize = 0;
-            while (mi < @as(usize, @intCast(model.meshCount))) : (mi += 1) {
-                const bb = rl.GetMeshBoundingBox(model.meshes[mi]);
-                min[0] = @min(min[0], bb.min.x);
-                min[1] = @min(min[1], bb.min.y);
-                min[2] = @min(min[2], bb.min.z);
-                max[0] = @max(max[0], bb.max.x);
-                max[1] = @max(max[1], bb.max.y);
-                max[2] = @max(max[2], bb.max.z);
-                any = true;
-            }
-        }
+        if (self.models.get(handle)) |model| return model.bounds;
         if (self.bakes.getPtr(handle)) |list| {
             for (list.*) |b| {
                 min[0] = @min(min[0], b.bmin[0]);
@@ -418,16 +438,15 @@ fn drawMeshEntities(
                 rl.DrawMesh(b.mesh, b.mat.*, ident_mat);
                 if (stats) e.render.recordMesh(@intCast(b.tris));
                 drawn += 1;
-                if (min != null and max != null) {
-                    const bb = [4][3]f32{ b.bmin, .{ b.bmax[0], b.bmin[1], b.bmin[2] }, .{ b.bmax[0], b.bmax[1], b.bmin[2] }, b.bmax };
-                    for (bb) |ct| foldCorner(min.?, max.?, &m, ct);
-                }
+                if (min != null and max != null) foldBounds(min.?, max.?, &m, .{ b.bmin, b.bmax });
             }
             rlPopMatrix();
             continue;
         }
-        const model = store.models.get(handle) orelse continue;
+        const asset = store.models.get(handle) orelse continue;
+        const model = asset.model;
         const m = eng.ecs.toMat(entry.transform);
+        if (min != null and max != null) foldBounds(min.?, max.?, &m, asset.bounds);
         rlPushMatrix();
         rlMultMatrixf(@ptrCast(&m));
         var smi: usize = 0;
@@ -436,19 +455,16 @@ fn drawMeshEntities(
             rl.DrawMesh(mesh, model.materials[@intCast(model.meshMaterial[smi])], ident_mat);
             if (stats) e.render.recordMesh(@intCast(mesh.triangleCount));
             drawn += 1;
-            if (min != null and max != null) {
-                const bb = rl.GetMeshBoundingBox(mesh);
-                var corner: [4][3]f32 = undefined;
-                corner[0] = .{ bb.min.x, bb.min.y, bb.min.z };
-                corner[1] = .{ bb.max.x, bb.min.y, bb.min.z };
-                corner[2] = .{ bb.min.x, bb.max.y, bb.min.z };
-                corner[3] = .{ bb.min.x, bb.min.y, bb.max.z };
-                for (corner) |ct| foldCorner(min.?, max.?, &m, ct);
-            }
         }
         rlPopMatrix();
     }
     return drawn;
+}
+
+fn foldBounds(min: *[3]f32, max: *[3]f32, matrix: *const [16]f32, bounds: [2][3]f32) void {
+    for (0..8) |i| {
+        foldCorner(min, max, matrix, .{ bounds[i & 1][0], bounds[(i >> 1) & 1][1], bounds[i >> 2][2] });
+    }
 }
 
 // Folds one local-space corner through the entity matrix into the
@@ -492,11 +508,13 @@ pub const Harness = struct {
     bounds_min: [3]f32 = .{ 0, 0, 0 },
     bounds_max: [3]f32 = .{ 0, 0, 0 },
     have_bounds: bool = false,
+    bounds_next_id: u32 = 0,
+    bounds_entity_count: usize = 0,
 
     // Device adapter state: held key/button codes and axis values, read
     // fresh every frame.
     held_keys: [384]u32 = undefined,
-    held_buttons: [8]u32 = undefined,
+    held_buttons: [8 + rl.GAMEPAD_BUTTON_RIGHT_THUMB]u32 = undefined,
     axes: [16]f32 = .{0} ** 16,
 };
 
@@ -529,20 +547,25 @@ fn frameOnce(h: *Harness) void {
     }
 
     var button_count: usize = 0;
-    for (0..h.held_buttons.len) |b| {
+    for (0..8) |b| {
         if (rl.IsMouseButtonDown(@intCast(b))) {
             h.held_buttons[button_count] = @intCast(b);
             button_count += 1;
         }
     }
+    @memset(&h.axes, 0);
     if (rl.IsGamepadAvailable(0)) {
+        for (1..rl.GAMEPAD_BUTTON_RIGHT_THUMB + 1) |b| {
+            if (rl.IsGamepadButtonDown(0, @intCast(b))) {
+                h.held_buttons[button_count] = eng.input.gamepad_button_base + @as(u32, @intCast(b));
+                button_count += 1;
+            }
+        }
         const reported = rl.GetGamepadAxisCount(0);
         const gn: usize = if (reported <= 0) 0 else @min(@as(usize, @intCast(reported)), h.axes.len);
         for (0..gn) |i| {
             h.axes[i] = rl.GetGamepadAxisMovement(0, @intCast(i));
         }
-    } else {
-        @memset(&h.axes, 0);
     }
     e.input.poll(.{
         .keys = h.held_keys[0..key_count],
@@ -590,13 +613,25 @@ fn frameOnce(h: *Harness) void {
     // update callbacks.
     e.input.endFrame();
 
+    const entities = &e.ent.store;
+    if (h.bounds_next_id != entities.next_id or h.bounds_entity_count != entities.count()) {
+        h.bounds_next_id = entities.next_id;
+        h.bounds_entity_count = entities.count();
+        h.have_bounds = false;
+        if (h.shadow_set) lit_shader.setShadow(lit, h.shadow_locs, ident_mat, 0.0, false);
+        h.shadow_set = false;
+    }
+
     // Caster once mesh bounds exist: the shadow pass owns real meshes
     // (no meshes = nothing to shadow). The pass is created once; its
     // caster is rebuilt per frame below (the moving-light rule).
     if (h.shadow_on and h.shadow_pass == null and h.have_bounds) {
         if (render_shadow.Pass.init(h.shadow_settings)) |p| {
             h.shadow_pass = p;
-        } else |_| {}
+        } else |_| {
+            h.shadow_on = false;
+            eng.fbl.logLine("fabula: could not initialize shadows\n");
+        }
     }
 
     // Script-owned lights: the fixed-slot shader terms take the rig
@@ -633,7 +668,7 @@ fn frameOnce(h: *Harness) void {
     // script light rig without a caster (points only) skips the pass
     // entirely: pass.begin binds the depth FBO, so rasterizing into
     // it unbound would draw into the main framebuffer.
-    const pass_wanted: bool = if (hookup) |hk| hk.caster != null else true;
+    const pass_wanted = h.have_bounds and (if (hookup) |hk| hk.caster != null else true);
     if (h.shadow_pass) |*pass| {
         if (pass_wanted) {
             store.setShader(pass.depth_shader);
@@ -681,7 +716,11 @@ fn frameOnce(h: *Harness) void {
 
     // Engine auto-draw of :mesh entities (stats counted, bounds fed).
     if (h.shadow_pass) |*pass| pass.bindSampler(lit, h.shadow_locs.sampler);
-    const drawn = drawMeshEntities(e, store, true, if (!h.did_frame) &h.bounds_min else null, if (!h.did_frame) &h.bounds_max else null);
+    if (!h.have_bounds) {
+        h.bounds_min = @splat(std.math.floatMax(f32));
+        h.bounds_max = @splat(-std.math.floatMax(f32));
+    }
+    const drawn = drawMeshEntities(e, store, true, if (!h.have_bounds) &h.bounds_min else null, if (!h.have_bounds) &h.bounds_max else null);
     if (drawn > 0 and !h.have_bounds) h.have_bounds = true;
 
     // Script-drawn primitives: overlay after the meshes.
@@ -726,7 +765,7 @@ fn frameOnce(h: *Harness) void {
             ),
             .cylinder => rl.DrawCylinder(toV3(item.pos), item.params[1], item.params[1], item.params[0] * 2, 16, col),
             .plane => rl.DrawPlane(toV3(item.pos), .{ .x = item.params[0] * 2, .y = item.params[1] * 2 }, col),
-            .grid => rl.DrawGrid(@intFromFloat(item.params[0]), item.params[1]),
+            .grid => rl.DrawGrid(item.pixels[0], item.params[0]),
             .line => rl.DrawLine3D(toV3(item.pos), toV3(item.params), col),
             .text => {}, // 2D overlay pass below
         }
@@ -754,7 +793,7 @@ fn frameOnce(h: *Harness) void {
     // 2D overlay pass: text queued from scripts.
     for (e.draw.items.items) |item| {
         if (item.kind == .text) {
-            rl.DrawText(item.text.ptr, @intFromFloat(item.params[0]), @intFromFloat(item.params[1]), @intFromFloat(item.params[2]), toColor(item.color));
+            rl.DrawText(item.text.ptr, item.pixels[0], item.pixels[1], item.pixels[2], toColor(item.color));
         }
     }
 

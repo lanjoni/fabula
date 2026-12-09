@@ -88,6 +88,12 @@ pub fn isMap(v: j.Janet) bool {
     return j.janet_checktype(v, j.JANET_TABLE) != 0 or j.janet_checktype(v, j.JANET_STRUCT) != 0;
 }
 
+pub fn finiteFloat(v: j.Janet) ?f32 {
+    if (j.janet_checktype(v, j.JANET_NUMBER) == 0) return null;
+    const value: f32 = @floatCast(j.janet_unwrap_number(v));
+    return if (std.math.isFinite(value)) value else null;
+}
+
 // Keyword/symbol bytes without a leading ':' (Janet carries none
 // internally), or janet string bytes.
 pub fn valueName(v: j.Janet) ?[]const u8 {

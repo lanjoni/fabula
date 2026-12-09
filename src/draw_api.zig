@@ -44,11 +44,7 @@ fn seqLen(v: j.Janet) ?i32 {
 // sized to the name; a fixed buffer with a static fallback keeps every
 // call site small.
 fn numberAt(v: j.Janet, i: i32, name: []const u8, what: []const u8) f32 {
-    const item = j.janet_get(v, j.janet_wrap_integer(i));
-    if (j.janet_checktype(item, j.JANET_NUMBER) == 0) {
-        fbl.panicFmt(&msg_buf, "fbl.draw/{s}: {s} entries must be numbers", .{ name, what });
-    }
-    return @floatCast(j.janet_unwrap_number(item));
+    return readScalar(j.janet_get(v, j.janet_wrap_integer(i)), name, what);
 }
 
 fn readVec3(v: j.Janet, name: []const u8, what: []const u8) [3]f32 {
@@ -66,10 +62,16 @@ fn readVec3(v: j.Janet, name: []const u8, what: []const u8) [3]f32 {
 }
 
 fn readScalar(v: j.Janet, name: []const u8, what: []const u8) f32 {
-    if (j.janet_checktype(v, j.JANET_NUMBER) == 0) {
-        fbl.panicFmt(&msg_buf, "fbl.draw/{s}: {s} must be a number", .{ name, what });
+    return fbl.finiteFloat(v) orelse
+        fbl.panicFmt(&msg_buf, "fbl.draw/{s}: {s} must be a finite number", .{ name, what });
+}
+
+fn readPixel(v: j.Janet, name: []const u8, what: []const u8, min: c_int, max: c_int) c_int {
+    if (j.janet_checktype(v, j.JANET_NUMBER) != 0) {
+        const n = j.janet_unwrap_number(v);
+        if (n >= @as(f64, @floatFromInt(min)) and n <= @as(f64, @floatFromInt(max))) return @intFromFloat(n);
     }
-    return @floatCast(j.janet_unwrap_number(v));
+    fbl.panicFmt(&msg_buf, "fbl.draw/{s}: {s} must be in {d}..{d}", .{ name, what, min, max });
 }
 
 fn readColor(v: j.Janet, name: []const u8) [4]u8 {
@@ -91,9 +93,11 @@ fn readColor(v: j.Janet, name: []const u8) [4]u8 {
 }
 
 fn push(item: draw.Item) j.Janet {
-    if (registered.?.items.append(fbl.allocator, item)) |_| {
+    const queue = registered.?;
+    if (queue.push(item)) |_| {
         return j.janet_wrap_nil();
     } else |_| {
+        if (item.kind == .text) queue.allocator.free(item.text);
         j.janet_panic("fbl.draw: out of memory queueing a draw");
     }
 }
@@ -217,30 +221,29 @@ fn plane(pos: j.Janet, hx_hz: j.Janet, color: j.Janet) j.Janet {
 fn grid(rows: j.Janet, spacing: j.Janet) j.Janet {
     return push(.{
         .kind = .grid,
-        .params = .{
-            readScalar(rows, "grid!", "rows"),
-            readScalar(spacing, "grid!", "spacing"),
-            0,
-        },
+        .params = .{ readScalar(spacing, "grid!", "spacing"), 0, 0 },
+        .pixels = .{ readPixel(rows, "grid!", "rows", 0, 65535), 0, 0 },
     });
 }
 
 fn text(msg: j.Janet, x: j.Janet, y: j.Janet, size: j.Janet, color: j.Janet) j.Janet {
+    const pixels = [3]c_int{
+        readPixel(x, "text!", "x", std.math.minInt(c_int), std.math.maxInt(c_int)),
+        readPixel(y, "text!", "y", std.math.minInt(c_int), std.math.maxInt(c_int)),
+        readPixel(size, "text!", "size", 1, std.math.maxInt(c_int)),
+    };
+    const rgba = readColor(color, "text!");
     const s = j.janet_to_string(msg);
     const head = j.janet_string_head(s);
     const bytes = s[0..@intCast(head.*.length)];
     // The queue owns text bytes: copy out of the janet GC heap onto the
     // host allocator with a trailing NUL for DrawText.
-    const copied = fbl.allocator.dupeZ(u8, bytes) catch
+    const copied = registered.?.allocator.dupeZ(u8, bytes) catch
         j.janet_panic("fbl.draw: out of memory queueing a draw");
     return push(.{
         .kind = .text,
-        .params = .{
-            readScalar(x, "text!", "x"),
-            readScalar(y, "text!", "y"),
-            readScalar(size, "text!", "size"),
-        },
-        .color = readColor(color, "text!"),
+        .pixels = pixels,
+        .color = rgba,
         .text = copied,
     });
 }
@@ -252,6 +255,8 @@ test "draw cfuns queue geometry and text" {
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/cube! [0 0 0] [1 1 1] [300 0 0] [0 0 0 1])"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/cube! [0 0 0] [1 1 1] [1 0 0] [0 0 0])"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/sphere! [0 0 0] :r [10 20 30])"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/grid! 1e30 1)"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/text! \"hi\" 10 20 1e30 [0 255 0])"));
 
     _ = try engine.eval("(fbl.draw/cube! [1 2 3] [1 1 1] [255 0 0 128])");
     _ = try engine.eval("(fbl.draw/cube! [0 0 0] [1 1 1] [255 0 0] [0 0 0.70710678 0.70710678])");

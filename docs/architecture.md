@@ -46,7 +46,8 @@ so a future renderer swap stays contained.
 
 ## Platforms
 
-- Native: Linux (primary), Windows, macOS (raylib platform backends).
+- Native: Linux with glibc and X11. Windows and macOS need platform
+  build wiring and verification.
 - Web: wasm32 (zig objects + emsdk link, `scripts/wasm`). Single-threaded
   Jolt. Assets bundled via Emscripten file system. COOP/COEP only if
   SharedArrayBuffer/threads ever adopted. Web renderer is WebGL2

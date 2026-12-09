@@ -87,7 +87,7 @@ pub const Nav = struct {
         config.agent_max_climb = agent.climb;
         config.agent_max_slope = agent.max_slope_deg;
 
-        var log_buf: [bake_log_size]u8 = undefined;
+        var log_buf: [bake_log_size]u8 = @splat(0);
         const poly = zrecast.PolyMesh.bake(config, .{ .verts = verts, .tris = tris }, null, &log_buf) catch |e| {
             if (log_out) |out| @memcpy(out, &log_buf);
             return e;
@@ -96,7 +96,8 @@ pub const Nav = struct {
 
         const mesh = try zrecast.NavMesh.initFromPolyMesh(poly, null);
         errdefer mesh.deinit();
-        const query = try zrecast.NavMeshQuery.init(mesh, query_max_nodes);
+        var query = try zrecast.NavMeshQuery.init(mesh, query_max_nodes);
+        errdefer query.deinit();
 
         const self = try allocator.create(Nav);
         self.* = .{

@@ -342,11 +342,13 @@ pub const Engine = struct {
             last_error_len = 0;
             try rld.tick(self);
         }
-        try self.game.tick(self.game.frame, dt_raw);
-        try self.scene.step(self.game.frame, dt_raw);
+        const game_result = self.game.tick(self.game.frame, dt_raw);
+        const scene_result = self.scene.step(self.game.frame, dt_raw);
         if (comptime features.phys) {
             if (self.phys) |p| p.stepFrame(dt_raw);
         }
+        try game_result;
+        try scene_result;
     }
 
     pub fn shouldQuit(self: Engine) bool {
@@ -811,7 +813,11 @@ test "reload uses the configured main and treats script paths as data" {
     const main = try std.fmt.bufPrint(&main_buf, "{s}custom \"main\".janet", .{root});
     const custom_main = "game \"scripts\"/custom \"main\".janet";
     const dep = "game \"scripts\"/dep.janet";
-    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = custom_main, .data = "(import dep)\n(def value (dep/value))" });
+    const main_source = "(import dep)\n(def value (dep/value))";
+    try tmp.dir.writeFile(std.testing.io, .{
+        .sub_path = custom_main,
+        .data = main_source ++ "\n(fbl.game/set-update! (fn [_] (error \"replace this hook\")))",
+    });
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = dep, .data = "(defn value [] 1)" });
 
     const engine = try Engine.boot(.{ .repl = false, .scripts = root, .main = main });
@@ -819,6 +825,10 @@ test "reload uses the configured main and treats script paths as data" {
     _ = try engine.evalFile(main);
     try std.testing.expect(try engine.evalBoolean("(= value 1)"));
 
+    _ = try engine.eval("(fbl.scene/register! {:safe {}}) (fbl.scene/switch! :safe)");
+    try std.testing.expectError(error.EvalFailed, engine.runFrame(0));
+    try std.testing.expectEqual(@as(usize, 1), engine.scene.active.items.len);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = custom_main, .data = main_source });
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = dep, .data = "(defn value [] 2)" });
     _ = try engine.eval("(fbl.game/reload!)");
     try engine.runFrame(0);

@@ -164,5 +164,7 @@ var/set or `(setdyn ...)` values from the client.
 Workflow (web): run `npx http-server zig-out/web -g` and open
 `/<bundle>.html`. The page polls the served script files every second
 and mirrors saves into its virtual FS for the watcher to reload.
+Rebuild the bundle after adding new script files so the poller can
+include them.
 The console logs `fabula: hot reload source changed: <path>` when
 it sees a save and `fabula: hot reload applied` after a successful reload.

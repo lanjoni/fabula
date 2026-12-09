@@ -149,8 +149,11 @@ pub const State = struct {
         // Scenes rebind through a fresh register!: active scenes run
         // :destroy and the whole registration graph clears, so main's
         // re-evaluated registration map commits the new definitions.
-        try e.scene.reset();
+        const teardown = e.scene.reset();
+        e.game.clearUpdate();
+        try teardown;
 
+        errdefer e.game.clearUpdate();
         _ = try e.evalFile(self.main_path);
         fbl.logLine("fabula: hot reload applied\n");
         if (comptime watcherOn()) {

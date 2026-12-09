@@ -18,7 +18,7 @@ pub fn register(env: [*c]j.JanetTable, s: *input.State) fbl.Error!void {
         "configure!",
         configure_fn,
         "(fbl.input/configure! {:key->action {code :action} ... :button->action {...} :axis-index->action {...}})\n\n" ++
-            "Install the action bindings. Actions are keywords. Game codes are raw device codes (raylib key/mouse-button numbers, gamepad axis indices). Gamepad button and axis maps must be configured together or the config is rejected; one code may not bind two actions. Re-configuring replaces all previous bindings.",
+            "Install action bindings. Actions are keywords. Keys, mouse buttons, and gamepad axes use raylib codes. Add 256 to a raylib gamepad button code. The button and axis maps must be configured together. Re-configuring replaces the previous bindings.",
     );
     j.janet_def(mod, "configure", configure_fn, "(fbl.input/configure bindings)\n\nCompatibility alias for fbl.input/configure!.");
     j.janet_def(
