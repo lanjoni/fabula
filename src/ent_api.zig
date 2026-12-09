@@ -51,6 +51,7 @@ pub const State = struct {
     data: std.AutoHashMapUnmanaged(u32, j.Janet) = .empty,
     // entity id -> mesh handle (engine-managed prop, drawn by the host)
     meshes: std.AutoHashMapUnmanaged(u32, u32) = .empty,
+    mesh_revision: u64 = 0,
 
     pub fn init(allocator: std.mem.Allocator, assets: *render_assets.State) State {
         return .{ .allocator = allocator, .store = ecs.Store.init(allocator), .assets = assets };
@@ -68,6 +69,7 @@ pub const State = struct {
         if (self.meshes.get(id)) |h| {
             self.assets.release(h);
             _ = self.meshes.remove(id);
+            self.mesh_revision +%= 1;
         }
         if (self.data.get(id)) |d| {
             _ = j.janet_gcunroot(d);
@@ -196,6 +198,7 @@ fn cfunNew(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     if (handle) |id| {
         st.assets.retain(id);
         st.meshes.putAssumeCapacityNoClobber(e.id(), id);
+        st.mesh_revision +%= 1;
     }
     return j.janet_wrap_integer(@intCast(e.id()));
 }
@@ -282,8 +285,13 @@ fn cfunData(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     j.janet_fixarity(argc, 1);
     const st = state();
     const e = idOf(argv[0], "data");
-    const bag = st.data.get(e.id()) orelse
-        j.janet_panic("fbl.ent/data: unknown entity id");
+    if (st.data.get(e.id())) |bag| return bag;
+    if (!st.store.alive(e)) j.janet_panic("fbl.ent/data: unknown entity id");
+
+    st.data.ensureUnusedCapacity(st.allocator, 1) catch j.janet_panic("fbl.ent/data: out of memory");
+    const bag = j.janet_wrap_table(j.janet_table(0));
+    j.janet_gcroot(bag);
+    st.data.putAssumeCapacity(e.id(), bag);
     return bag;
 }
 
@@ -333,4 +341,12 @@ test "ent cfuns: spawn, data bag, transforms, teardown" {
     _ = try engine.eval("(fbl.ent/destroy! 4)");
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/get-pos 4)"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/data 4)"));
+
+    try std.testing.expectEqual(@as(u64, 0), engine.ent.mesh_revision);
+    _ = try engine.eval(
+        \\(fbl.ent/new! :mesh {:mesh (fbl.render/load-gltf "assets/test/croctile/waterfallGuide18.gltf")})
+    );
+    try std.testing.expectEqual(@as(u64, 1), engine.ent.mesh_revision);
+    _ = try engine.eval("(fbl.ent/remove-by-origin! :mesh)");
+    try std.testing.expectEqual(@as(u64, 2), engine.ent.mesh_revision);
 }

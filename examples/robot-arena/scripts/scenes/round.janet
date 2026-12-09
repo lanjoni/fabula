@@ -1,0 +1,35 @@
+(import entities/enemy :as enemy)
+(import entities/enemy/visual :as enemy-visual)
+(import entities/player :as player)
+(import scenes/arena :as arena)
+(import fbl/camera :as fbl.camera)
+(import fbl/ent :as fbl.ent)
+(import fbl/input :as fbl.input)
+
+(defn create!
+  "Spawn the player and enemies and set up the follow camera."
+  [state]
+  (player/create! state)
+  (def enemy-meshes (enemy-visual/load!))
+  (put state :enemies (map |(enemy/create! enemy-meshes $) arena/spawns))
+  (put state :score 0)
+  (fbl.camera/set-mode! :follow {:target (state :player) :offset [0 9 10] :lerp 9}))
+
+(defn destroy!
+  "Release the round's entities."
+  [state]
+  (fbl.ent/remove-by-origin! :robot-arena)
+  (table/clear state))
+
+(defn update!
+  "Run one round of gameplay or restart the round."
+  [state dt config]
+  (if (fbl.input/just-pressed? :restart)
+    (do
+      (destroy! state)
+      (create! state))
+    (do
+      (player/update! state dt config)
+      (def target (fbl.ent/get-pos (state :player)))
+      (when (= (state :score) (length arena/spawns)) (put state :result :won))
+      (enemy/update! state target dt config))))

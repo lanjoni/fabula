@@ -69,7 +69,7 @@ Decisions recorded 2026-12-03 (protocol tuning day + the reset
 follow-up):
 
 - `fbl.<ns>/fn` namespacing (above), verified against Janet 1.43.
-- `fbl.scene/register!` takes a MAP of scenes only (no key/def arity).
+- `fbl.scene/register!` takes scene definitions as one map (no key/def arity).
 - Thin-main contract (above).
 
 Planned namespaces (to be filled in as phases land):
@@ -78,12 +78,18 @@ Planned namespaces (to be filled in as phases land):
 
 Scenes follow a Phaser-like lifecycle, managed from Janet:
 
-- `(fbl.scene/register! {:key1 def1 :key2 def2 ...})` — the map form is
-  the only form. A def is a table/struct with optional `:preload`,
+- `(fbl.scene/register! scenes opts?)` — `scenes` is a map of scene keys
+  to tables or structs with optional `:preload`,
   `:create`, `:update`, `:destroy` functions and `:depends` (array of
   scene keys; missing and cyclic depends rejected). All scenes in one
   map share one graph validation, so they may depend on each other.
   Duplicate keys throw.
+  With `{:start-only [:key1 :key2]}`, the engine replaces the active
+  stack at the end of the frame. It starts the listed scenes in
+  order, from bottom to top. Keys must be distinct and registered.
+  Scenes omitted from the list stay registered and can start later
+  with `push!` or `switch!`. An empty list clears the stack. Without
+  the option, registration leaves scene activation to the caller.
 - `(fbl.scene/switch! key)` / `(fbl.scene/push! key)` / `(fbl.scene/pop!)`
   — deferred to end of frame (deactivating scenes run `:destroy`, new
   ones run `:preload` then `:create`).

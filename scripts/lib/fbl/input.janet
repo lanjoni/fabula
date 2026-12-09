@@ -11,7 +11,7 @@ Compatibility alias for fbl.input/configure!."
 (def configure!
   "(fbl.input/configure! {:key->action {code :action} ... :button->action {...} :axis-index->action {...}})
 
-Install action bindings. Actions are keywords. Keys, mouse buttons, and gamepad axes use raylib codes. Add 256 to a raylib gamepad button code. The button and axis maps must be configured together. Re-configuring replaces the previous bindings."
+Install action bindings. Actions are keywords. Keys, mouse buttons, and gamepad axes use raylib codes. Add 256 to a raylib gamepad button code. Mouse buttons can be configured on their own. Gamepad mappings require both button and axis maps. Re-configuring replaces the previous bindings."
   nil)
 
 (def just-pressed?

@@ -15,9 +15,9 @@ Stack the given scene on top without disturbing those below. Deferred to end of 
   nil)
 
 (def register!
-  "(fbl.scene/register! {:key1 def1 :key2 def2 ...})
+  "(fbl.scene/register! {:key1 def1 :key2 def2 ...} &opt {:start-only [:key1]})
 
-Register scenes (map form only). Each def is a table/struct with optional :preload, :create, :update, :destroy functions (:update takes {:frame n :delta dt}; the others take nothing) and :depends, an array of scene keys. Missing and cyclic depends across the registered set are rejected. Duplicate scene keys throw."
+Register scenes. Each def is a table/struct with optional :preload, :create, :update, :destroy functions (:update takes {:frame n :delta dt}; the others take nothing) and :depends, an array of scene keys. Missing and cyclic depends across the registered set are rejected. Duplicate scene keys throw. If supplied, :start-only replaces the active stack at the end of the frame with the listed scenes in order. Other scenes stay registered."
   nil)
 
 (def set-delta-factor!

@@ -396,6 +396,8 @@ test "phys cfuns: bodies spawn, step, sync and teardown" {
     );
     try testing.expectEqual(@as(f64, 1), c.janet_unwrap_number(floor));
     try testing.expectEqual(@as(f64, 2), c.janet_unwrap_number(box));
+    _ = try engine.eval("(put (fbl.ent/data 2) :health 3)");
+    try testing.expect(try engine.evalBoolean("(= ((fbl.ent/data 2) :health) 3)"));
 
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.phys/set-velocity! 42 [0 0 0])"));
     // Shape props are maps; the old tuple variants throw.
@@ -433,6 +435,7 @@ test "phys cfuns: bodies spawn, step, sync and teardown" {
     _ = try engine.eval("(fbl.phys/body-remove! 2)");
     try testing.expectEqual(@as(usize, 1), world.linkCount());
     try testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/get-pos 2)"));
+    try testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/data 2)"));
 
     // fbl.ent teardown also removes the body (the destroy hook).
     _ = try engine.eval("(fbl.phys/body-add! {:origin :props :shape {:kind :sphere :size [0.3]}})");
@@ -468,6 +471,8 @@ test "phys cfuns: character controller through the engine loop" {
         "(fbl.phys/character-new! {:origin :player :pos [0 0.8 0] :half-height 0.5 :radius 0.3 :max-slope-deg 50 :mass 20})",
     );
     try testing.expectEqual(@as(f64, 2), c.janet_unwrap_number(player));
+    _ = try engine.eval("(put (fbl.ent/data 2) :health 5)");
+    try testing.expect(try engine.evalBoolean("(= ((fbl.ent/data 2) :health) 5)"));
 
     try testing.expectError(error.EvalFailed, engine.eval("(fbl.phys/character-velocity 99)"));
     _ = try engine.eval("(fbl.phys/character-set-velocity! 2 [3 0 0])");

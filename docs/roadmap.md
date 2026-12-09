@@ -288,10 +288,10 @@ Restart plan (session boundaries flex). NEXT SESSION starts at 2.
    reloads (same machinery as native; save a script, the running
    wasm re-evaluates it). Gate: scripts/web-hotreload (save +
    re-eval + fix + second reload, asserted in-browser).
-10. Proof targets from the protocol day: combat (sensors/triggers,
-    health in ent/data, impulse knockback) and score (HUD). Their
-    known gaps (text/HUD surface, sensor/trigger overlap) get a mini
-    tuning round when they are reached.
+10. [x] Robot Arena (2026-12-09) proves combat and score in one
+    Janet game. Raycasts gate punch hits, entity data holds health,
+    physics impulses knock back capsule enemies, and the HUD shows
+    health and score. See docs/journal.md for the API gaps and checks.
 11. [x] Agent-refactor (flagged by the item-6 review, 2026-12-08; the
     agent does it, the human reviews): ALL TAGGED-TUPLE data shapes
     in the cfun surface go map-first — the human rejects

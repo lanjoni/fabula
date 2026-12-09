@@ -18,7 +18,7 @@ pub fn register(env: [*c]j.JanetTable, s: *input.State) fbl.Error!void {
         "configure!",
         configure_fn,
         "(fbl.input/configure! {:key->action {code :action} ... :button->action {...} :axis-index->action {...}})\n\n" ++
-            "Install action bindings. Actions are keywords. Keys, mouse buttons, and gamepad axes use raylib codes. Add 256 to a raylib gamepad button code. The button and axis maps must be configured together. Re-configuring replaces the previous bindings.",
+            "Install action bindings. Actions are keywords. Keys, mouse buttons, and gamepad axes use raylib codes. Add 256 to a raylib gamepad button code. Mouse buttons can be configured on their own. Gamepad mappings require both button and axis maps. Re-configuring replaces the previous bindings.",
     );
     j.janet_def(mod, "configure", configure_fn, "(fbl.input/configure bindings)\n\nCompatibility alias for fbl.input/configure!.");
     j.janet_def(
@@ -51,7 +51,7 @@ fn cfunConfigure(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
         error.InvalidCode => j.janet_panic("fbl.input/configure!: binding keys must be integer device codes"),
         error.InvalidAction => j.janet_panic("fbl.input/configure!: action values must be keywords or symbols"),
         error.HalfConfiguredGamepad => j.janet_panic(
-            "invalid input config: :button->action and :axis-index->action must be configured together, and a code may not bind two actions",
+            "invalid input config: gamepad mappings require button and axis maps, and a code may not bind two actions",
         ),
         error.OutOfMemory => j.janet_panic("out of memory configuring input"),
     };

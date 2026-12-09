@@ -27,15 +27,15 @@ pub const Config = struct {
     // Gamepad maps required together or neither; also rejects duplicate
     // bindings of a single key/button/axis to two actions.
     pub fn validate(self: *const Config) Error!void {
-        const has_buttons = self.buttons.len > 0;
         const has_axes = self.axes.len > 0;
-        if (has_buttons != has_axes) return error.HalfConfiguredGamepad;
+        if (has_axes and self.buttons.len == 0) return error.HalfConfiguredGamepad;
         for (self.keys, 0..) |a, i| {
             for (self.keys[i + 1 ..]) |b| {
                 if (a.key == b.key and a.action != b.action) return error.HalfConfiguredGamepad;
             }
         }
         for (self.buttons, 0..) |a, i| {
+            if (!has_axes and a.button >= gamepad_button_base) return error.HalfConfiguredGamepad;
             for (self.buttons[i + 1 ..]) |b| {
                 if (a.button == b.button and a.action != b.action) return error.HalfConfiguredGamepad;
             }
@@ -221,7 +221,7 @@ test "gamepad maps required together" {
     try cfg_ok.validate();
 
     const cfg_half = Config{ .buttons = &.{
-        .{ .button = 0, .action = 0 },
+        .{ .button = gamepad_button_base + 1, .action = 0 },
     } };
     try std.testing.expectError(error.HalfConfiguredGamepad, cfg_half.validate());
 }
