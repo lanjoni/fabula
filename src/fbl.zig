@@ -64,8 +64,8 @@ pub fn merge(env: [*c]j.JanetTable, comptime ns: []const u8) Error!void {
 }
 
 // The module table for fbl.<ns>: require returns the module's own env
-// table (cached by janet). cfuns bind into it: janet_def(mod, "configure",
-// ...) reaches scripts as fbl.input/configure once merged above.
+// table (cached by janet). cfuns bind into it: janet_def(mod, "configure!",
+// ...) reaches scripts as fbl.input/configure! once merged above.
 pub fn module(env: [*c]j.JanetTable, comptime ns: []const u8) Error![*c]j.JanetTable {
     const v = try doStringZ(env, "(require \"fbl/" ++ ns ++ "\")");
     if (j.janet_checktype(v, j.JANET_TABLE) == 0) {

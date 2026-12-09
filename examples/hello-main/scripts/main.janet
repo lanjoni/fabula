@@ -12,7 +12,7 @@
 (hello/log "boot ok")
 
 # Bindings are data configured once through the protocol.
-(fbl.input/configure {:key->action {27 :quit 32 :shoot}})
+(fbl.input/configure! {:key->action {27 :quit 32 :shoot}})
 
 (print "hello-main boot ok: janet " janet/version)
 (print (string "stats: " (fbl.render/stats)))

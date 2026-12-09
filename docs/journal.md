@@ -2668,3 +2668,12 @@ Agents read this first; the latest entry is the current truth.
   - Gates passed: 267 tests, ReleaseSafe native build, all 10 WASM
     bundles, web guard, native batch-view render and shutdown, and
     Chromium save and restore through `scripts/web-hotreload`.
+- 2026-12-09 — Engine review follow-up.
+  - `fbl.input/configure!` now matches the protocol. Existing callers
+    can still use `fbl.input/configure`. Examples and editor stubs use
+    the new spelling.
+  - Reviewed the renderer, assets, ECS, physics, navigation, input,
+    scripting, host, and build tooling. Findings and proposed fixes
+    are on PR #27.
+  - `scripts/check` passed. Native probes confirmed the texture lifetime,
+    entity validation, and multi-soup navigation findings.

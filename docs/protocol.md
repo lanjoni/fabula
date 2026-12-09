@@ -119,6 +119,7 @@ Game code queries actions, never raw keys:
 - `(fbl.input/configure! {:key->action ... :button->action ...
   :axis-index->action ...})` — gamepad keys optional, but both gamepad
   maps required together or neither; invalid config throws
+  (`fbl.input/configure` remains a compatibility alias)
 - `(fbl.input/pressed? action)`, `(fbl.input/just-pressed? action)`
 - `just-pressed?` flags clear at end of frame after update callbacks
 

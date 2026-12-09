@@ -434,7 +434,7 @@ test "input cfuns configure bindings and query actions" {
     const engine = try Engine.boot(.{});
     defer engine.shutdown();
     _ = try engine.eval(
-        "(fbl.input/configure {:key->action {87 :forward 71 :toggle} :button->action {1 :fire} :axis-index->action {5 :fire}})",
+        "(fbl.input/configure! {:key->action {87 :forward 71 :toggle} :button->action {1 :fire} :axis-index->action {5 :fire}})",
     );
 
     const none = try engine.eval("(tuple (fbl.input/pressed? :forward) (fbl.input/just-pressed? :forward))");
@@ -449,7 +449,7 @@ test "input cfuns configure bindings and query actions" {
     try std.testing.expectEqual(@as(c_int, 1), c.janet_truthy(c.janet_unwrap_tuple(on)[0]));
     try std.testing.expectEqual(@as(c_int, 1), c.janet_truthy(c.janet_unwrap_tuple(on)[1]));
 
-    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.input/configure {:key->action {71 :new} :button->action {1 :fire}})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.input/configure! {:key->action {71 :new} :button->action {1 :fire}})"));
     try std.testing.expect(engine.input.lookup("new") == null);
     engine.input.poll(.{ .keys = &.{87} });
     try std.testing.expect(try engine.evalBoolean("(fbl.input/pressed? :forward)"));
@@ -489,10 +489,10 @@ test "render cfun returns the last published frame snapshot" {
 test "input cfuns reject invalid configs and unknown actions" {
     const engine = try Engine.boot(.{});
     defer engine.shutdown();
-    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.input/configure {:button->action {1 :fire}})"));
-    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.input/configure {:key->action {87 :fire :a 87}})"));
-    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.input/configure {:key->action {87 1}})"));
-    _ = try engine.eval("(fbl.input/configure {:key->action {87 :forward}})");
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.input/configure! {:button->action {1 :fire}})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.input/configure! {:key->action {87 :fire :a 87}})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.input/configure! {:key->action {87 1}})"));
+    _ = try engine.eval("(fbl.input/configure! {:key->action {87 :forward}})");
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.input/pressed? :missing)"));
     // Unknown module: the fbl module tree does not leak bare aliases.
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.config :bad :key->action)"));

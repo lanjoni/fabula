@@ -21,7 +21,7 @@
 (import fbl/draw :as fbl.draw)
 (import fbl/render :as fbl.render)
 
-(fbl.input/configure
+(fbl.input/configure!
   {:key->action {87 :fwd 83 :back 65 :left 68 :right 32 :jump}
    :button->action {0 :fire}
    :axis-index->action {5 :fire}})

@@ -12,13 +12,15 @@ var registered: ?*input.State = null;
 pub fn register(env: [*c]j.JanetTable, s: *input.State) fbl.Error!void {
     registered = s;
     const mod = try fbl.module(env, "input");
+    const configure_fn = j.janet_wrap_cfunction(&cfunConfigure);
     j.janet_def(
         mod,
-        "configure",
-        j.janet_wrap_cfunction(&cfunConfigure),
-        "(fbl.input/configure {:key->action {code :action} ... :button->action {...} :axis-index->action {...}})\n\n" ++
+        "configure!",
+        configure_fn,
+        "(fbl.input/configure! {:key->action {code :action} ... :button->action {...} :axis-index->action {...}})\n\n" ++
             "Install the action bindings. Actions are keywords. Game codes are raw device codes (raylib key/mouse-button numbers, gamepad axis indices). Gamepad button and axis maps must be configured together or the config is rejected; one code may not bind two actions. Re-configuring replaces all previous bindings.",
     );
+    j.janet_def(mod, "configure", configure_fn, "(fbl.input/configure bindings)\n\nCompatibility alias for fbl.input/configure!.");
     j.janet_def(
         mod,
         "pressed?",
@@ -43,11 +45,11 @@ fn cfunConfigure(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     j.janet_fixarity(argc, 1);
     const st = registered orelse j.janet_panic("input state not initialized");
     if (!fbl.isMap(argv[0]))
-        j.janet_panic("fbl.input/configure expects a table or struct");
+        j.janet_panic("fbl.input/configure! expects a table or struct");
     configure(st, argv[0]) catch |err| switch (err) {
-        error.InvalidMap => j.janet_panic("fbl.input/configure: binding maps must be tables or structs"),
-        error.InvalidCode => j.janet_panic("fbl.input/configure: binding keys must be integer device codes"),
-        error.InvalidAction => j.janet_panic("fbl.input/configure: action values must be keywords or symbols"),
+        error.InvalidMap => j.janet_panic("fbl.input/configure!: binding maps must be tables or structs"),
+        error.InvalidCode => j.janet_panic("fbl.input/configure!: binding keys must be integer device codes"),
+        error.InvalidAction => j.janet_panic("fbl.input/configure!: action values must be keywords or symbols"),
         error.HalfConfiguredGamepad => j.janet_panic(
             "invalid input config: :button->action and :axis-index->action must be configured together, and a code may not bind two actions",
         ),
