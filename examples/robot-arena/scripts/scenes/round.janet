@@ -9,11 +9,11 @@
 (defn create!
   "Spawn the player and enemies and set up the follow camera."
   [state]
-  (player/create! state)
-  (def enemy-meshes (enemy-visual/load!))
-  (put state :enemies (map |(enemy/create! enemy-meshes $) arena/spawns))
-  (put state :score 0)
-  (fbl.camera/set-mode! :follow {:target (state :player) :offset [0 9 10] :lerp 9}))
+  (let [enemy-meshes (enemy-visual/load!)]
+    (player/create! state)
+    (put state :enemies (map |(enemy/create! enemy-meshes $) arena/spawns))
+    (put state :score 0)
+    (fbl.camera/set-mode! :follow {:target (state :player) :offset [0 9 10] :lerp 9})))
 
 (defn destroy!
   "Release the round's entities."
@@ -30,6 +30,6 @@
       (create! state))
     (do
       (player/update! state dt config)
-      (def target (fbl.ent/get-pos (state :player)))
-      (when (= (state :score) (length arena/spawns)) (put state :result :won))
-      (enemy/update! state target dt config))))
+      (let [target (fbl.ent/get-pos (state :player))]
+        (when (= (state :score) (length arena/spawns)) (put state :result :won))
+        (enemy/update! state target dt config))))

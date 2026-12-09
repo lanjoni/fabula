@@ -23,9 +23,9 @@
   (var found nil)
   (each p paths
     (when (nil? found)
-      (def f (fiber/new (fn [] (fbl.render/load-gltf p)) :ti))
-      (def res (resume f))
-      (when (= (fiber/status f) :dead) (set found res))))
+      (let [f (fiber/new (fn [] (fbl.render/load-gltf p)) :ti)
+            res (resume f)]
+        (when (= (fiber/status f) :dead) (set found res))))
   (or found (error (string "load-gltf: not found: " (first paths)))))
 
 # Original example's light control: travel accumulates x/z at 3/s with
@@ -46,8 +46,8 @@
 (var anim-frame 0)
 
 (defn normalize3 [v]
-  (def l (math/sqrt (+ (* (v 0) (v 0)) (* (v 1) (v 1)) (* (v 2) (v 2)))))
-  (map (fn [x] (/ x l)) v))
+  (let [l (math/sqrt (+ (* (v 0) (v 0)) (* (v 1) (v 1)) (* (v 2) (v 2))))]
+    (map (fn [x] (/ x l)) v))
 
 (fbl.scene/register!
   {:world
@@ -57,15 +57,14 @@
       # darker shadow tone (engine default strength is 0.4).
       (fbl.render/set-ambient! [0.1 0.1 0.1])
       (fbl.render/set-gamma! true)
-      (def sun-dir (map (fn [x] (- x)) travel))
-      (set light-id
-           (fbl.render/light-add! {:kind :directional
-                                   :cast-shadows true
-                                   :dir (normalize3 sun-dir)
-                                   :color [1 1 1]
-                                   :shadow-strength 0.25}))
-      (def robot (load-any (assets :robot)))
-      (set robot-h robot)
+      (let [sun-dir (map (fn [x] (- x)) travel)]
+        (set light-id
+             (fbl.render/light-add! {:kind :directional
+                                     :cast-shadows true
+                                     :dir (normalize3 sun-dir)
+                                     :color [1 1 1]
+                                     :shadow-strength 0.25})))
+      (set robot-h (load-any (assets :robot)))
       # Platform spans the original example's 10x1x10 GenMeshCube, cube
       # the 1x1x1 one; robot sits on its y=0.5 origin. The tint colors
       # (BLUE platform, WHITE cube) are the gen-mesh! albedos.
@@ -77,32 +76,32 @@
                                     :yaw 0.785 :pitch 0.615}))
     :update
     (fn [i]
-      (def dt (get i :delta))
-      # Arrow keys move the light (original's accumulate-then-normalize).
-      (var moved false)
-      (when (fbl.input/pressed? :light-left)
-        (put travel 0 (min (+ (travel 0) (* key-speed dt)) clamp-xy))
-        (set moved true))
-      (when (fbl.input/pressed? :light-right)
-        (put travel 0 (max (- (travel 0) (* key-speed dt)) (- clamp-xy)))
-        (set moved true))
-      (when (fbl.input/pressed? :light-up)
-        (put travel 2 (min (+ (travel 2) (* key-speed dt)) clamp-xy))
-        (set moved true))
-      (when (fbl.input/pressed? :light-down)
-        (put travel 2 (max (- (travel 2) (* key-speed dt)) (- clamp-xy)))
-        (set moved true))
-      (when moved
-        (fbl.render/light-set! light-id {:dir (normalize3 (map (fn [x] (- x)) travel))}))
-      # Auto-orbit: yaw += 0.5 rad/s (original speed).
-      (fbl.camera/orbit-rotate! (- (/ (* orbit-speed dt) orbit-rads-per-px)) 0)
-      # The robot's dance: per-frame pose advance (wraps at keyframes).
-      (set anim-frame (+ anim-frame 1))
-      (fbl.render/anim-frame! robot-h 0 anim-frame)
-      # Script-owned HUD.
-      (def stats (fbl.render/stats))
-      (fbl.draw/text! "Use the arrow keys to rotate the light!" 10 10 30 [232 46 46])
-      (fbl.draw/text! (string "FPS " (stats :fps)) 10 48 18 [232 46 46])
-      (fbl.draw/text! "fabula shadowmap (engine shadow pass + fbl.render lights)"
-                      10 (- 600 44) 12 [128 128 128]))}})
+      (let [dt (get i :delta)]
+        # Arrow keys move the light (original's accumulate-then-normalize).
+        (var moved false)
+        (when (fbl.input/pressed? :light-left)
+          (put travel 0 (min (+ (travel 0) (* key-speed dt)) clamp-xy))
+          (set moved true))
+        (when (fbl.input/pressed? :light-right)
+          (put travel 0 (max (- (travel 0) (* key-speed dt)) (- clamp-xy)))
+          (set moved true))
+        (when (fbl.input/pressed? :light-up)
+          (put travel 2 (min (+ (travel 2) (* key-speed dt)) clamp-xy))
+          (set moved true))
+        (when (fbl.input/pressed? :light-down)
+          (put travel 2 (max (- (travel 2) (* key-speed dt)) (- clamp-xy)))
+          (set moved true))
+        (when moved
+          (fbl.render/light-set! light-id {:dir (normalize3 (map (fn [x] (- x)) travel))}))
+        # Auto-orbit: yaw += 0.5 rad/s (original speed).
+        (fbl.camera/orbit-rotate! (- (/ (* orbit-speed dt) orbit-rads-per-px)) 0)
+        # The robot's dance: per-frame pose advance (wraps at keyframes).
+        (set anim-frame (+ anim-frame 1))
+        (fbl.render/anim-frame! robot-h 0 anim-frame)
+        # Script-owned HUD.
+        (let [stats (fbl.render/stats)]
+          (fbl.draw/text! "Use the arrow keys to rotate the light!" 10 10 30 [232 46 46])
+          (fbl.draw/text! (string "FPS " (stats :fps)) 10 48 18 [232 46 46])
+          (fbl.draw/text! "fabula shadowmap (engine shadow pass + fbl.render lights)"
+                          10 (- 600 44) 12 [128 128 128]))))}})
 (fbl.scene/switch! :world)

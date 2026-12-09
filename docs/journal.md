@@ -2759,3 +2759,14 @@ Agents read this first; the latest entry is the current truth.
     renders the queued circles. A native probe verified tracking
     and that leaving the viewport or stopping the HUD hides the
     reticle.
+  - Script style now follows the feles-tales binding rule: function
+    bodies hoist pure locals into `let` bindings (top-level defs stay
+    module surface; mutable locals stay var/set; engine singletons
+    keep var). Applied across all example scripts and the stub
+    generator; no API or data changes. Validated with a standalone
+    Janet 1.43.1 flycheck that compiles every top-level form with
+    stub ns/name bindings for engine cfuns. The vendored zjolt and
+    zrecast build.zig files do not compile with system Zig 0.17.1
+    (removed `.Debug` field), so `zig build test`, gen-stubs, and the
+    wasm bundles could not run this session; the failure predates the
+    refactor (verified on a clean tree).

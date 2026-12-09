@@ -8,34 +8,36 @@
 (def punch-alignment 0.66)
 
 (defn- visible-enemy? [from enemy pos]
-  (def hit (fbl.phys/raycast from pos))
-  (= enemy (get hit :body)))
+  (let [hit (fbl.phys/raycast from pos)]
+    (= enemy (get hit :body))))
 
 (defn punch!
   "Apply damage and knockback to enemies in reach."
   [state pos data config]
-  (def [fx fz] (data :facing))
-  (def rays @[])
-  (each enemy (state :enemies)
-    (def enemy-data (fbl.ent/data enemy))
-    (def target (fbl.ent/get-pos enemy))
-    (def [dx dz] (planar/direction pos target))
-    (when (and (> (enemy-data :health) 0)
-               (< (planar/distance pos target) (config :punch-reach))
-               (< (math/abs (- (pos 1) (target 1))) punch-half-height)
-               (> (+ (* dx fx) (* dz fz)) punch-alignment))
-      (def hit (fbl.phys/raycast pos target))
-      (def connected (= enemy (get hit :body)))
-      (array/push rays {:from pos :to (or (get hit :pos) target) :hit connected})
-      (when connected
-        (update enemy-data :health dec)
-        (put enemy-data :stun 0.38)
-        (put enemy-data :windup nil)
-        (def force (config :knockback))
-        (fbl.phys/apply-impulse! enemy [(* dx force) 2 (* dz force)])
-        (when (zero? (enemy-data :health))
-          (update state :score inc)))))
-  (put data :punch-rays rays))
+  (let [[fx fz] (data :facing)
+        rays @[]]
+    (each enemy (state :enemies)
+      (let [enemy-data (fbl.ent/data enemy)
+            target (fbl.ent/get-pos enemy)
+            [dx dz] (planar/direction pos target)]
+        (when
+          (and
+           (> (enemy-data :health) 0)
+           (< (planar/distance pos target) (config :punch-reach))
+           (< (math/abs (- (pos 1) (target 1))) punch-half-height)
+           (> (+ (* dx fx) (* dz fz)) punch-alignment))
+          (let [hit (fbl.phys/raycast pos target)
+                connected (= enemy (get hit :body))]
+            (array/push rays {:from pos :to (or (get hit :pos) target) :hit connected})
+            (when connected
+              (let [force (config :knockback)]
+                (update enemy-data :health dec)
+                (put enemy-data :stun 0.38)
+                (put enemy-data :windup nil)
+                (fbl.phys/apply-impulse! enemy [(* dx force) 2 (* dz force)])
+                (when (zero? (enemy-data :health))
+                  (update state :score inc))))))))
+    (put data :punch-rays rays)))
 
 (defn can-strike?
   "Check enemy attack range and line of sight."
@@ -47,10 +49,10 @@
 (defn damage-player!
   "Apply enemy damage when the player's grace period has ended."
   [state]
-  (def data (fbl.ent/data (state :player)))
-  (when (zero? (data :grace))
-    (put data :grace 0.95)
-    (update data :health dec)
-    (if (zero? (data :health))
-      (do (animation/start! data :die) (put state :result :lost))
-      (animation/start! data :damage))))
+  (let [data (fbl.ent/data (state :player))]
+    (when (zero? (data :grace))
+      (put data :grace 0.95)
+      (update data :health dec)
+      (if (zero? (data :health))
+        (do (animation/start! data :die) (put state :result :lost))
+        (animation/start! data :damage))))
