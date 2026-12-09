@@ -106,36 +106,45 @@ pub const State = struct {
     // Per-frame: updates in stack order with each scene's delta factor,
     // then the deferred transition (docs/protocol.md scene/).
     pub fn step(self: *State, frame: i64, dt_raw: f64) fbl.Error!void {
+        var update_result: fbl.Error!void = {};
         for (self.active.items) |k| {
             const factor = self.factors.get(k) orelse 1.0;
-            try self.callTick(k, "update", frame, dt_raw * factor);
+            self.callTick(k, "update", frame, dt_raw * factor) catch |err| {
+                update_result = err;
+                break;
+            };
         }
         try self.applyPending();
+        return update_result;
     }
 
-    fn fieldFn(self: *const State, k: Key, field: [*:0]const u8) ?j.Janet {
+    fn fieldFn(self: *const State, k: Key, field: [*:0]const u8) fbl.Error!?j.Janet {
         const def = self.defs.items[k];
         const v = j.janet_get(def, j.janet_ckeywordv(field));
         if (j.janet_checktype(v, j.JANET_NIL) != 0) return null;
+        if (j.janet_checktype(v, j.JANET_FUNCTION) == 0) {
+            self.logCallbackError(k, field, j.janet_cstringv("expected a function"));
+            return error.EvalFailed;
+        }
         return v;
     }
 
     fn call0(self: *State, k: Key, field: [*:0]const u8) fbl.Error!void {
-        const fnv = self.fieldFn(k, field) orelse return;
-        try pcallFn(fnv, 0, null, k, field);
+        const fnv = try self.fieldFn(k, field) orelse return;
+        try self.pcallFn(fnv, 0, null, k, field);
     }
 
     fn callTick(self: *State, k: Key, field: [*:0]const u8, frame: i64, delta: f64) fbl.Error!void {
-        const fnv = self.fieldFn(k, field) orelse return;
+        const fnv = try self.fieldFn(k, field) orelse return;
         // The frame argument is a fresh struct: root it until the pcall
         // has it on the fiber stack.
         const argv = [_]j.Janet{tickArg(frame, delta)};
         j.janet_gcroot(argv[0]);
         defer _ = j.janet_gcunroot(argv[0]);
-        try pcallFn(fnv, 1, &argv, k, field);
+        try self.pcallFn(fnv, 1, &argv, k, field);
     }
 
-    fn pcallFn(fnv: j.Janet, argc: i32, argv: ?[]const j.Janet, k: Key, field: [*:0]const u8) fbl.Error!void {
+    fn pcallFn(self: *const State, fnv: j.Janet, argc: i32, argv: ?[]const j.Janet, k: Key, field: [*:0]const u8) fbl.Error!void {
         var out: j.Janet = undefined;
         const fun = j.janet_unwrap_function(fnv);
         const sig = j.janet_pcall(
@@ -146,12 +155,16 @@ pub const State = struct {
             null,
         );
         if (sig != @as(j.JanetSignal, @intCast(j.JANET_SIGNAL_OK))) {
-            var head: [128]u8 = undefined;
-            const label = std.fmt.bufPrintZ(&head, "scene :{d} :{s}", .{ k, std.mem.span(field) }) catch
-                "scene callback";
-            fbl.logError(label, out);
+            self.logCallbackError(k, field, out);
             return error.EvalFailed;
         }
+    }
+
+    fn logCallbackError(self: *const State, k: Key, field: [*:0]const u8, value: j.Janet) void {
+        var buf: [256]u8 = undefined;
+        const label = std.fmt.bufPrint(&buf, "scene :{s} :{s}", .{ self.key_names.items[k], std.mem.span(field) }) catch
+            "scene callback";
+        fbl.logError(label, value);
     }
 
     fn applyPending(self: *State) fbl.Error!void {
@@ -162,27 +175,30 @@ pub const State = struct {
                 if (self.active.pop()) |k| try self.call0(k, "destroy");
             },
             .push => |k| {
+                try self.active.ensureUnusedCapacity(self.allocator, 1);
                 try self.activate(k);
-                try self.active.append(self.allocator, k);
+                self.active.appendAssumeCapacity(k);
             },
             .switch_to => |k| {
-                for (self.active.items) |sk| try self.call0(sk, "destroy");
-                self.active.clearRetainingCapacity();
+                try self.active.ensureTotalCapacity(self.allocator, 1);
+                try self.destroyActive();
                 try self.activate(k);
-                try self.active.append(self.allocator, k);
+                self.active.appendAssumeCapacity(k);
             },
         }
     }
 
-    // Hot-reload teardown (src/reload.zig): active scenes run :destroy
-    // in stack order, then everything resets so the re-evaluated main
-    // re-registers with the fresh definitions. A pending transition is
-    // dropped (its keys refer to cleared registrations; main re-queues
-    // its own switch). First destroy error propagates, matching the
-    // switch path.
-    pub fn reset(self: *State) fbl.Error!void {
-        for (self.active.items) |k| try self.call0(k, "destroy");
+    fn destroyActive(self: *State) fbl.Error!void {
+        var result: fbl.Error!void = {};
+        for (self.active.items) |k| self.call0(k, "destroy") catch |err| {
+            result = err;
+        };
         self.active.clearRetainingCapacity();
+        return result;
+    }
+
+    pub fn reset(self: *State) fbl.Error!void {
+        const result = self.destroyActive();
         self.factors.clearRetainingCapacity();
         self.pending = null;
         self.indices.clearRetainingCapacity();
@@ -195,6 +211,7 @@ pub const State = struct {
         self.dep_names.clearRetainingCapacity();
         for (self.defs.items) |d| _ = j.janet_gcunroot(d);
         self.defs.clearRetainingCapacity();
+        return result;
     }
 
     fn activate(self: *State, k: Key) fbl.Error!void {
@@ -222,176 +239,116 @@ fn wrapTick(frame: i64) j.Janet {
 
 const BatchEntry = struct {
     name: []const u8,
-    deps: std.ArrayListUnmanaged([]const u8) = .empty,
+    deps: []const []const u8,
     def: j.Janet,
 };
 
 fn cfunRegister(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     j.janet_fixarity(argc, 1);
     const st = registered orelse j.janet_panic("scene state not initialized");
-    const map = fbl.asStruct(argv[0]) orelse
+    if (!fbl.isMap(argv[0]))
         j.janet_panic("fbl.scene/register! expects a map of scenes (:key def)");
 
-    var batch = std.ArrayListUnmanaged(BatchEntry).empty;
-    defer {
-        for (batch.items) |*e| {
-            for (e.deps.items) |d| fbl.allocator.free(d);
-            e.deps.deinit(fbl.allocator);
-        }
-        batch.deinit(fbl.allocator);
-    }
-
-    var key = j.janet_wrap_nil();
-    while (true) {
-        key = j.janet_next(j.janet_wrap_struct(map), key);
-        if (j.janet_checktype(key, j.JANET_NIL) != 0) break;
-        const name = fbl.valueName(key) orelse
-            j.janet_panic("fbl.scene/register!: scene keys must be keywords or symbols");
-        const def = j.janet_get(j.janet_wrap_struct(map), key);
-        checkDef(name, def);
-
-        var entry = BatchEntry{ .name = name, .def = def };
-        readDeps(&entry, def);
-        batch.append(fbl.allocator, entry) catch
-            j.janet_panic("fbl.scene/register!: out of memory");
-    }
-
-    // Validate the batch together with the already-registered scenes.
-    var combined = std.ArrayListUnmanaged(scene_graph.Entry).empty;
-    defer combined.deinit(fbl.allocator);
-    for (st.key_names.items, st.dep_names.items) |n, ds| {
-        combined.append(fbl.allocator, .{ .name = n, .deps = ds }) catch
-            j.janet_panic("fbl.scene/register!: out of memory");
-    }
-    for (batch.items) |e| {
-        combined.append(fbl.allocator, .{ .name = e.name, .deps = e.deps.items }) catch
-            j.janet_panic("fbl.scene/register!: out of memory");
-    }
-    scene_graph.validate(fbl.allocator, combined.items) catch |err| switch (err) {
-        error.MissingDependency => j.janet_panic("fbl.scene/register!: :depends references an unknown scene"),
-        error.CyclicDependency => j.janet_panic("fbl.scene/register!: cyclic :depends"),
-        error.OutOfMemory => j.janet_panic("fbl.scene/register!: out of memory"),
+    var buf: [256]u8 = undefined;
+    const message = registerBatch(st, argv[0], &buf) catch |err| switch (err) {
+        error.DuplicateScene => "fbl.scene/register!: duplicate scene key",
+        error.MissingDependency => "fbl.scene/register!: :depends references an unknown scene",
+        error.CyclicDependency => "fbl.scene/register!: cyclic :depends",
+        error.OutOfMemory => "fbl.scene/register!: out of memory",
     };
-
-    for (batch.items) |e| {
-        if (st.lookup(e.name) != null) {
-            var buf: [256]u8 = undefined;
-            const msg = std.fmt.bufPrintZ(&buf, "fbl.scene/register!: scene :{s} is already registered", .{e.name}) catch
-                "fbl.scene/register!: duplicate scene key";
-            j.janet_panic(msg.ptr);
-        }
-    }
-    commit(st, batch.items) catch |err| switch (err) {
-        error.OutOfMemory => j.janet_panic("fbl.scene/register!: out of memory"),
-    };
+    if (message) |msg| j.janet_panic(msg.ptr);
     return j.janet_wrap_nil();
 }
 
-// Memory note: janet_panic is noreturn via longjmp, so the batch lists
-// above skip their defers on the error path only — bounded by the
-// invalid config's size.
-fn commit(st: *State, batch: []const BatchEntry) std.mem.Allocator.Error!void {
-    // Reserve everything up front, then dupe the owned strings per
-    // section with rollback errdefers; the final append loop cannot
-    // fail (capacity ensured, defs rooted before append).
-    const key_count = st.indices.count() + @as(u32, @intCast(batch.len));
-    try st.indices.ensureTotalCapacity(fbl.allocator, key_count);
-    try st.key_names.ensureUnusedCapacity(fbl.allocator, batch.len);
-    try st.dep_names.ensureUnusedCapacity(fbl.allocator, batch.len);
-    try st.defs.ensureUnusedCapacity(fbl.allocator, batch.len);
-
-    const name_base = st.key_names.items.len;
-    errdefer {
-        for (st.key_names.items[name_base..]) |n| fbl.allocator.free(n);
-        st.key_names.shrinkRetainingCapacity(name_base);
+fn registerBatch(st: *State, map: j.Janet, buf: []u8) scene_graph.Error!?[:0]const u8 {
+    var arena = std.heap.ArenaAllocator.init(st.allocator);
+    defer arena.deinit();
+    const scratch = arena.allocator();
+    var batch: std.ArrayListUnmanaged(BatchEntry) = .empty;
+    var combined: std.ArrayListUnmanaged(scene_graph.Entry) = .empty;
+    for (st.key_names.items, st.dep_names.items) |name, deps| {
+        try combined.append(scratch, .{ .name = name, .deps = deps });
     }
-    for (batch) |e| {
-        const dup = try fbl.allocator.dupe(u8, e.name);
-        st.key_names.appendAssumeCapacity(dup);
-    }
-
-    const dep_base = st.dep_names.items.len;
-    errdefer {
-        for (st.dep_names.items[dep_base..]) |ds| {
-            for (ds) |d| fbl.allocator.free(d);
-            fbl.allocator.free(ds);
+    var key = j.janet_wrap_nil();
+    while (true) {
+        key = j.janet_next(map, key);
+        if (j.janet_checktype(key, j.JANET_NIL) != 0) break;
+        const name = fbl.valueName(key) orelse
+            return "fbl.scene/register!: scene keys must be keywords or symbols";
+        const def = j.janet_get(map, key);
+        if (!fbl.isMap(def))
+            return std.fmt.bufPrintZ(buf, "fbl.scene/register!: scene :{s} def must be a table or struct", .{name}) catch
+                "fbl.scene/register!: scene def must be a table or struct";
+        for ([_][*:0]const u8{ "preload", "create", "update", "destroy" }) |field| {
+            const value = j.janet_get(def, j.janet_ckeywordv(field));
+            if (j.janet_checktype(value, j.JANET_NIL) == 0 and j.janet_checktype(value, j.JANET_FUNCTION) == 0)
+                return std.fmt.bufPrintZ(buf, "fbl.scene/register!: scene :{s} :{s} must be a function", .{ name, std.mem.span(field) }) catch
+                    "fbl.scene/register!: scene callback must be a function";
         }
-        st.dep_names.shrinkRetainingCapacity(dep_base);
-    }
-    for (batch) |e| {
-        st.dep_names.appendAssumeCapacity(try dupeDeps(&e));
-    }
+        const value = j.janet_get(def, j.janet_ckeywordv("depends"));
+        var deps: []const []const u8 = &.{};
+        if (j.janet_checktype(value, j.JANET_NIL) == 0) {
+            var items: [*c]const j.Janet = null;
+            var len: i32 = 0;
+            if (j.janet_indexed_view(value, &items, &len) == 0)
+                return "fbl.scene/register!: :depends must be an array of scene keys";
+            const names = try scratch.alloc([]const u8, @intCast(len));
+            for (items[0..@intCast(len)], names) |item, *dependency| {
+                dependency.* = fbl.valueName(item) orelse
+                    return "fbl.scene/register!: :depends entries must be scene keys";
+            }
+            deps = names;
+        }
 
-    const def_base = st.defs.items.len;
-    errdefer {
-        for (st.defs.items[def_base..]) |d| _ = j.janet_gcunroot(d);
-        st.defs.shrinkRetainingCapacity(def_base);
+        try batch.append(scratch, .{ .name = name, .deps = deps, .def = def });
+        try combined.append(scratch, .{ .name = name, .deps = deps });
     }
-    for (batch) |e| {
+    try scene_graph.validate(scratch, combined.items);
+    try commit(st, batch.items);
+    return null;
+}
+
+fn commit(st: *State, batch: []const BatchEntry) std.mem.Allocator.Error!void {
+    const allocator = st.allocator;
+    const key_count = st.indices.count() + @as(u32, @intCast(batch.len));
+    try st.indices.ensureTotalCapacity(allocator, key_count);
+    try st.key_names.ensureUnusedCapacity(allocator, batch.len);
+    try st.dep_names.ensureUnusedCapacity(allocator, batch.len);
+    try st.defs.ensureUnusedCapacity(allocator, batch.len);
+
+    const base = st.key_names.items.len;
+    errdefer {
+        for (st.key_names.items[base..]) |name| allocator.free(name);
+        st.key_names.shrinkRetainingCapacity(base);
+    }
+    for (batch) |e| st.key_names.appendAssumeCapacity(try allocator.dupe(u8, e.name));
+
+    errdefer {
+        for (st.dep_names.items[base..]) |deps| {
+            for (deps) |dep| allocator.free(dep);
+            allocator.free(deps);
+        }
+        st.dep_names.shrinkRetainingCapacity(base);
+    }
+    for (batch) |e| st.dep_names.appendAssumeCapacity(try dupeDeps(allocator, e.deps));
+
+    for (batch, 0..) |e, i| {
         j.janet_gcroot(e.def);
         st.defs.appendAssumeCapacity(e.def);
-    }
-
-    for (batch, 0..) |_, i| {
-        // Capacity ensured above; the key points into the owned name
-        // list, so this cannot fail.
-        st.indices.putAssumeCapacityNoClobber(st.key_names.items[name_base + i], @intCast(def_base + i));
+        st.indices.putAssumeCapacityNoClobber(st.key_names.items[base + i], @intCast(base + i));
     }
 }
 
-fn dupeDeps(e: *const BatchEntry) std.mem.Allocator.Error![]const []const u8 {
-    const ds = try fbl.allocator.alloc([]const u8, e.deps.items.len);
+fn dupeDeps(allocator: std.mem.Allocator, deps: []const []const u8) std.mem.Allocator.Error![]const []const u8 {
+    const owned = try allocator.alloc([]const u8, deps.len);
+    errdefer allocator.free(owned);
     var done: usize = 0;
-    errdefer {
-        for (ds[0..done]) |d| fbl.allocator.free(d);
-        fbl.allocator.free(ds);
-    }
-    for (e.deps.items, 0..) |d, i| {
-        ds[i] = try fbl.allocator.dupe(u8, d);
+    errdefer for (owned[0..done]) |dep| allocator.free(dep);
+    for (deps, owned) |dep, *dest| {
+        dest.* = try allocator.dupe(u8, dep);
         done += 1;
     }
-    return ds;
-}
-
-var msg_buf: [256]u8 = undefined;
-
-fn checkDef(name: []const u8, def: j.Janet) void {
-    var buf: [256]u8 = undefined;
-    const d = fbl.asStruct(def) orelse
-        fbl.panicFmt(&buf, "fbl.scene/register!: scene :{s} def must be a table or struct", .{name});
-    for ([_][*:0]const u8{ "preload", "create", "update", "destroy" }) |field| {
-        const v = j.janet_get(j.janet_wrap_struct(d), j.janet_ckeywordv(field));
-        const ok = j.janet_checktype(v, j.JANET_NIL) != 0 or
-            j.janet_checktype(v, j.JANET_FUNCTION) != 0;
-        if (!ok) {
-            const fname = std.mem.span(field);
-            fbl.panicFmt(&buf, "fbl.scene/register!: scene :{s} :{s} must be a function", .{ name, fname });
-        }
-    }
-    const deps = j.janet_get(j.janet_wrap_struct(d), j.janet_ckeywordv("depends"));
-    if (j.janet_checktype(deps, j.JANET_NIL) != 0) return;
-    const is_seq = j.janet_checktype(deps, j.JANET_TUPLE) != 0 or
-        j.janet_checktype(deps, j.JANET_ARRAY) != 0;
-    if (!is_seq)
-        fbl.panicFmt(&buf, "fbl.scene/register!: scene :{s} :depends must be an array of scene keys", .{name});
-}
-
-fn readDeps(entry: *BatchEntry, def: j.Janet) void {
-    const deps = j.janet_get(def, j.janet_ckeywordv("depends"));
-    if (j.janet_checktype(deps, j.JANET_NIL) != 0) return;
-    const n = j.janet_length(deps);
-    var i: i32 = 0;
-    while (i < n) : (i += 1) {
-        const item = j.janet_get(deps, j.janet_wrap_integer(i));
-        const name = fbl.valueName(item) orelse
-            j.janet_panic("fbl.scene/register!: :depends entries must be scene keys (keywords or symbols)");
-        // Own the bytes: the batch defer frees them with the host
-        // allocator, and janet keyword bytes are GC-managed.
-        const dup = fbl.allocator.dupe(u8, name) catch
-            j.janet_panic("fbl.scene/register!: out of memory");
-        entry.deps.append(fbl.allocator, dup) catch
-            j.janet_panic("fbl.scene/register!: out of memory");
-    }
+    return owned;
 }
 
 pub fn resolveKeyOrPanic(st: *State, v: j.Janet, fname: []const u8) Key {
@@ -485,6 +442,10 @@ test "scene lifecycle: register, switch, update, push, pop, factors" {
     try std.testing.expectError(error.EvalFailed, engine.eval(
         "(fbl.scene/register! {:m {:update 5}})",
     ));
+    try std.testing.expectError(error.EvalFailed, engine.eval(
+        "(fbl.scene/register! {:menu {} 'menu {}})",
+    ));
+    try std.testing.expect(engine.scene.lookup("menu") == null);
 
     _ = try engine.eval(
         \\(fbl.scene/register!
@@ -550,14 +511,43 @@ test "scene switch! destroys the stack and boots the new scene" {
 test "scene update errors eval-fail without crashing" {
     const engine = try @import("engine.zig").Engine.boot(.{});
     defer engine.shutdown();
-    _ = try engine.eval("(fbl.scene/register! {:bad {:update (fn [a] (error \"boom\"))}})");
+    _ = try engine.eval(
+        \\(def broken @{:update (fn [a] (error "boom"))})
+        \\(fbl.scene/register! @{:bad broken :good {}})
+    );
     _ = try engine.eval("(fbl.scene/switch! :bad)");
     // The deferred switch boots the scene at the end of the first step;
     // the update error surfaces on the second.
     try engine.scene.step(1, 0.125);
     try std.testing.expectError(error.EvalFailed, engine.scene.step(2, 0.125));
+
+    _ = try engine.eval("(put broken :update 5) (fbl.scene/switch! :good)");
+    try std.testing.expectError(error.EvalFailed, engine.scene.step(3, 0.125));
+    try std.testing.expectEqualSlices(Key, &.{engine.scene.lookup("good").?}, engine.scene.active.items);
+    try engine.scene.step(4, 0.125);
+
     const alive = try engine.eval("(+ 40 2)");
     try std.testing.expectEqual(@as(i32, 42), j.janet_unwrap_integer(alive));
+}
+
+test "scene reset clears the stack and registrations after destroy errors" {
+    const engine = try @import("engine.zig").Engine.boot(.{});
+    defer engine.shutdown();
+    _ = try engine.eval(
+        \\(var destroyed false)
+        \\(fbl.scene/register! {:first {:destroy (fn [] (error "destroy failed"))}
+        \\                      :second {:destroy (fn [] (set destroyed true))}})
+        \\(fbl.scene/push! :first)
+    );
+    try engine.scene.step(1, 0);
+    _ = try engine.eval("(fbl.scene/push! :second)");
+    try engine.scene.step(2, 0);
+
+    try std.testing.expectError(error.EvalFailed, engine.scene.reset());
+    try std.testing.expect(try engine.evalBoolean("destroyed"));
+    try std.testing.expectEqual(@as(usize, 0), engine.scene.active.items.len);
+    _ = try engine.eval("(fbl.scene/register! {:first {}}) (fbl.scene/switch! :first)");
+    try engine.scene.step(3, 0);
 }
 
 test "scene pop! on empty stack errors" {

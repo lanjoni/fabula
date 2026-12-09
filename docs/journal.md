@@ -2655,3 +2655,16 @@ Agents read this first; the latest entry is the current truth.
     CI-noise readers: zig build test sometimes prints a "failed
     command ... --listen=-" line while exiting 0 — pre-existing on
     the unchanged baseline too (verified via stash run).
+- 2026-12-09 — Phase 4 review of the Janet runtime and resource lifetime.
+  - Invalid input maps leave active bindings and action IDs intact.
+    Scene registration rejects duplicate names across keyword, symbol,
+    and string keys. Invalid registrations release temporary memory.
+  - Queued scene transitions still run after an update error. Scene
+    teardown calls every active destroy callback and clears the stack.
+  - Boot and reload use the same script configuration. File paths are
+    passed directly to Janet, and reload honors a custom main path.
+  - Failed mesh bakes preserve the source assets. Shutdown releases
+    baked meshes and their sources while the graphics context is open.
+  - Gates passed: 267 tests, ReleaseSafe native build, all 10 WASM
+    bundles, web guard, native batch-view render and shutdown, and
+    Chromium save and restore through `scripts/web-hotreload`.

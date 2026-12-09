@@ -228,19 +228,20 @@ fn cfunBake(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
         const pos = j.janet_get(item, j.janet_ckeywordv("pos"));
         if (j.janet_checktype(pos, j.JANET_NIL) == 0) _ = readVecN(pos, 3, "bake!", ":pos");
     }
-    const entries = fbl.allocator.alloc(render_assets.BakeEntry, @intCast(len)) catch
-        j.janet_panic("fbl.render/bake!: out of memory");
-    defer fbl.allocator.free(entries);
-    i = 0;
-    while (i < len) : (i += 1) {
-        const item = j.janet_get(argv[0], j.janet_wrap_integer(i));
-        const pos = j.janet_get(item, j.janet_ckeywordv("pos"));
-        entries[@intCast(i)] = .{
-            .handle = readHandle(j.janet_get(item, j.janet_ckeywordv("mesh")), "bake!"),
-            .pos = if (j.janet_checktype(pos, j.JANET_NIL) == 0) vec3Of(pos) else .{ 0, 0, 0 },
-        };
-    }
-    const handle = st.bake(entries) catch
+    const handle = bake: {
+        const entries = fbl.allocator.alloc(render_assets.BakeEntry, @intCast(len)) catch
+            j.janet_panic("fbl.render/bake!: out of memory");
+        defer fbl.allocator.free(entries);
+        for (entries, 0..) |*entry, index| {
+            const item = j.janet_get(argv[0], j.janet_wrap_integer(@intCast(index)));
+            const pos = j.janet_get(item, j.janet_ckeywordv("pos"));
+            entry.* = .{
+                .handle = readHandle(j.janet_get(item, j.janet_ckeywordv("mesh")), "bake!"),
+                .pos = if (j.janet_checktype(pos, j.JANET_NIL) == 0) vec3Of(pos) else .{ 0, 0, 0 },
+            };
+        }
+        break :bake st.bake(entries);
+    } catch
         j.janet_panic("fbl.render/bake!: bake failed (no host hook or GPU build failed)");
     return j.janet_wrap_integer(@intCast(handle));
 }

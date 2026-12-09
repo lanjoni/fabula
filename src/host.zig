@@ -304,81 +304,58 @@ const GltfStore = struct {
     // models).
     fn bake(ctx: *anyopaque, out_handle: u32, entries: []const render_assets.BakeEntry) bool {
         const self: *GltfStore = @ptrCast(@alignCast(ctx));
+        self.buildBake(out_handle, entries) catch return false;
+        return true;
+    }
+
+    fn buildBake(self: *GltfStore, out_handle: u32, entries: []const render_assets.BakeEntry) !void {
+        const allocator = fblAlloc();
         var out: std.ArrayListUnmanaged(BakeMesh) = .empty;
-        var fail = false;
-        var i: usize = 0;
-        while (i < entries.len and !fail) : (i += 1) {
-            // Group this source's consecutive instances into one
-            // batch run (identical handles cluster with same-pos
-            // neighbors; different handles start new runs).
-            const src = entries[i].handle;
-            const model = self.models.get(src) orelse {
-                // Baked batches are not legal bake sources (the merge
-                // reads per-mesh material layouts; a bake result is
-                // already batched). Models in hand, error clearly.
-                fail = true;
-                break;
-            };
-            var j = i;
-            while (j < entries.len and entries[j].handle == src) : (j += 1) {}
+        defer out.deinit(allocator);
+        errdefer for (out.items) |item| rl.UnloadMesh(item.mesh);
+
+        var start: usize = 0;
+        while (start < entries.len) {
+            const handle = entries[start].handle;
+            const model = self.models.get(handle) orelse return error.MissingSourceModel;
+            var end = start + 1;
+            while (end < entries.len and entries[end].handle == handle) : (end += 1) {}
+
             var sources: std.ArrayListUnmanaged(render_batch.Source) = .empty;
-            var k = i;
-            while (k < j) : (k += 1) {
-                var smi: usize = 0;
-                while (smi < @as(usize, @intCast(model.meshCount))) : (smi += 1) {
-                    sources.append(fblAlloc(), .{
-                        .mesh = model.meshes[smi],
-                        .material = model.meshMaterial[smi],
-                        .offset = entries[k].pos,
-                    }) catch {
-                        fail = true;
-                    };
+            defer sources.deinit(allocator);
+            for (entries[start..end]) |entry| {
+                for (0..@intCast(model.meshCount)) |i| {
+                    try sources.append(allocator, .{
+                        .mesh = model.meshes[i],
+                        .material = model.meshMaterial[i],
+                        .offset = entry.pos,
+                    });
                 }
             }
-            i = j - 1; // the outer loop advances off this group
-            if (fail) {
-                sources.deinit(fblAlloc());
-                break;
+            const batches = try render_batch.batch(allocator, sources.items);
+            defer render_batch.freeBatches(allocator, batches);
+            try out.ensureUnusedCapacity(allocator, batches.len);
+            for (batches) |batch| {
+                var mesh = batch.mesh;
+                rl.UploadMesh(&mesh, false);
+                const bounds_box = rl.GetMeshBoundingBox(batch.mesh);
+                // The batch still owns the CPU buffers. Raylib unloads the GPU buffers.
+                mesh.vertices = null;
+                mesh.texcoords = null;
+                mesh.normals = null;
+                mesh.indices = null;
+                out.appendAssumeCapacity(.{
+                    .mesh = mesh,
+                    .mat = @ptrCast(&model.materials[@intCast(batch.material)]),
+                    .tris = @intCast(mesh.triangleCount),
+                    .bmin = .{ bounds_box.min.x, bounds_box.min.y, bounds_box.min.z },
+                    .bmax = .{ bounds_box.max.x, bounds_box.max.y, bounds_box.max.z },
+                });
             }
-            defer sources.deinit(fblAlloc());
-            const batches = render_batch.batch(fblAlloc(), sources.items) catch {
-                fail = true;
-                break;
-            };
-            defer fblAlloc().free(batches);
-            for (batches) |*b| {
-                var uploaded = b.mesh;
-                rl.UploadMesh(&uploaded, false);
-                const bb = rl.GetMeshBoundingBox(b.mesh);
-                out.append(fblAlloc(), .{
-                    .mesh = uploaded,
-                    .mat = @ptrCast(&model.materials[@intCast(b.material)]),
-                    .tris = @intCast(b.mesh.triangleCount),
-                    .bmin = .{ bb.min.x, bb.min.y, bb.min.z },
-                    .bmax = .{ bb.max.x, bb.max.y, bb.max.z },
-                }) catch {
-                    rl.UnloadMesh(uploaded);
-                    fail = true;
-                    break;
-                };
-            }
-            for (batches) |*b| render_batch.freeBatchMesh(fblAlloc(), b);
+            start = end;
         }
-        defer out.deinit(fblAlloc());
-        if (fail) {
-            for (out.items) |*b| rl.UnloadMesh(b.mesh);
-            return false;
-        }
-        // The bakes map owns this slice from now on: the unload hook
-        // frees it after UnloadMesh of each entry. No defer-free here —
-        // a stale alias into freed scratch was the render-corrupting
-        // bug this hook first shipped with.
-        const owned = fblAlloc().dupe(BakeMesh, out.items) catch return false;
-        self.bakes.put(fblAlloc(), out_handle, owned) catch {
-            fblAlloc().free(owned);
-            return false;
-        };
-        return true;
+        try self.bakes.ensureUnusedCapacity(allocator, 1);
+        self.bakes.putAssumeCapacityNoClobber(out_handle, try out.toOwnedSlice(allocator));
     }
 
     // --- mesh-bounds hook: union of the loaded model's mesh boxes ---
@@ -531,7 +508,8 @@ fn webFrame() callconv(.c) void {
     frameOnce(h);
     if (h.e.shouldQuit()) {
         emscripten_cancel_main_loop();
-        rl.CloseWindow();
+        h_ptr = null;
+        shutdown(h.e, h.store, h.lit, h);
     }
 }
 
@@ -828,16 +806,23 @@ pub fn run(opts: Opts) !void {
     // Window first: load-gltf runs from scripts and needs a live GL
     // context behind the loader hook.
     rl.InitWindow(opts.width, opts.height, opts.title.ptr);
+    var owned_store: ?*GltfStore = null;
+    var owned_shader: ?rl.Shader = null;
+    var owned_harness: ?*Harness = null;
+    defer shutdown(e, owned_store, owned_shader, owned_harness);
+    if (!rl.IsWindowReady()) return error.WindowInitFailed;
     rl.SetTargetFPS(targetFps());
 
     const lit = lit_shader.load();
     if (lit.id == 0) return error.ShaderLoadFailed;
+    owned_shader = lit;
     lit_shader.setConfig(lit, if (envFlag("FABULA_UNLIT")) lit_shader.unlit_config else lit_shader.default_config);
 
     // Heap store: the harness (and on web the rAF callback) must see it
     // for the whole run; stack locals would dangle on web.
     const store = try fblAlloc().create(GltfStore);
     store.* = .{ .lit = lit };
+    owned_store = store;
     e.assets.setLoader(.{ .ctx = @ptrCast(store), .load = GltfStore.load, .unload = GltfStore.unload, .bounds = GltfStore.bounds });
     e.assets.setAnimHooks(.{ .ctx = @ptrCast(store), .count = GltfStore.animCount, .frame = GltfStore.animFrame });
     e.assets.setGenHooks(.{ .ctx = @ptrCast(store), .gen = GltfStore.gen });
@@ -845,19 +830,13 @@ pub fn run(opts: Opts) !void {
 
     if (opts.setup) |setup| try setup(@constCast(&e));
 
-    // Imports resolve under the game's script root; main is already
-    // computed above (the engine's reload state re-evaluates it).
-    var pbuf: [1024]u8 = undefined;
-    const path_insert = std.fmt.bufPrintZ(&pbuf, "(array/insert module/paths 0 [\"{s}/:all:.janet\" :source nil])", .{opts.scripts}) catch return error.OutOfMemory;
-    _ = try e.eval(path_insert);
-    // Script errors print their value through the engine's eval path and
-    // surface here as an error — never as a crash.
     _ = try e.evalFile(main_path);
 
     // Per-run state shared by the frame body. On web this lives on the
     // heap for the page's lifetime: the rAF main loop never returns from
     // run(), so neither stack locals nor run-time teardown exist there.
     const h = try fblAlloc().create(Harness);
+    owned_harness = h;
     h.* = .{
         .opts = opts,
         .e = e,
@@ -889,18 +868,20 @@ pub fn run(opts: Opts) !void {
             }
         }
     }
+}
 
-    // Free the models while the window/GL context is still alive; the
-    // engine shutdown's release path then finds an empty store. Done
-    // explicitly, not in a defer: hash map deinit undefines the struct,
-    // and shutdown's release still reads it after this.
-    store.models.deinit(fblAlloc());
-    store.models = .empty;
-    store.bakes.deinit(fblAlloc());
-    store.bakes = .empty;
-    store.anims.deinit(fblAlloc());
-    store.anims = .empty;
-
-    rl.CloseWindow();
+fn shutdown(e: eng.Engine, store: ?*GltfStore, shader: ?rl.Shader, harness: ?*Harness) void {
     e.shutdown();
+    if (harness) |h| {
+        if (h.shadow_pass) |*pass| pass.deinit();
+        fblAlloc().destroy(h);
+    }
+    if (store) |s| {
+        s.models.deinit(fblAlloc());
+        s.bakes.deinit(fblAlloc());
+        s.anims.deinit(fblAlloc());
+        fblAlloc().destroy(s);
+    }
+    if (shader) |lit| rl.UnloadShader(lit);
+    if (rl.IsWindowReady()) rl.CloseWindow();
 }

@@ -42,26 +42,12 @@ pub fn clearRegistered(s: *input.State) void {
 fn cfunConfigure(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     j.janet_fixarity(argc, 1);
     const st = registered orelse j.janet_panic("input state not initialized");
-    const cfg = fbl.asStruct(argv[0]) orelse
+    if (!fbl.isMap(argv[0]))
         j.janet_panic("fbl.input/configure expects a table or struct");
-
-    var keys = std.ArrayListUnmanaged(input.KeyBind).empty;
-    var buttons = std.ArrayListUnmanaged(input.ButtonBind).empty;
-    var axes = std.ArrayListUnmanaged(input.AxisBind).empty;
-    defer keys.deinit(fbl.allocator);
-    defer buttons.deinit(fbl.allocator);
-    defer axes.deinit(fbl.allocator);
-
-    readMap(cfg, "key->action", st, .key, &keys) catch |err| bindErr(err);
-    readMap(cfg, "button->action", st, .button, &buttons) catch |err| bindErr(err);
-    readMap(cfg, "axis-index->action", st, .axis, &axes) catch |err| bindErr(err);
-
-    st.resetBindings();
-    st.bind(&.{
-        .keys = keys.items,
-        .buttons = buttons.items,
-        .axes = axes.items,
-    }) catch |err| switch (err) {
+    configure(st, argv[0]) catch |err| switch (err) {
+        error.InvalidMap => j.janet_panic("fbl.input/configure: binding maps must be tables or structs"),
+        error.InvalidCode => j.janet_panic("fbl.input/configure: binding keys must be integer device codes"),
+        error.InvalidAction => j.janet_panic("fbl.input/configure: action values must be keywords or symbols"),
         error.HalfConfiguredGamepad => j.janet_panic(
             "invalid input config: :button->action and :axis-index->action must be configured together, and a code may not bind two actions",
         ),
@@ -70,51 +56,55 @@ fn cfunConfigure(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     return j.janet_wrap_nil();
 }
 
-// Note: janet_panic is noreturn via longjmp, so pending defer-freeing of
-// the binding lists above is skipped on the error path. Config errors are
-// small and rare; the memory is bounded by the invalid config size.
-fn bindErr(err: anyerror) noreturn {
-    switch (err) {
-        error.OutOfMemory => j.janet_panic("out of memory reading input config"),
-        else => unreachable,
-    }
+const ConfigError = input.Config.Error || error{ InvalidMap, InvalidCode, InvalidAction };
+
+fn configure(st: *input.State, cfg: j.Janet) ConfigError!void {
+    const action_count = st.names.count();
+    errdefer st.truncateActions(action_count);
+    var keys = std.ArrayListUnmanaged(input.KeyBind).empty;
+    var buttons = std.ArrayListUnmanaged(input.ButtonBind).empty;
+    var axes = std.ArrayListUnmanaged(input.AxisBind).empty;
+    defer keys.deinit(st.allocator);
+    defer buttons.deinit(st.allocator);
+    defer axes.deinit(st.allocator);
+
+    try readMap(cfg, "key->action", st, .key, &keys);
+    try readMap(cfg, "button->action", st, .button, &buttons);
+    try readMap(cfg, "axis-index->action", st, .axis, &axes);
+
+    try st.replaceBindings(&.{
+        .keys = keys.items,
+        .buttons = buttons.items,
+        .axes = axes.items,
+    });
 }
 
 fn readMap(
-    cfg: j.JanetStruct,
+    cfg: j.Janet,
     field_name: [*:0]const u8,
     st: *input.State,
     comptime kind: ConfigKey,
     out: anytype,
-) !void {
-    const field = j.janet_struct_get(cfg, j.janet_ckeywordv(field_name));
+) ConfigError!void {
+    const field = j.janet_get(cfg, j.janet_ckeywordv(field_name));
     if (j.janet_checktype(field, j.JANET_NIL) != 0) return;
-    const entries = fbl.asStruct(field) orelse
-        j.janet_panicf("fbl.input/configure: :%s must be a table or struct", field_name);
-    if (entries == null) return;
-    // Struct/table KV arrays contain empty slots; walk with janet_next.
+    if (!fbl.isMap(field)) return error.InvalidMap;
     var key = j.janet_wrap_nil();
     while (true) {
-        key = j.janet_next(j.janet_wrap_struct(entries), key);
+        key = j.janet_next(field, key);
         if (j.janet_checktype(key, j.JANET_NIL) != 0) break;
-        const kv_key = key;
-        const value = j.janet_get(j.janet_wrap_struct(entries), kv_key);
-        const code = codeOf(kv_key) orelse j.janet_panic("fbl.input/configure: binding keys must be numbers");
-        const action = try actionFor(st, value);
+        const code = codeOf(key) orelse return error.InvalidCode;
+        const name = fbl.valueName(j.janet_get(field, key)) orelse return error.InvalidAction;
+        const action = try st.action(name);
         switch (kind) {
-            .key => try out.append(fbl.allocator, .{ .key = code, .action = action }),
-            .button => try out.append(fbl.allocator, .{ .button = code, .action = action }),
-            .axis => try out.append(fbl.allocator, .{ .axis = code, .action = action }),
+            .key => try out.append(st.allocator, .{ .key = code, .action = action }),
+            .button => try out.append(st.allocator, .{ .button = code, .action = action }),
+            .axis => try out.append(st.allocator, .{ .axis = code, .action = action }),
         }
     }
 }
 
 const ConfigKey = enum { key, button, axis };
-
-fn actionFor(st: *input.State, v: j.Janet) !input.Action {
-    const name = fbl.valueName(v) orelse j.janet_panic("fbl.input/configure: action values must be keywords or symbols");
-    return st.action(name) catch error.OutOfMemory;
-}
 
 fn codeOf(v: j.Janet) ?u32 {
     if (j.janet_checktype(v, j.JANET_NUMBER) == 0) return null;
