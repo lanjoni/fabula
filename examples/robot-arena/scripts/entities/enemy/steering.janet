@@ -34,6 +34,6 @@
           (let [[away-x away-z] (planar/direction near pos)
                 weight (* 1.35 (- 1 (/ gap 1.4)))]
             (+= x (* weight away-x))
-            (+= z (* weight away-z))))))
+            (+= z (* weight away-z)))))))
   (let [divisor (max 1 (math/sqrt (+ (* x x) (* z z))))]
     [(/ x divisor) (/ z divisor)]))

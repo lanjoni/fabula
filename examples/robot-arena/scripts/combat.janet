@@ -55,4 +55,4 @@
       (update data :health dec)
       (if (zero? (data :health))
         (do (animation/start! data :die) (put state :result :lost))
-        (animation/start! data :damage))))
+        (animation/start! data :damage)))))

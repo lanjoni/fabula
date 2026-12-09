@@ -25,7 +25,7 @@
     (when (nil? found)
       (let [f (fiber/new (fn [] (fbl.render/load-gltf p)) :ti)
             res (resume f)]
-        (when (= (fiber/status f) :dead) (set found res))))
+        (when (= (fiber/status f) :dead) (set found res)))))
   (or found (error (string "load-gltf: not found: " (first paths)))))
 
 # Original example's light control: travel accumulates x/z at 3/s with
@@ -47,7 +47,7 @@
 
 (defn normalize3 [v]
   (let [l (math/sqrt (+ (* (v 0) (v 0)) (* (v 1) (v 1)) (* (v 2) (v 2))))]
-    (map (fn [x] (/ x l)) v))
+    (map (fn [x] (/ x l)) v)))
 
 (fbl.scene/register!
   {:world

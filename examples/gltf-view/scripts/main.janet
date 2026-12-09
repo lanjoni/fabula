@@ -22,7 +22,7 @@
       # shape guessing.
       (let [f (fiber/new (fn [] (fbl.render/load-gltf p)) :ti)
             res (resume f)]
-        (when (= (fiber/status f) :dead) (set found res))))
+        (when (= (fiber/status f) :dead) (set found res)))))
   (or found (error "load-gltf: waterfall fixture not found")))
 
 (var fixture nil)

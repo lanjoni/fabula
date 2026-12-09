@@ -180,7 +180,7 @@
                                       [(* walk-speed (mv 0)) vy (* walk-speed (mv 1))])
     (when (fbl.input/just-pressed? :fire)
       (let [p (fbl.ent/get-pos player-id)]
-        (launch-ball [(p 0) (+ (p 1) 0.6) (p 2)]))))
+        (launch-ball [(p 0) (+ (p 1) 0.6) (p 2)])))))
 
 # One tilted ramp as a solid staircase whose silhouette follows the
 # box's top face (fbl.draw has no rotation knob): steps rise from the

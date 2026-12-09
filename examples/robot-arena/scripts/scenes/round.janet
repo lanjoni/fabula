@@ -32,4 +32,4 @@
       (player/update! state dt config)
       (let [target (fbl.ent/get-pos (state :player))]
         (when (= (state :score) (length arena/spawns)) (put state :result :won))
-        (enemy/update! state target dt config))))
+        (enemy/update! state target dt config)))))
