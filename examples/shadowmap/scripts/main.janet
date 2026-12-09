@@ -71,7 +71,7 @@
       (fbl.ent/new! :scene {:mesh (fbl.render/gen-mesh! {:kind :cube :size [10 1 10]} [0 (/ 121 255) (/ 241 255)])
                             :pos [0 0 0]})
       (fbl.ent/new! :scene {:mesh (fbl.render/gen-mesh! {:kind :cube :size [1 1 1]}) :pos [1.5 1.0 -1.5]})
-      (fbl.ent/new! :scene {:mesh robot :pos [0 0.5 0]})
+      (fbl.ent/new! :scene {:mesh robot-h :pos [0 0.5 0]})
       (fbl.camera/set-mode! :orbit {:center [0 0 0] :distance 17.32
                                     :yaw 0.785 :pitch 0.615}))
     :update

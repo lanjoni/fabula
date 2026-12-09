@@ -2770,3 +2770,14 @@ Agents read this first; the latest entry is the current truth.
     (removed `.Debug` field), so `zig build test`, gen-stubs, and the
     wasm bundles could not run this session; the failure predates the
     refactor (verified on a clean tree).
+  - Follow-up fix on this session's binding refactor: the flycheck
+    compiled parsed forms but missed parser end state, so six files
+    kept a single unclosed paren and one kept a stale `robot` symbol;
+    one load-fixture variant also closed the `each` early so the
+    `(or found ...)` ran inside the loop and returned nil. The
+    fixture-probe files (batch-view, gltf-view, shadowmap) now keep
+    the exact shape verified by a plain-janet simulation of the
+    engine's stub load-gltf (returns the handle, not nil). Engine
+    suite green: 273/273, native ReleaseSafe, all 11 wasm bundles and
+    web-guard pass; gen-stubs output is byte-identical to the
+    committed stubs.

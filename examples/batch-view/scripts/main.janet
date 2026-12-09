@@ -22,8 +22,8 @@
     (when (nil? found)
       (let [f (fiber/new (fn [] (fbl.render/load-gltf p)) :ti)
             res (resume f)]
-        (when (= (fiber/status f) :dead) (set found res))))
-  (or found (error "batch-view: cannot load the Crocotile fixture"))))
+        (when (= (fiber/status f) :dead) (set found res)))))
+  (or found (error "batch-view: cannot load the Crocotile fixture")))
 
 (defn spread3 [b]
   (max (- ((b :max) 0) ((b :min) 0))
