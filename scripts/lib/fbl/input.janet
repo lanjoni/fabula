@@ -11,13 +11,19 @@ Compatibility alias for fbl.input/configure!."
 (def configure!
   "(fbl.input/configure! {:key->action {code :action} ... :button->action {...} :axis-index->action {...}})
 
-Install action bindings. Actions are keywords. Keys, mouse buttons, and gamepad axes use raylib codes. Add 256 to a raylib gamepad button code. The button and axis maps must be configured together. Re-configuring replaces the previous bindings."
+Install action bindings. Actions are keywords. Keys, mouse buttons, and gamepad axes use raylib codes. Add 256 to a raylib gamepad button code. Mouse buttons can be configured on their own. Gamepad mappings require both button and axis maps. Re-configuring replaces the previous bindings."
   nil)
 
 (def just-pressed?
   "(fbl.input/just-pressed? action)
 
 True on the frame the action first became held. Flags clear at the end of the frame."
+  nil)
+
+(def pointer-pos
+  "(fbl.input/pointer-pos) -> [x y] or nil
+
+Current pointer position in viewport pixels, or nil when the pointer is outside the viewport."
   nil)
 
 (def pressed?

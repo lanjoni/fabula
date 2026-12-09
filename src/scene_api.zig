@@ -16,6 +16,7 @@ pub const Key = u32;
 
 const Pending = union(enum) {
     switch_to: Key,
+    start_only: []Key,
     push: Key,
     pop,
 };
@@ -29,8 +30,8 @@ pub fn register(env: [*c]j.JanetTable, s: *State) fbl.Error!void {
         mod,
         "register!",
         j.janet_wrap_cfunction(&cfunRegister),
-        "(fbl.scene/register! {:key1 def1 :key2 def2 ...})\n\n" ++
-            "Register scenes (map form only). Each def is a table/struct with optional :preload, :create, :update, :destroy functions (:update takes {:frame n :delta dt}; the others take nothing) and :depends, an array of scene keys. Missing and cyclic depends across the registered set are rejected. Duplicate scene keys throw.",
+        "(fbl.scene/register! {:key1 def1 :key2 def2 ...} &opt {:start-only [:key1]})\n\n" ++
+            "Register scenes. Each def is a table/struct with optional :preload, :create, :update, :destroy functions (:update takes {:frame n :delta dt}; the others take nothing) and :depends, an array of scene keys. Missing and cyclic depends across the registered set are rejected. Duplicate scene keys throw. If supplied, :start-only replaces the active stack at the end of the frame with the listed scenes in order. Other scenes stay registered.",
     );
     j.janet_def(
         mod,
@@ -84,6 +85,7 @@ pub const State = struct {
     }
 
     pub fn deinit(self: *State) void {
+        self.setPending(null);
         for (self.defs.items) |d| _ = j.janet_gcunroot(d);
         self.defs.deinit(self.allocator);
         for (self.key_names.items) |n| self.allocator.free(n);
@@ -167,6 +169,14 @@ pub const State = struct {
         fbl.logError(label, value);
     }
 
+    fn setPending(self: *State, next: ?Pending) void {
+        if (self.pending) |previous| switch (previous) {
+            .start_only => |keys| self.allocator.free(keys),
+            else => {},
+        };
+        self.pending = next;
+    }
+
     fn applyPending(self: *State) fbl.Error!void {
         const p = self.pending orelse return;
         self.pending = null;
@@ -179,12 +189,27 @@ pub const State = struct {
                 try self.activate(k);
                 self.active.appendAssumeCapacity(k);
             },
-            .switch_to => |k| {
-                try self.active.ensureTotalCapacity(self.allocator, 1);
-                try self.destroyActive();
-                try self.activate(k);
-                self.active.appendAssumeCapacity(k);
+            .switch_to => |k| try self.replaceActive(&.{k}),
+            .start_only => |keys| {
+                defer self.allocator.free(keys);
+                try self.replaceActive(keys);
             },
+        }
+    }
+
+    fn replaceActive(self: *State, keys: []const Key) fbl.Error!void {
+        try self.active.ensureTotalCapacity(self.allocator, keys.len);
+        try self.destroyActive();
+        errdefer {
+            self.destroyActive() catch {};
+            self.setPending(null);
+        }
+        for (keys) |k| {
+            self.activate(k) catch |err| {
+                self.call0(k, "destroy") catch {};
+                return err;
+            };
+            self.active.appendAssumeCapacity(k);
         }
     }
 
@@ -200,7 +225,7 @@ pub const State = struct {
     pub fn reset(self: *State) fbl.Error!void {
         const result = self.destroyActive();
         self.factors.clearRetainingCapacity();
-        self.pending = null;
+        self.setPending(null);
         self.indices.clearRetainingCapacity();
         for (self.key_names.items) |n| self.allocator.free(n);
         self.key_names.clearRetainingCapacity();
@@ -244,13 +269,16 @@ const BatchEntry = struct {
 };
 
 fn cfunRegister(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
-    j.janet_fixarity(argc, 1);
+    j.janet_arity(argc, 1, 2);
     const st = registered orelse j.janet_panic("scene state not initialized");
     if (!fbl.isMap(argv[0]))
         j.janet_panic("fbl.scene/register! expects a map of scenes (:key def)");
+    if (argc == 2 and !fbl.isMap(argv[1]))
+        j.janet_panic("fbl.scene/register! expects an options map");
+    const start_only = if (argc == 2) j.janet_get(argv[1], j.janet_ckeywordv("start-only")) else j.janet_wrap_nil();
 
     var buf: [256]u8 = undefined;
-    const message = registerBatch(st, argv[0], &buf) catch |err| switch (err) {
+    const message = registerBatch(st, argv[0], start_only, &buf) catch |err| switch (err) {
         error.DuplicateScene => "fbl.scene/register!: duplicate scene key",
         error.MissingDependency => "fbl.scene/register!: :depends references an unknown scene",
         error.CyclicDependency => "fbl.scene/register!: cyclic :depends",
@@ -260,7 +288,7 @@ fn cfunRegister(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     return j.janet_wrap_nil();
 }
 
-fn registerBatch(st: *State, map: j.Janet, buf: []u8) scene_graph.Error!?[:0]const u8 {
+fn registerBatch(st: *State, map: j.Janet, start_only: j.Janet, buf: []u8) scene_graph.Error!?[:0]const u8 {
     var arena = std.heap.ArenaAllocator.init(st.allocator);
     defer arena.deinit();
     const scratch = arena.allocator();
@@ -304,7 +332,29 @@ fn registerBatch(st: *State, map: j.Janet, buf: []u8) scene_graph.Error!?[:0]con
         try combined.append(scratch, .{ .name = name, .deps = deps });
     }
     try scene_graph.validate(scratch, combined.items);
+
+    var startup_keys: ?[]Key = null;
+    errdefer if (startup_keys) |keys| st.allocator.free(keys);
+    if (j.janet_checktype(start_only, j.JANET_NIL) == 0) {
+        var items: [*c]const j.Janet = null;
+        var len: i32 = 0;
+        if (j.janet_indexed_view(start_only, &items, &len) == 0)
+            return "fbl.scene/register!: :start-only must be an array or tuple of scene keys";
+        const keys = try scratch.alloc(Key, @intCast(len));
+        for (items[0..keys.len], keys, 0..) |item, *key_out, i| {
+            const name = fbl.valueName(item) orelse
+                return "fbl.scene/register!: :start-only entries must be scene keys";
+            const scene_key: Key = for (combined.items, 0..) |entry, index| {
+                if (std.mem.eql(u8, entry.name, name)) break @intCast(index);
+            } else return "fbl.scene/register!: :start-only references an unknown scene";
+            if (std.mem.indexOfScalar(Key, keys[0..i], scene_key) != null)
+                return "fbl.scene/register!: duplicate :start-only scene";
+            key_out.* = scene_key;
+        }
+        startup_keys = try st.allocator.dupe(Key, keys);
+    }
     try commit(st, batch.items);
+    if (startup_keys) |keys| st.setPending(.{ .start_only = keys });
     return null;
 }
 
@@ -363,7 +413,7 @@ fn cfunSwitch(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     j.janet_fixarity(argc, 1);
     const st = registered orelse j.janet_panic("scene state not initialized");
     const k = resolveKeyOrPanic(st, argv[0], "switch!");
-    st.pending = .{ .switch_to = k };
+    st.setPending(.{ .switch_to = k });
     return j.janet_wrap_nil();
 }
 
@@ -371,7 +421,7 @@ fn cfunPush(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     j.janet_fixarity(argc, 1);
     const st = registered orelse j.janet_panic("scene state not initialized");
     const k = resolveKeyOrPanic(st, argv[0], "push!");
-    st.pending = .{ .push = k };
+    st.setPending(.{ .push = k });
     return j.janet_wrap_nil();
 }
 
@@ -381,7 +431,7 @@ fn cfunPop(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     const st = registered orelse j.janet_panic("scene state not initialized");
     if (st.active.items.len == 0)
         j.janet_panic("fbl.scene/pop!: no active scene");
-    st.pending = .pop;
+    st.setPending(.pop);
     return j.janet_wrap_nil();
 }
 
@@ -485,6 +535,63 @@ test "scene lifecycle: register, switch, update, push, pop, factors" {
     try engine.scene.step(5, 0.125);
     // hud still updates on the pop frame; its :destroy runs end of frame.
     try expectHits(&.{ "menu-update 0.0625", "hud-update", "hud-destroy" });
+}
+
+test "scene start-only activates an ordered subset and leaves other scenes registered" {
+    const engine = try @import("engine.zig").Engine.boot(.{});
+    defer {
+        resetHits();
+        engine.shutdown();
+    }
+    engine.define("t/hit", recordHit, "(t/hit v)\n\nTest spy.");
+
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.scene/register! {:arena {}} {:start-only :arena})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.scene/register! {:arena {}} {:start-only [:missing]})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.scene/register! {:arena {}} {:start-only [:arena 'arena]})"));
+    try std.testing.expect(engine.scene.lookup("arena") == null);
+
+    _ = try engine.eval(
+        \\(fbl.scene/register!
+        \\  {:hud {:depends [:arena] :create (fn [] (t/hit "hud-create"))}
+        \\   :debug {:create (fn [] (t/hit "debug-create"))
+        \\           :destroy (fn [] (t/hit "debug-destroy"))}
+        \\   :arena {:create (fn [] (t/hit "arena-create"))}}
+        \\  {:start-only [:arena :hud]})
+    );
+    try std.testing.expectEqual(@as(usize, 0), engine.scene.active.items.len);
+    try engine.scene.step(1, 0);
+    try expectHits(&.{ "arena-create", "hud-create" });
+    resetHits();
+
+    _ = try engine.eval("(fbl.scene/push! :debug)");
+    try engine.scene.step(2, 0);
+    try expectHits(&.{"debug-create"});
+    resetHits();
+
+    _ = try engine.eval("(fbl.scene/register! {} {:start-only []})");
+    try engine.scene.step(3, 0);
+    try expectHits(&.{"debug-destroy"});
+    try std.testing.expectEqual(@as(usize, 0), engine.scene.active.items.len);
+}
+
+test "scene start-only cleans up earlier scenes if startup fails" {
+    const engine = try @import("engine.zig").Engine.boot(.{});
+    defer {
+        resetHits();
+        engine.shutdown();
+    }
+    engine.define("t/hit", recordHit, "(t/hit v)\n\nTest spy.");
+    _ = try engine.eval(
+        \\(fbl.scene/register!
+        \\  {:first {:create (fn [] (t/hit "first-create"))
+        \\           :destroy (fn [] (t/hit "first-destroy"))}
+        \\   :broken {:create (fn [] (error "broken scene"))}
+        \\   :later {:create (fn [] (t/hit "later-create"))}}
+        \\  {:start-only [:first :broken :later]})
+    );
+    try std.testing.expectError(error.EvalFailed, engine.scene.step(1, 0));
+    try expectHits(&.{ "first-create", "first-destroy" });
+    try std.testing.expectEqual(@as(usize, 0), engine.scene.active.items.len);
 }
 
 test "scene switch! destroys the stack and boots the new scene" {

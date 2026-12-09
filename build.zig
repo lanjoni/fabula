@@ -420,4 +420,20 @@ pub fn build(b: *std.Build) void {
     const nav_physics_run = b.addRunArtifact(nav_physics_exe);
     const run_nav_physics_step = b.step("run-nav-physics", "Run the native nav+physics pushables demo (Janet port)");
     run_nav_physics_step.dependOn(&nav_physics_run.step);
+
+    const robot_arena_mod = b.createModule(.{
+        .root_source_file = b.path("examples/robot-arena/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "host", .module = host_mod }},
+    });
+    const robot_arena_exe = b.addExecutable(.{
+        .name = "fabula-robot-arena",
+        .root_module = robot_arena_mod,
+    });
+    b.installArtifact(robot_arena_exe);
+
+    const robot_arena_run = b.addRunArtifact(robot_arena_exe);
+    const run_robot_arena_step = b.step("run-robot-arena", "Run the native Robot Arena demo");
+    run_robot_arena_step.dependOn(&robot_arena_run.step);
 }

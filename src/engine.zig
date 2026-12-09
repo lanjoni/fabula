@@ -451,7 +451,7 @@ test "input cfuns configure bindings and query actions" {
     try std.testing.expectEqual(@as(c_int, 1), c.janet_truthy(c.janet_unwrap_tuple(on)[0]));
     try std.testing.expectEqual(@as(c_int, 1), c.janet_truthy(c.janet_unwrap_tuple(on)[1]));
 
-    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.input/configure! {:key->action {71 :new} :button->action {1 :fire}})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.input/configure! {:key->action {71 :new} :button->action {257 :fire}})"));
     try std.testing.expect(engine.input.lookup("new") == null);
     engine.input.poll(.{ .keys = &.{87} });
     try std.testing.expect(try engine.evalBoolean("(fbl.input/pressed? :forward)"));
@@ -464,6 +464,10 @@ test "input cfuns configure bindings and query actions" {
     try std.testing.expect(!try engine.evalBoolean("(fbl.input/pressed? :forward)"));
     engine.input.poll(.{ .keys = &.{71} });
     try std.testing.expect(try engine.evalBoolean("(fbl.input/just-pressed? :forward)"));
+
+    _ = try engine.eval("(fbl.input/configure! {:button->action {0 :fire}})");
+    engine.input.poll(.{ .keys = &.{}, .buttons = &.{0} });
+    try std.testing.expect(try engine.evalBoolean("(fbl.input/just-pressed? :fire)"));
 }
 
 test "render cfun returns the last published frame snapshot" {
@@ -491,7 +495,7 @@ test "render cfun returns the last published frame snapshot" {
 test "input cfuns reject invalid configs and unknown actions" {
     const engine = try Engine.boot(.{});
     defer engine.shutdown();
-    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.input/configure! {:button->action {1 :fire}})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.input/configure! {:button->action {257 :fire}})"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.input/configure! {:key->action {87 :fire :a 87}})"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.input/configure! {:key->action {87 1}})"));
     _ = try engine.eval("(fbl.input/configure! {:key->action {87 :forward}})");

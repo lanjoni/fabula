@@ -23,6 +23,12 @@ scripts/wasm                        # bundles into zig-out/web
 npx http-server zig-out/web         # then open fabula-input-demo.html
 ```
 
+Run Robot Arena with `tools/zig/zig build run-robot-arena` or open
+`fabula-robot-arena.html` from the web server. Use WASD to move, Space to
+jump, the mouse to aim, and left click to punch. Clear all six enemies
+before the robot runs out of health. Press R to restart and B to toggle
+the debug overlay.
+
 ## Live development
 
 Connect an editor (nvim + conjure, or any spork netrepl client) to a

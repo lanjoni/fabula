@@ -1,0 +1,34 @@
+(import entities/enemy :as enemy)
+(import scenes/arena :as arena)
+(import scenes/debug :as debug)
+(import scenes/hud :as hud)
+(import scenes/round :as round)
+(import fbl/input :as fbl.input)
+(import fbl/scene :as fbl.scene)
+
+(def round-state @{})
+(def tuning @{:walk-speed 4.2 :agent-speed 2.6 :punch-reach 2.15 :knockback 26})
+(var arena-light nil)
+(var debug-active false)
+
+(fbl.input/configure!
+  {:key->action {87 :forward 65 :left 83 :back 68 :right 32 :jump 82 :restart 66 :debug}
+   :button->action {0 :punch}})
+(fbl.scene/register!
+  {:arena {:create (fn [] (set arena-light (arena/create! enemy/radius)))
+           :update (fn [_] (arena/draw!))
+           :destroy (fn [] (arena/destroy! arena-light))}
+   :round {:depends [:arena]
+           :create (fn [] (round/create! round-state))
+           :update (fn [frame] (round/update! round-state (frame :delta) tuning))
+           :destroy (fn [] (round/destroy! round-state))}
+   :hud {:depends [:round]
+         :update (fn [_]
+                   (hud/draw! round-state)
+                   (when (fbl.input/just-pressed? :debug)
+                     (if debug-active (fbl.scene/pop!) (fbl.scene/push! :debug))))}
+   :debug {:depends [:round]
+           :create (fn [] (set debug-active true))
+           :update (fn [_] (debug/draw! round-state tuning))
+           :destroy (fn [] (set debug-active false))}}
+  {:start-only [:arena :round :hud]})

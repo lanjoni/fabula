@@ -27,15 +27,15 @@ pub const Config = struct {
     // Gamepad maps required together or neither; also rejects duplicate
     // bindings of a single key/button/axis to two actions.
     pub fn validate(self: *const Config) Error!void {
-        const has_buttons = self.buttons.len > 0;
         const has_axes = self.axes.len > 0;
-        if (has_buttons != has_axes) return error.HalfConfiguredGamepad;
+        if (has_axes and self.buttons.len == 0) return error.HalfConfiguredGamepad;
         for (self.keys, 0..) |a, i| {
             for (self.keys[i + 1 ..]) |b| {
                 if (a.key == b.key and a.action != b.action) return error.HalfConfiguredGamepad;
             }
         }
         for (self.buttons, 0..) |a, i| {
+            if (!has_axes and a.button >= gamepad_button_base) return error.HalfConfiguredGamepad;
             for (self.buttons[i + 1 ..]) |b| {
                 if (a.button == b.button and a.action != b.action) return error.HalfConfiguredGamepad;
             }
@@ -60,6 +60,7 @@ pub const State = struct {
     held_flags: []bool = &.{},
     desired: []bool = &.{},
     just_pressed: []bool = &.{},
+    pointer_pos: ?[2]f32 = null,
 
     pub fn init(allocator: std.mem.Allocator) State {
         return .{ .allocator = allocator };
@@ -152,10 +153,12 @@ pub const State = struct {
         keys: []const u32,
         buttons: []const u32 = &.{},
         axes: []const f32 = &.{},
+        pointer_pos: ?[2]f32 = null,
     };
 
     // OR semantics: an action is held when any of its sources is pressed.
     pub fn poll(self: *State, p: Poll) void {
+        self.pointer_pos = p.pointer_pos;
         @memset(self.desired[0..self.held_flags.len], false);
         var it = self.key_to_action.iterator();
         while (it.next()) |kv| {
@@ -221,7 +224,7 @@ test "gamepad maps required together" {
     try cfg_ok.validate();
 
     const cfg_half = Config{ .buttons = &.{
-        .{ .button = 0, .action = 0 },
+        .{ .button = gamepad_button_base + 1, .action = 0 },
     } };
     try std.testing.expectError(error.HalfConfiguredGamepad, cfg_half.validate());
 }

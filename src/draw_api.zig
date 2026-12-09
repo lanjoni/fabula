@@ -24,6 +24,7 @@ pub fn register(env: [*c]j.JanetTable, q: *draw.Queue) fbl.Error!void {
     j.janet_def(mod, "plane!", j.janet_wrap_cfunction(jz.cfun("plane!", plane)), "(fbl.draw/plane! pos [hx hz] color)\n\nQueue a solid ground plane.");
     j.janet_def(mod, "grid!", j.janet_wrap_cfunction(jz.cfun("grid!", grid)), "(fbl.draw/grid! rows spacing)\n\nQueue the debug grid rows x rows.");
     j.janet_def(mod, "text!", j.janet_wrap_cfunction(jz.cfun("text!", text)), "(fbl.draw/text! string x y size color)\n\nQueue 2D text at x y (screen pixels), font size in points.");
+    j.janet_def(mod, "circle-wires!", j.janet_wrap_cfunction(jz.cfun("circle-wires!", circleWires)), "(fbl.draw/circle-wires! center radius color)\n\nQueue a 2D circle outline in viewport pixels. The center is [x y] and the radius must be positive.");
     // Re-merge so the merged prefix bindings see the cfuns just bound.
     try fbl.merge(env, "draw");
 }
@@ -226,6 +227,22 @@ fn grid(rows: j.Janet, spacing: j.Janet) j.Janet {
     });
 }
 
+fn circleWires(center: j.Janet, radius: j.Janet, color: j.Janet) j.Janet {
+    if (seqLen(center) != 2) j.janet_panic("fbl.draw/circle-wires!: center must have 2 numbers");
+    const r = readScalar(radius, "circle-wires!", "radius");
+    if (r <= 0) j.janet_panic("fbl.draw/circle-wires!: radius must be positive");
+    return push(.{
+        .kind = .circle_wires,
+        .pos = .{
+            numberAt(center, 0, "circle-wires!", "center"),
+            numberAt(center, 1, "circle-wires!", "center"),
+            0,
+        },
+        .params = .{ r, 0, 0 },
+        .color = readColor(color, "circle-wires!"),
+    });
+}
+
 fn text(msg: j.Janet, x: j.Janet, y: j.Janet, size: j.Janet, color: j.Janet) j.Janet {
     const pixels = [3]c_int{
         readPixel(x, "text!", "x", std.math.minInt(c_int), std.math.maxInt(c_int)),
@@ -257,14 +274,17 @@ test "draw cfuns queue geometry and text" {
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/sphere! [0 0 0] :r [10 20 30])"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/grid! 1e30 1)"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/text! \"hi\" 10 20 1e30 [0 255 0])"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/circle-wires! [10 20 30] 6 [255 0 0])"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/circle-wires! [10 20] 0 [255 0 0])"));
 
     _ = try engine.eval("(fbl.draw/cube! [1 2 3] [1 1 1] [255 0 0 128])");
     _ = try engine.eval("(fbl.draw/cube! [0 0 0] [1 1 1] [255 0 0] [0 0 0.70710678 0.70710678])");
     _ = try engine.eval("(fbl.draw/line! [0 0 0] [1 2 3] [10 20 30])");
     _ = try engine.eval("(fbl.draw/grid! 12 1)");
     _ = try engine.eval("(fbl.draw/text! \"hi\" 10 20 24 [0 255 0])");
+    _ = try engine.eval("(fbl.draw/circle-wires! [10.5 20] 6 [255 0 0 128])");
     const items = engine.draw.items.items;
-    try std.testing.expectEqual(@as(usize, 5), items.len);
+    try std.testing.expectEqual(@as(usize, 6), items.len);
     try std.testing.expectEqual(draw.Kind.cube, items[0].kind);
     try std.testing.expectEqual(@as(f32, 2), items[0].pos[1]);
     try std.testing.expectEqual(@as(u8, 128), items[0].color[3]);
@@ -274,6 +294,10 @@ test "draw cfuns queue geometry and text" {
     try std.testing.expectEqual(draw.Kind.grid, items[3].kind);
     try std.testing.expectEqual(draw.Kind.text, items[4].kind);
     try std.testing.expectEqualStrings("hi", items[4].text);
+    try std.testing.expectEqual(draw.Kind.circle_wires, items[5].kind);
+    try std.testing.expectEqual([3]f32{ 10.5, 20, 0 }, items[5].pos);
+    try std.testing.expectEqual(@as(f32, 6), items[5].params[0]);
+    try std.testing.expectEqual(@as(u8, 128), items[5].color[3]);
 
     engine.draw.clear();
     try std.testing.expectEqual(@as(usize, 0), engine.draw.len());

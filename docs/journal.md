@@ -2695,3 +2695,67 @@ Agents read this first; the latest entry is the current truth.
   - All ten native examples matched the pre-PR screenshots on frame
     120 with the same fixed 60 Hz step. The old 51 GiB local Zig
     cache was removed before rebuilding.
+- 2026-12-09 — Phase 4 step 10, Robot Arena.
+  - The Janet game uses mouse aim, a follow camera, and the robot GLB
+    for walk, jump, punch, and death. The first frames of Robot_No
+    serve as a damage reaction. Six capsule enemies follow navmesh
+    routes, steer away from each other, and collide with walls and
+    other capsules. Health, hit timing, score, and restart live in
+    the scripts.
+  - The example exposed three engine bugs. Mouse bindings required an
+    axis map, physics entities could not store script data, and
+    batched rendering discarded the index pointer needed by raylib
+    to draw indexed triangles. The fixes keep the current API.
+  - Punches check a script-owned range and cone, then raycast for
+    line of sight. A future overlap query could replace the target
+    scan and support triggers. Animation names and frame counts would
+    remove the need for clip indices and frame limits copied from
+    the asset. A rotation constraint for driven bodies could keep
+    capsule agents upright without relying on angular damping.
+  - `scripts/check` passed, including all eleven WASM bundles.
+    Native input probes verified movement, jump, damage, death,
+    capsule contact, blocked punches, knockback, a 6/6 win, restart,
+    and NetREPL reload. Chromium rendered the arena, ran keyboard
+    and mouse input, and reloaded an imported module on edit and
+    restore.
+  - Native follow-up. The mouse ray kept updating during swings while
+    the player script held its facing. Aim now follows the mouse
+    during punches, damage, and after victory. Native probes confirmed
+    that a punch uses the facing at impact and that the reticle tracks
+    while the X11 cursor is hidden. `scripts/check` passed.
+  - The separate freeze while walking occurred on a touchpad with
+    libinput Disable While Typing enabled. This filter can suppress
+    pointer motion while physical clicks still work. The player
+    reported a round without the freeze after the X11 setting was
+    turned off for the session.
+  - Enemy removal and mesh creation could drop the whole shadow pass
+    for one frame. The host now tracks changes to mesh entities and
+    refreshes bounds before rendering shadows. In native frame captures,
+    both events left the static blocker's shadow pixels unchanged.
+  - Robot Arena now follows the feles-tales split between scene
+    lifecycle, entities, and HUD. Combat, enemy steering, and player
+    animation live in small modules. Native probes passed for combat
+    and hot reload of the nested animation module.
+  - Enemy robots use shared body and head meshes with invisible
+    capsule colliders. A status light shows windup, damage, and stun.
+    Native frame captures confirmed that the meshes cast shadows.
+    Native probes also confirmed collider tracking and mesh cleanup
+    when all six enemies were defeated. The tests, native build, and
+    all eleven WASM bundles passed.
+  - Robot Arena registers the arena, round, HUD, and debug overlay
+    as separate scenes. The default stack starts the arena, round,
+    and HUD. B starts or stops the debug scene. R resets gameplay
+    inside the round scene and keeps the arena and overlays active.
+    Native input and frame probes verified both controls and that
+    hot reload restores the default stack. `scripts/check` passed.
+  - `fbl.scene/register!` accepts `:start-only` in an options map.
+    The engine starts the listed scenes in order at the frame
+    boundary. Robot Arena lists the arena, round, and HUD. Debug
+    stays registered for B to start. The debug overlay shows punch
+    reach and the rays recorded at impact, with green hits and red
+    blocked rays. Native frame probes verified both colors.
+  - The HUD script draws the reticle with `fbl.input/pointer-pos`
+    and `fbl.draw/circle-wires!`. The host polls the pointer and
+    renders the queued circles. A native probe verified tracking
+    and that leaving the viewport or stopping the HUD hides the
+    reticle.

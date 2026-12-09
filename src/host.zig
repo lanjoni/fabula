@@ -367,15 +367,16 @@ const GltfStore = struct {
             const batches = try render_batch.batch(allocator, sources.items);
             defer render_batch.freeBatches(allocator, batches);
             try out.ensureUnusedCapacity(allocator, batches.len);
-            for (batches) |batch| {
+            for (batches) |*batch| {
                 var mesh = batch.mesh;
                 rl.UploadMesh(&mesh, false);
                 const bounds_box = rl.GetMeshBoundingBox(batch.mesh);
-                // The batch still owns the CPU buffers. Raylib unloads the GPU buffers.
+                // DrawMesh uses the index pointer to select indexed drawing.
+                // Transfer the libc index buffer to UnloadMesh.
+                batch.mesh.indices = null;
                 mesh.vertices = null;
                 mesh.texcoords = null;
                 mesh.normals = null;
-                mesh.indices = null;
                 out.appendAssumeCapacity(.{
                     .mesh = mesh,
                     .mat = @ptrCast(&model.materials[@intCast(batch.material)]),
@@ -422,8 +423,6 @@ fn drawMeshEntities(
     e: *eng.Engine,
     store: *GltfStore,
     stats: bool,
-    min: ?*[3]f32,
-    max: ?*[3]f32,
 ) usize {
     var drawn: usize = 0;
     for (e.ent.store.entries.items) |entry| {
@@ -438,7 +437,6 @@ fn drawMeshEntities(
                 rl.DrawMesh(b.mesh, b.mat.*, ident_mat);
                 if (stats) e.render.recordMesh(@intCast(b.tris));
                 drawn += 1;
-                if (min != null and max != null) foldBounds(min.?, max.?, &m, .{ b.bmin, b.bmax });
             }
             rlPopMatrix();
             continue;
@@ -446,7 +444,6 @@ fn drawMeshEntities(
         const asset = store.models.get(handle) orelse continue;
         const model = asset.model;
         const m = eng.ecs.toMat(entry.transform);
-        if (min != null and max != null) foldBounds(min.?, max.?, &m, asset.bounds);
         rlPushMatrix();
         rlMultMatrixf(@ptrCast(&m));
         var smi: usize = 0;
@@ -459,6 +456,29 @@ fn drawMeshEntities(
         rlPopMatrix();
     }
     return drawn;
+}
+
+fn refreshMeshBounds(h: *Harness) void {
+    const ent = h.e.ent;
+    h.bounds_min = @splat(std.math.floatMax(f32));
+    h.bounds_max = @splat(-std.math.floatMax(f32));
+    h.have_bounds = false;
+
+    var meshes = ent.meshes.iterator();
+    while (meshes.next()) |mesh| {
+        const transform = ent.store.transform(@enumFromInt(mesh.key_ptr.*)) orelse continue;
+        const matrix = eng.ecs.toMat(transform.*);
+        const handle = mesh.value_ptr.*;
+        if (h.store.bakes.get(handle)) |batch| {
+            for (batch) |part| {
+                foldBounds(&h.bounds_min, &h.bounds_max, &matrix, .{ part.bmin, part.bmax });
+                h.have_bounds = true;
+            }
+        } else if (h.store.models.get(handle)) |model| {
+            foldBounds(&h.bounds_min, &h.bounds_max, &matrix, model.bounds);
+            h.have_bounds = true;
+        }
+    }
 }
 
 fn foldBounds(min: *[3]f32, max: *[3]f32, matrix: *const [16]f32, bounds: [2][3]f32) void {
@@ -508,8 +528,7 @@ pub const Harness = struct {
     bounds_min: [3]f32 = .{ 0, 0, 0 },
     bounds_max: [3]f32 = .{ 0, 0, 0 },
     have_bounds: bool = false,
-    bounds_next_id: u32 = 0,
-    bounds_entity_count: usize = 0,
+    bounds_mesh_revision: u64 = 0,
 
     // Device adapter state: held key/button codes and axis values, read
     // fresh every frame.
@@ -567,10 +586,13 @@ fn frameOnce(h: *Harness) void {
             h.axes[i] = rl.GetGamepadAxisMovement(0, @intCast(i));
         }
     }
+    const mouse = rl.GetMousePosition();
+    const mouse_pos: [2]f32 = .{ mouse.x, mouse.y };
     e.input.poll(.{
         .keys = h.held_keys[0..key_count],
         .buttons = h.held_buttons[0..button_count],
         .axes = &h.axes,
+        .pointer_pos = if (rl.IsCursorOnScreen()) mouse_pos else null,
     });
 
     // Pointer deltas feed fbl.camera's orbit state when the mode is
@@ -584,8 +606,7 @@ fn frameOnce(h: *Harness) void {
 
     // Device feed for the camera surface: pointer pixel position and
     // viewport back the screen-ray picking cfun.
-    const mouse = rl.GetMousePosition();
-    e.cam.pointer = .{ mouse.x, mouse.y };
+    e.cam.pointer = mouse_pos;
     e.cam.viewport = .{
         @floatFromInt(rl.GetScreenWidth()),
         @floatFromInt(rl.GetScreenHeight()),
@@ -613,11 +634,9 @@ fn frameOnce(h: *Harness) void {
     // update callbacks.
     e.input.endFrame();
 
-    const entities = &e.ent.store;
-    if (h.bounds_next_id != entities.next_id or h.bounds_entity_count != entities.count()) {
-        h.bounds_next_id = entities.next_id;
-        h.bounds_entity_count = entities.count();
-        h.have_bounds = false;
+    if (h.bounds_mesh_revision != e.ent.mesh_revision) {
+        h.bounds_mesh_revision = e.ent.mesh_revision;
+        refreshMeshBounds(h);
         if (h.shadow_set) lit_shader.setShadow(lit, h.shadow_locs, ident_mat, 0.0, false);
         h.shadow_set = false;
     }
@@ -691,7 +710,7 @@ fn frameOnce(h: *Harness) void {
                     light_vp = pass.begin(h.caster);
                 }
             }
-            _ = drawMeshEntities(e, store, false, null, null);
+            _ = drawMeshEntities(e, store, false);
             pass.end();
             store.setShader(lit);
             if (light_vp == null and h.shadow_set) {
@@ -714,14 +733,9 @@ fn frameOnce(h: *Harness) void {
     };
     rl.BeginMode3D(cam);
 
-    // Engine auto-draw of :mesh entities (stats counted, bounds fed).
+    // Engine auto-draw of :mesh entities (stats counted).
     if (h.shadow_pass) |*pass| pass.bindSampler(lit, h.shadow_locs.sampler);
-    if (!h.have_bounds) {
-        h.bounds_min = @splat(std.math.floatMax(f32));
-        h.bounds_max = @splat(-std.math.floatMax(f32));
-    }
-    const drawn = drawMeshEntities(e, store, true, if (!h.have_bounds) &h.bounds_min else null, if (!h.have_bounds) &h.bounds_max else null);
-    if (drawn > 0 and !h.have_bounds) h.have_bounds = true;
+    const drawn = drawMeshEntities(e, store, true);
 
     // Script-drawn primitives: overlay after the meshes.
     for (e.draw.items.items) |item| {
@@ -767,7 +781,7 @@ fn frameOnce(h: *Harness) void {
             .plane => rl.DrawPlane(toV3(item.pos), .{ .x = item.params[0] * 2, .y = item.params[1] * 2 }, col),
             .grid => rl.DrawGrid(item.pixels[0], item.params[0]),
             .line => rl.DrawLine3D(toV3(item.pos), toV3(item.params), col),
-            .text => {}, // 2D overlay pass below
+            .text, .circle_wires => {}, // 2D overlay pass below
         }
     }
     rl.EndMode3D();
@@ -790,10 +804,12 @@ fn frameOnce(h: *Harness) void {
 
     e.render.setMeshes(@intCast(drawn));
 
-    // 2D overlay pass: text queued from scripts.
+    // 2D overlay pass.
     for (e.draw.items.items) |item| {
-        if (item.kind == .text) {
-            rl.DrawText(item.text.ptr, item.pixels[0], item.pixels[1], item.pixels[2], toColor(item.color));
+        switch (item.kind) {
+            .text => rl.DrawText(item.text.ptr, item.pixels[0], item.pixels[1], item.pixels[2], toColor(item.color)),
+            .circle_wires => rl.DrawCircleLinesV(.{ .x = item.pos[0], .y = item.pos[1] }, item.params[0], toColor(item.color)),
+            else => {},
         }
     }
 
