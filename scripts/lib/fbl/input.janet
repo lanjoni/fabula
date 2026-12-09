@@ -20,6 +20,12 @@ Install action bindings. Actions are keywords. Keys, mouse buttons, and gamepad 
 True on the frame the action first became held. Flags clear at the end of the frame."
   nil)
 
+(def pointer-pos
+  "(fbl.input/pointer-pos) -> [x y] or nil
+
+Current pointer position in viewport pixels, or nil when the pointer is outside the viewport."
+  nil)
+
 (def pressed?
   "(fbl.input/pressed? action)
 

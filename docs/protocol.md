@@ -129,6 +129,8 @@ Game code queries actions, never raw keys:
 - `:button->action` uses raylib mouse button codes as-is and gamepad
   button codes plus 256. For example, gamepad button 7 uses code 263.
 - `(fbl.input/pressed? action)`, `(fbl.input/just-pressed? action)`
+- `(fbl.input/pointer-pos)` -> `[x y]` in viewport pixels, or nil when
+  the pointer is outside the viewport
 - `just-pressed?` flags clear at end of frame after update callbacks
 
 ## fbl.phys/ — physics (Jolt)
@@ -280,6 +282,8 @@ from `:update`/`:create` freely). Colors are `[r g b]` 0–255 tuples or
   debug traces)
 - `(fbl.draw/plane! pos [hx hz] color)`, `(fbl.draw/grid! rows spacing)`
 - `(fbl.draw/text! string x y size color)`
+- `(fbl.draw/circle-wires! [x y] radius color)` — 2D circle outline
+  in viewport pixels. The radius must be positive.
 - Draws from scripts are the ONLY non-Zig path to primitives; engine
   auto-draws entities with a `:mesh`; the two do not conflict (draws
   are an overlay batch ordered by call sequence).

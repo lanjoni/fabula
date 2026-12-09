@@ -55,7 +55,6 @@ pub const Opts = struct {
     // the left button to an action (physics-shapes fires on click) pass
     // the right button (code 1) for the old right-drag-orbit UX.
     orbit_button: c_int = 0,
-    mouse_reticle: bool = false,
 };
 
 // FABULA_MAXFPS=<n> overrides the 60 fps cap; 0 uncaps (raylib target 0).
@@ -587,10 +586,13 @@ fn frameOnce(h: *Harness) void {
             h.axes[i] = rl.GetGamepadAxisMovement(0, @intCast(i));
         }
     }
+    const mouse = rl.GetMousePosition();
+    const mouse_pos: [2]f32 = .{ mouse.x, mouse.y };
     e.input.poll(.{
         .keys = h.held_keys[0..key_count],
         .buttons = h.held_buttons[0..button_count],
         .axes = &h.axes,
+        .pointer_pos = if (rl.IsCursorOnScreen()) mouse_pos else null,
     });
 
     // Pointer deltas feed fbl.camera's orbit state when the mode is
@@ -604,8 +606,7 @@ fn frameOnce(h: *Harness) void {
 
     // Device feed for the camera surface: pointer pixel position and
     // viewport back the screen-ray picking cfun.
-    const mouse = rl.GetMousePosition();
-    e.cam.pointer = .{ mouse.x, mouse.y };
+    e.cam.pointer = mouse_pos;
     e.cam.viewport = .{
         @floatFromInt(rl.GetScreenWidth()),
         @floatFromInt(rl.GetScreenHeight()),
@@ -780,7 +781,7 @@ fn frameOnce(h: *Harness) void {
             .plane => rl.DrawPlane(toV3(item.pos), .{ .x = item.params[0] * 2, .y = item.params[1] * 2 }, col),
             .grid => rl.DrawGrid(item.pixels[0], item.params[0]),
             .line => rl.DrawLine3D(toV3(item.pos), toV3(item.params), col),
-            .text => {}, // 2D overlay pass below
+            .text, .circle_wires => {}, // 2D overlay pass below
         }
     }
     rl.EndMode3D();
@@ -803,10 +804,12 @@ fn frameOnce(h: *Harness) void {
 
     e.render.setMeshes(@intCast(drawn));
 
-    // 2D overlay pass: text queued from scripts.
+    // 2D overlay pass.
     for (e.draw.items.items) |item| {
-        if (item.kind == .text) {
-            rl.DrawText(item.text.ptr, item.pixels[0], item.pixels[1], item.pixels[2], toColor(item.color));
+        switch (item.kind) {
+            .text => rl.DrawText(item.text.ptr, item.pixels[0], item.pixels[1], item.pixels[2], toColor(item.color)),
+            .circle_wires => rl.DrawCircleLinesV(.{ .x = item.pos[0], .y = item.pos[1] }, item.params[0], toColor(item.color)),
+            else => {},
         }
     }
 
@@ -834,13 +837,6 @@ fn frameOnce(h: *Harness) void {
                 "hot-reload failed (see console)";
             rl.DrawText(hint.ptr, 10, opts.height - 52, 16, rl.RED);
         }
-    }
-
-    if (opts.mouse_reticle and rl.IsCursorOnScreen()) {
-        const x: c_int = @intFromFloat(mouse.x);
-        const y: c_int = @intFromFloat(mouse.y);
-        rl.DrawCircleLines(x, y, 7, rl.BLACK);
-        rl.DrawCircleLines(x, y, 6, rl.RAYWHITE);
     }
 
     e.draw.clear();

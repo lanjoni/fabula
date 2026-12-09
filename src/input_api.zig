@@ -33,6 +33,12 @@ pub fn register(env: [*c]j.JanetTable, s: *input.State) fbl.Error!void {
         j.janet_wrap_cfunction(&cfunJustPressed),
         "(fbl.input/just-pressed? action)\n\nTrue on the frame the action first became held. Flags clear at the end of the frame.",
     );
+    j.janet_def(
+        mod,
+        "pointer-pos",
+        j.janet_wrap_cfunction(&cfunPointerPos),
+        "(fbl.input/pointer-pos) -> [x y] or nil\n\nCurrent pointer position in viewport pixels, or nil when the pointer is outside the viewport.",
+    );
     // Re-merge so the merged prefix bindings see the cfuns just bound.
     try fbl.merge(env, "input");
 }
@@ -136,4 +142,25 @@ fn cfunJustPressed(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     const st = registered orelse j.janet_panic("input state not initialized");
     const a = actionArg(st, argv[0], "just-pressed?");
     return j.janet_wrap_boolean(@intFromBool(st.justPressed(a)));
+}
+
+fn cfunPointerPos(argc: i32, _: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 0);
+    const st = registered orelse j.janet_panic("input state not initialized");
+    const pos = st.pointer_pos orelse return j.janet_wrap_nil();
+    const tuple = j.janet_tuple_begin(2);
+    for (pos, 0..) |coordinate, i| tuple[i] = j.janet_wrap_number(coordinate);
+    return j.janet_wrap_tuple(j.janet_tuple_end(tuple));
+}
+
+test "pointer cfun returns viewport coordinates only while present" {
+    const engine = try @import("engine.zig").Engine.boot(.{});
+    defer engine.shutdown();
+    try std.testing.expect(try engine.evalBoolean("(nil? (fbl.input/pointer-pos))"));
+    engine.input.poll(.{ .keys = &.{}, .pointer_pos = .{ 12.5, 34 } });
+    try std.testing.expect(try engine.evalBoolean(
+        "(let [[x y] (fbl.input/pointer-pos)] (and (= x 12.5) (= y 34)))",
+    ));
+    engine.input.poll(.{ .keys = &.{} });
+    try std.testing.expect(try engine.evalBoolean("(nil? (fbl.input/pointer-pos))"));
 }

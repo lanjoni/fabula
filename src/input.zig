@@ -60,6 +60,7 @@ pub const State = struct {
     held_flags: []bool = &.{},
     desired: []bool = &.{},
     just_pressed: []bool = &.{},
+    pointer_pos: ?[2]f32 = null,
 
     pub fn init(allocator: std.mem.Allocator) State {
         return .{ .allocator = allocator };
@@ -152,10 +153,12 @@ pub const State = struct {
         keys: []const u32,
         buttons: []const u32 = &.{},
         axes: []const f32 = &.{},
+        pointer_pos: ?[2]f32 = null,
     };
 
     // OR semantics: an action is held when any of its sources is pressed.
     pub fn poll(self: *State, p: Poll) void {
+        self.pointer_pos = p.pointer_pos;
         @memset(self.desired[0..self.held_flags.len], false);
         var it = self.key_to_action.iterator();
         while (it.next()) |kv| {

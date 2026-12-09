@@ -2754,3 +2754,8 @@ Agents read this first; the latest entry is the current truth.
     stays registered for B to start. The debug overlay shows punch
     reach and the rays recorded at impact, with green hits and red
     blocked rays. Native frame probes verified both colors.
+  - The HUD script draws the reticle with `fbl.input/pointer-pos`
+    and `fbl.draw/circle-wires!`. The host polls the pointer and
+    renders the queued circles. A native probe verified tracking
+    and that leaving the viewport or stopping the HUD hides the
+    reticle.

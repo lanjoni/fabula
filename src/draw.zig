@@ -19,6 +19,7 @@ pub const Kind = enum {
     grid,
     text,
     line,
+    circle_wires,
 };
 
 pub const Item = struct {

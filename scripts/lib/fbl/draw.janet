@@ -8,6 +8,12 @@
 Queue a solid capsule."
   nil)
 
+(def circle-wires!
+  "(fbl.draw/circle-wires! center radius color)
+
+Queue a 2D circle outline in viewport pixels. The center is [x y] and the radius must be positive."
+  nil)
+
 (def cube!
   "(fbl.draw/cube! pos he color) / (fbl.draw/cube! pos he color rot)
 

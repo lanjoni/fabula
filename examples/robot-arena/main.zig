@@ -6,7 +6,6 @@ pub fn main() void {
         .scripts = "examples/robot-arena/scripts",
         .clear_color = .{ .r = 22, .g = 32, .b = 42, .a = 255 },
         .orbit_button = 1,
-        .mouse_reticle = true,
     }) catch @panic("robot-arena: run failed");
 }
 
