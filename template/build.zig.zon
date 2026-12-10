@@ -5,11 +5,7 @@
     .minimum_zig_version = "0.16.0",
     .dependencies = .{
         .fabula = .{
-            .path = ".", // engine repo (this template's checkout)
-            // Downstream: `zig fetch --save=fabula <git-url>` rewrites
-            // this entry into a fetched dependency (verified on zig
-            // 0.16: URL sources store as .path; the content hash pins
-            // the global package cache, not the zon).
+            .path = ".",
         },
     },
     .paths = .{
