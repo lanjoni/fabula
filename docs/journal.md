@@ -2857,3 +2857,15 @@ Agents read this first; the latest entry is the current truth.
   - The Level 1 camera now looks along positive Z, as in the original
     Feles Tales game. Up moves toward positive Z and right toward
     negative X, so the route toward the exit runs up the screen.
+
+## Session — physics-shapes ball cap bug + ball TTL (example fix)
+
+- Fixed `launch-ball` in `examples/physics-shapes/scripts/main.janet`:
+  Janet's `array/remove` returns the array, not the removed element, so
+  `fbl.phys/body-remove!` got the array and panicked with "expects an
+  entity id" once the ball cap engaged; each failed shot also leaked a
+  body because the array pop still happened. The cap now grabs the
+  oldest ball id via `(in balls 0)` before removing it, so the
+  `:balls` origin stays bounded at the cap (FIFO recycle).
+- `scripts/check` passed: zig fmt, zig build test, ReleaseSafe native
+  build, 12 WASM bundles, web guard.

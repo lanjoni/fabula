@@ -129,8 +129,10 @@
     (fbl.phys/set-velocity! id (tuple (* ball-speed (facing 0)) 0 (* ball-speed (facing 2))))
     (array/push balls id)
     # Keep the body count bounded when the click-happy test drives it.
+    # array/remove returns the array, not the removed element.
     (when (> (length balls) ball-cap)
-      (let [old (array/remove balls 0)]
+      (let [old (in balls 0)]
+        (array/remove balls 0)
         (fbl.phys/body-remove! old)))))
 
 (defn draw-hud [bodies]
