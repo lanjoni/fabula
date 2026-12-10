@@ -5,12 +5,18 @@ extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
 
 var lib_buf: [512]u8 = undefined;
 
-// The fbl editor stubs are engine-owned: native dev resolves them from
-// the engine checkout (FABULA_DIR, the same env scripts/check uses);
-// the wasm bundle preloads them itself so it needs no env.
+var cache_buf: [512]u8 = undefined;
+
+// The fbl editor stubs are engine-owned and never live in the game
+// tree: the engine checkout (FABULA_DIR), the install-tools bootstrap
+// cache, or the wasm bundle's preloaded copy.
 fn fblLib() []const u8 {
-    const dir = getenv("FABULA_DIR") orelse return "scripts/lib";
-    return std.fmt.bufPrint(&lib_buf, "{s}/scripts/lib", .{std.mem.span(dir)}) catch "scripts/lib";
+    if (getenv("FABULA_DIR")) |dir|
+        return std.fmt.bufPrint(&lib_buf, "{s}/scripts/lib", .{std.mem.span(dir)}) catch "scripts/lib";
+    if (getenv("FABULA_TOOLS_DIR")) |dir|
+        return std.fmt.bufPrint(&lib_buf, "{s}/scripts/lib", .{std.mem.span(dir)}) catch "scripts/lib";
+    const home = getenv("HOME") orelse return "scripts/lib";
+    return std.fmt.bufPrint(&cache_buf, "{s}/.cache/fabula/tools/scripts/lib", .{std.mem.span(home)}) catch "scripts/lib";
 }
 
 pub fn main() void {

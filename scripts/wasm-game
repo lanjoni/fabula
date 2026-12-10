@@ -42,23 +42,35 @@ if [ ! -d "$ROOT/vendor/raylib/src" ]; then
     exit 1
 fi
 
-ZIG="$ROOT/tools/zig/zig"
-EMSDK="$ROOT/tools/emsdk"
-TOOLCHAIN=pinned
-if [ -x "$ZIG" ]; then
-    . "$EMSDK/emsdk_env.sh" >/dev/null 2>&1
+# Toolchain: the engine checkout's pinned tools (FABULA_DIR), the
+# shared bootstrap cache, or a warned system zig/emcc. `zig build
+# install-tools` fills the cache on machines without an engine
+# checkout.
+TOOLS_CACHE=${FABULA_TOOLS_DIR:-$HOME/.cache/fabula/tools}
+TOOLCHAIN=system
+if [ -x "$ROOT/tools/zig/zig" ] && [ -x "$ROOT/tools/emsdk/emsdk" ]; then
+    ZIG="$ROOT/tools/zig/zig"
+    EMSDK="$ROOT/tools/emsdk"
+    TOOLCHAIN=pinned
+elif [ -x "$TOOLS_CACHE/zig/zig" ] && [ -x "$TOOLS_CACHE/emsdk/emsdk" ]; then
+    ZIG="$TOOLS_CACHE/zig/zig"
+    EMSDK="$TOOLS_CACHE/emsdk"
+    TOOLCHAIN=cache
+    echo "wasm-game: using the bootstrapped toolchain at $TOOLS_CACHE" >&2
 else
     ZIG=$(command -v zig) || {
-        echo "wasm-game: no pinned zig at $ZIG and none on PATH (wasm-game: set FABULA_DIR to an engine checkout for the pinned toolchain)" >&2
+        echo "wasm-game: no toolchain found: set FABULA_DIR to an engine checkout, run 'zig build install-tools' (or bash <fabula>/scripts/install-tools), or install zig + emsdk on PATH" >&2
         exit 1
     }
     emcc=$(command -v emcc) || true
     if [ -z "$emcc" ]; then
-        echo "wasm-game: no emsdk at $EMSDK and no emcc on PATH (wasm-game: install emsdk or set FABULA_DIR to an engine checkout)" >&2
+        echo "wasm-game: no toolchain found: set FABULA_DIR to an engine checkout, run 'zig build install-tools' (or bash <fabula>/scripts/install-tools), or install zig + emsdk on PATH" >&2
         exit 1
     fi
-    TOOLCHAIN=system
-    echo "wasm-game: WARNING: using the system zig/emcc instead of the engine's pinned toolchain; bundle contracts are version-sensitive (FABULA_DIR pins them)" >&2
+    echo "wasm-game: WARNING: using the system zig/emcc instead of the engine's pinned toolchain; bundle contracts are version-sensitive" >&2
+fi
+if [ "$TOOLCHAIN" != system ]; then
+    . "$EMSDK/emsdk_env.sh" >/dev/null 2>&1
 fi
 
 R="$ROOT/vendor/raylib/src"

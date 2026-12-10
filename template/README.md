@@ -5,33 +5,31 @@ game itself is Janet under `scripts/main.janet`.
 
 ## Install
 
-The engine (`fabula`) and its toolchain:
+Prerequisite: zig 0.16 on `PATH`. Everything else comes from the
+engine dependency:
 
 ```sh
-git clone https://github.com/rafaeldelboni/fabula ../fabula
-export FABULA_DIR=$PWD/../fabula
+zig build install-tools        # pinned zig + emsdk -> ~/.cache/fabula/tools
 ```
 
-`FABULA_DIR` gives the build the engine's pinned zig + emsdk and
-resolves the engine-owned fbl editor stubs at runtime. Prefer your own
-zig 0.16 / emsdk 7.0.1 and a fetched dependency instead? Then:
+(or point `FABULA_DIR` at an engine checkout — it carries the pinned
+toolchain; `scripts/install-tools` is the same bootstrap by hand).
+`install-tools` also mirrors the engine-owned code stubs into the
+cache, so native dev resolves them without an engine checkout.
+
+## Native
+
+### Build
 
 ```sh
-zig fetch --save=fabula <git-url-of-fabula>   # pins the engine package
+zig build run
 ```
 
-(the wasm build warns when it must fall back to your system toolchain)
+The engine evaluates `scripts/main.janet` at boot. Dev build: netrepl
+on :9365 (or eval through it) and hot reload — edit a script, the
+running game re-evaluates on save.
 
-## Build
-
-```sh
-zig build run                   # dev, native: netrepl :9365, hot reload
-```
-
-The engine evaluates `scripts/main.janet` at boot. Live edit scripts —
-the running game re-evaluates on save; or eval through netrepl.
-
-## Release
+### Release
 
 ```sh
 zig build -Doptimize=ReleaseSafe -Dnetrepl=false
@@ -39,11 +37,22 @@ zig build -Doptimize=ReleaseSafe -Dnetrepl=false
 
 Zero server code: no netrepl, no hot-reload watcher.
 
-## Web
+## Wasm
+
+### Build
 
 ```sh
-zig build wasm                        # dev bundle + bundle contracts
-zig build -Dnetrepl=false wasm        # release: no hot-reload poller
+zig build wasm
 ```
 
-Output: `zig-out/web/my-game.html`.
+Output `zig-out/web/my-game.html` under the engine's bundle contracts
+(no asyncify, script-only features, 20 MB budget). Dev bundle carries
+the script hot-reload poller.
+
+### Release
+
+```sh
+zig build -Dnetrepl=false wasm
+```
+
+No hot-reload poller; the wasm netrepl was never in the bundle.

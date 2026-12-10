@@ -1,0 +1,60 @@
+#! /bin/sh
+# Pinned toolchain bootstrap for downstream game repos (zig build
+# install-tools): installs the pinned zig + emsdk into the shared
+# FABULA_TOOLS_DIR cache (default ~/.cache/fabula/tools) so machines
+# that only carry the engine as a dependency (no engine checkout; the
+# tools are not packaged) still build the wasm bundles with the same
+# bytes CI does.
+#
+# Pins are the single source of toolchain versions for the repo (the
+# engine checkout's tools/install.sh delegates here into its tools/).
+# Usage: scripts/install-tools [zig|emsdk]   (no arg = both)
+# Skips what already exists; safe to re-run.
+set -e
+# Absolute before any chdir: the script may be invoked with a relative
+# path from the game repo.
+SELF_ROOT=$(cd "$(dirname "$0")/.." && pwd)
+TOOLS=${FABULA_TOOLS_DIR:-$HOME/.cache/fabula/tools}
+mkdir -p "$TOOLS"
+cd "$TOOLS"
+
+ZIG_URL=https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz
+ZIG_DIR=zig-x86_64-linux-0.16.0
+ZIG_SHA=70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00
+EMSDK_REPO=https://github.com/emscripten-core/emsdk
+EMSDK_VER=7.0.1
+
+want() { [ -z "$1" ] || [ "$1" = "$2" ]; }
+
+case "$1" in ''|zig|emsdk) ;; *) echo "usage: scripts/install-tools [zig|emsdk]" >&2; exit 2;; esac
+
+# Engine-owned fbl editor stubs: shipped with the package (scripts/),
+# mirrored into the cache so native dev resolves them without an
+# engine checkout. Always refreshed: the cache is bootstrap-owned.
+# Skipped inside the engine checkout itself (the stubs already live
+# there).
+if [ "$SELF_ROOT" != "$(dirname "$TOOLS")" ]; then
+    rm -rf "$TOOLS/scripts/lib"
+    mkdir -p "$TOOLS/scripts"
+    cp -r "$SELF_ROOT/scripts/lib" "$TOOLS/scripts/lib"
+fi
+
+if want "$1" zig && [ ! -x zig/zig ]; then
+    curl -L -o zig.tar.xz "$ZIG_URL"
+    echo "$ZIG_SHA  zig.tar.xz" | sha256sum -c
+    tar xf zig.tar.xz
+    rm -rf zig && mv "$ZIG_DIR" zig
+    rm zig.tar.xz
+elif want "$1" zig; then
+    echo "zig: present ($TOOLS/zig)"
+fi
+
+if want "$1" emsdk && [ ! -x emsdk/emsdk ]; then
+    git clone "$EMSDK_REPO" emsdk
+    (cd emsdk && ./emsdk install "$EMSDK_VER" && ./emsdk activate "$EMSDK_VER")
+    rm -rf emsdk/.git emsdk/downloads
+elif want "$1" emsdk; then
+    echo "emsdk: present ($TOOLS/emsdk)"
+fi
+
+echo "install-tools ok: $TOOLS"

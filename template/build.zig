@@ -70,4 +70,11 @@ pub fn build(b: *std.Build) void {
         wasm_cmd.addArg("--release");
     }
     wasm_step.dependOn(&wasm_cmd.step);
+
+    // Bootstrap the pinned toolchain into the shared cache for
+    // machines with no engine checkout (the tools are not packaged).
+    const install_tools = b.step("install-tools", "Bootstrap the pinned zig + emsdk (~/.cache/fabula/tools)");
+    const install_tools_cmd = b.addSystemCommand(&.{"bash"});
+    install_tools_cmd.addFileArg(fabula.path("scripts/install-tools"));
+    install_tools.dependOn(&install_tools_cmd.step);
 }

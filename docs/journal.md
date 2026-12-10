@@ -2963,3 +2963,25 @@ Agents read this first; the latest entry is the current truth.
   bundle; -Dnetrepl=false builds boot and draw with no listener and a
   poller-free shell. Remaining template deferrals: CI workflow file,
   asset packaging beyond the assets/ auto-preload.
+- Human call: orient machines that only carry the engine as a
+  dependency through the dependency too. scripts/install-tools
+  (packaged, pinned bytes mirrored from tools/install.sh) bootstraps
+  the shared ~/.cache/fabula/tools (FABULA_TOOLS_DIR override) and
+  mirrors the fbl editor stubs into the cache, so `zig build
+  install-tools` + a zig 0.16 on PATH is the whole install. wasm-game
+  toolchain resolution is now FABULA_DIR -> shared cache -> system
+  PATH (warned). Template exposes it as `zig build install-tools` and
+  the thin main resolves fbl_lib FABULA_DIR -> cache fallback ->
+  scripts/lib. Verified: install-tools skip path + stubs mirror; the
+  game boots natively with no FABULA_DIR via the cache stubs; the wasm
+  cache branch builds under the contracts (dev bundle carries the
+  poller, release does not). The emsdk/zig download path itself could
+  not run here (disk quota) — it is inherited verbatim from
+  tools/install.sh.
+- Same call, engine side: the pins are single-sourced now —
+  tools/install.sh (the engine checkout bootstrap into repo tools/) is
+  a thin wrapper that delegates to the packaged scripts/install-tools
+  with FABULA_TOOLS_DIR=$PWD/tools; install-tools skips the stubs
+  mirror when it runs inside the engine checkout. Toolchain bumps now
+  touch one file. Wrapper's skip path probed against the present
+  tools/.
