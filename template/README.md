@@ -12,8 +12,9 @@ engine dependency:
 zig build install-tools        # pinned zig + emsdk -> ~/.cache/fabula/tools
 ```
 
-(or point `FABULA_DIR` at an engine checkout — it carries the pinned
-toolchain; `scripts/install-tools` is the same bootstrap by hand).
+(or point `FABULA_DIR` at an engine checkout: that checkout
+carries the pinned toolchain, and `scripts/install-tools` is the
+same bootstrap by hand).
 `install-tools` also mirrors the engine-owned code stubs into the
 cache, so native dev resolves them without an engine checkout.
 
@@ -26,7 +27,7 @@ zig build run
 ```
 
 The engine evaluates `scripts/main.janet` at boot. Dev build: netrepl
-on :9365 (or eval through it) and hot reload — edit a script, the
+on :9365 (or eval through it) and hot reload. Edit a script and the
 running game re-evaluates on save.
 
 ### Release
@@ -55,4 +56,4 @@ the script hot-reload poller.
 zig build -Dnetrepl=false wasm
 ```
 
-No hot-reload poller; the wasm netrepl was never in the bundle.
+No hot-reload poller. The wasm netrepl was never in the bundle.
