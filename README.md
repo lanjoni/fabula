@@ -27,26 +27,6 @@ npx http-server zig-out/web         # then open fabula-input-demo.html
 The web canvas scales to fit the browser window at its original aspect
 ratio and internal render resolution.
 
-Add `?uncapped` to remove Fabula's 60 FPS cap in WASM. The game follows
-the browser's animation frame schedule. To benchmark above display
-refresh, use a separate browser profile. In Firefox, set
-`layout.frame_rate` to `0` in `about:config`. In Chromium, launch with
-`--disable-frame-rate-limit`.
-
-Run Robot Arena with `tools/zig/zig build run-robot-arena` or open
-`fabula-robot-arena.html` from the web server. Use WASD to move, Space to
-jump, the mouse to aim, and left click to punch. Clear all six enemies
-before the robot runs out of health. Press R to restart and B to toggle
-the debug overlay.
-
-Run the Feles Tales Level 1 example with `tools/zig/zig build run-feles-level`
-or open `fabula-feles-level.html` from the web server. Move with WASD or
-the arrow keys and hold Shift to run. Press B to show colliders, triggers,
-and navigation paths. Press L to toggle the enemy spotlights and check
-the FPS in the top-right corner. Use `FABULA_MAXFPS=0` to uncap the
-native build for that comparison. Pick up a score before entering the
-exit area. The example prints the level change when you enter.
-
 ## Live development
 
 Connect an editor (nvim + conjure, or any spork netrepl client) to a
