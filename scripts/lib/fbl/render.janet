@@ -68,10 +68,28 @@ Scene-space bounds of a loaded/generated/baked mesh handle: {:min [x y z] :max [
 Scene ambient color the lit shader adds to every fragment (default from the engine's tuned viewer config)."
   nil)
 
+(def set-fps-cap!
+  "(fbl.render/set-fps-cap! n)
+
+Set the target FPS cap; 0 uncaps (web falls back to the display-paced rAF loop)."
+  nil)
+
 (def set-gamma!
   "(fbl.render/set-gamma! on)
 
 Gamma-correct output (pow 1/2.2): the brighter, warmed raylib-example look. Default off."
+  nil)
+
+(def set-resolution!
+  "(fbl.render/set-resolution! [w h])
+
+Set the internal 3D render resolution (render resolution separate from viewport size; the host scales the frame back onto the viewport). [w h] keeps the viewport aspect (the host adjusts h). The default is the viewport itself (direct rendering)."
+  nil)
+
+(def settings
+  "(fbl.render/settings) -> {:viewport [w h] :resolution [w h] :fps-cap n}
+
+Snapshot of the render rig as the host feeds it: window size, internal render resolution, and the FPS cap."
   nil)
 
 (def stats

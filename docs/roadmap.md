@@ -342,8 +342,38 @@ uses.
 
 ## Phase 6 — Hardening (8–12 sessions)
 
-- Packaging; wasm binary budget check; docs update
-- Packaging shape (sketched in docs/architecture.md):
+- [x] Packaging; wasm binary budget check; docs update (2026-12-10,
+      first session). The binary budget was already CI-enforced
+      (scripts/web-guard, 20 MB ceiling); the session landed the
+      packaging shape: engine + host modules published from build.zig
+      (downstream reaches them via its build.zig.zon dependency), the
+      game boilerplate in template/ (thin main, starter scene; the
+      wasm build and bundle contracts stay engine-owned —
+      scripts/wasm-game runs from the game root through a `zig build
+      wasm` step, so game repos redistribute no tooling, see the
+      follow-up below), verified by a real downstream checkout with a
+      path dep (native + wasm + contracts green, starter scene boots
+      and draws); architecture.md "Distribution" now records the
+      landed shape. Deferred: downstream CI template, asset packaging
+      (wasm preload manifests), netrepl release strip from dependency
+      builds (the -Dnetrepl switch binds inside the engine's build).
+- [x] Graphics settings with a Janet menu for internal resolution and
+      FPS caps, render resolution separate from viewport size, inside
+      Robot Arena (2026-12-10, same session). fbl.render grew
+      set-resolution!, set-fps-cap! and settings (veto flags in
+      protocol.md); the harness renders the 3D scene into an
+      internal-resolution render texture and aspect-fits it back
+      (overlay/input/picking stay viewport pixels), the resolution
+      keeps the viewport aspect and tracks the viewport until a script
+      locks it; web caps re-register the rAF loop (no asyncify). Robot
+      Arena opens the panel with G (resolution presets 25/50/75/100%,
+      FPS cap 0/30/60/120/240). Native probes verified the menu, the
+      480×300 render in a 960×600 viewport, the aspect-keep adjust
+      (400×400 request -> 400×250 texture, full-window blit, no
+      letterbox), and the readback. Web: bundle rebuilt + boots in
+      headless Chromium (no regression); a browser-side settings
+      walkthrough stays for human review.
+- Packaging shape (sketched in docs/architecture.md): landed above.
   engine-as-lib (build.zig.zon dependency) + game boilerplate template
 - Graphics settings example with a Janet menu for internal resolution 
   and FPS caps. Keep render resolution separate from viewport size.

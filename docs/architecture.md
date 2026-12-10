@@ -62,28 +62,45 @@ so a future renderer swap stays contained.
   must not cross a JS boundary); opting into ASYNCIFY is an edit to the
   contract list in scripts/web-guard, not a build flag flip.
 
-## Distribution (sketch, lands in Phase 6)
+## Distribution (landed, Phase 6)
 
 Fabula ships as a lib + boilerplate template for downstream game repos.
+Landed shape:
 
-- **Engine lib** — the whole repo as a build.zig.zon package: the engine
-  module (src/engine.zig), the shared host harness (src/host.zig), the
-  fbl editor stubs (scripts/lib/), and the pinned vendored deps under
-  vendor/ (engine policy: vendored and pinned travels with the lib).
-  A game's build.zig imports the engine module from the dependency.
-- **Game boilerplate** — a template repo with the thin main (one
-  host.run call), scripts/main.janet under the game's script root, the
-  build.zig wiring, and the wasm build pair (scripts/wasm +
-  scripts/web-guard). Copying the boilerplate carries the bundle
-  contracts with it: templates don't re-host engine knowledge.
-- **Downstream CI** — `zig build test` + native build + scripts/wasm
-  (which ends with scripts/web-guard). The harness keeps the frame-path
-  and platform policy (rAF loop, skip-while-hidden, fixed timestep);
-  bypassing it means writing a custom loop, which the boilerplate has
-  no precedent for.
-- Deferred to the packaging session: version/bump policy for
-  consumers, asset packaging (wasm preload manifests), and a CI
-  template.
+- **Engine lib** — the repo is the `build.zig.zon` dependency. Its build
+  publishes the engine and host modules under fixed names
+  (`b.addModule("engine")` / `b.addModule("host")`), so a game's
+  `build.zig` reaches them with
+  `b.dependency("fabula", ...).module("host")` and links the vendored
+  deps (janet, jolt, recast, raylibs) through the module graph. The fbl
+  editor stubs travel with the lib (`scripts/lib/`). A game's native dev
+  resolves them at runtime through `FABULA_DIR` (the dev convention;
+  the wasm bundle preloads them itself). Feature switches (`phys`,
+  `nav`, `netrepl`) bind inside the dependency's build; the netrepl
+  release switch (`-Dnetrepl=false`) is an engine-repo capability for
+  now.
+- **Game boilerplate** — `template/` in the engine repo: the thin main
+  (one `host.run` + the `__main_argc_argv` wasm shim) and
+  `scripts/main.janet` with a starter scene. The repo tree carries game
+  content only — the wasm build and the bundle contracts belong to the
+  engine: the template's `build.zig` exposes a `zig build wasm` step
+  that runs the engine's `scripts/wasm-game` through the dependency
+  path (`dep.path("scripts/wasm-game")`; --name from the game's exe,
+  --features opt-in). `scripts/wasm-game` runs from the game repo root,
+  builds the game's bundle with the engine's pinned tools (resolved
+  from `FABULA_DIR` when set), and ends with the web-guard contract
+  checks — game repos carry no wasm tooling and updates ride the
+  dependency.
+- **Downstream CI** — `zig build` (native) + `zig build wasm` (bundle +
+  contracts) from the boilerplate; nothing else.
+- Still deferred: a CI workflow file for downstream repos, asset
+  packaging beyond the `assets/` auto-preload, and a release story for
+  stripping the netrepl from dependency builds.
+
+The template is verified by a real downstream checkout: a copy with the
+path dependency turned into `../fabula` runs the native build green
+and boots its starter scene; `zig build wasm` produces the bundle under
+the contracts.
 
 ## Binary budget (CI-enforced)
 

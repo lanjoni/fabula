@@ -33,6 +33,13 @@ extern fn rlPushMatrix() void;
 extern fn rlPopMatrix() void;
 extern fn rlMultMatrixf(matf: *const f32) void;
 
+// Web frame pacing knobs (same driver as the rAF main loop):
+// sub-display FPS caps re-register the loop with an emulated rate; the
+// frame path itself stays one callback per frame (no asyncify).
+extern fn emscripten_set_main_loop_timing(mode: c_int, value: c_int) c_int;
+const EM_TIMING_RAF = 0;
+const EM_TIMING_SETTIMEOUT = 1;
+
 pub const Opts = struct {
     title: [:0]const u8,
     // Game script root: the game decides where its scripts live. Imports
@@ -56,6 +63,47 @@ pub const Opts = struct {
     // the left button to an action (physics-shapes fires on click) pass
     // the right button (code 1) for the old right-drag-orbit UX.
     orbit_button: c_int = 0,
+};
+
+// Internal render resolution + FPS cap host side (fbl.render/
+// set-resolution! + set-fps-cap!): the 3D scene renders into a
+// resolution-sized render texture and is aspect-fit back onto the
+// window; overlay HUD text stays viewport pixels. Created before the
+// main script evals: scripts may set a resolution at boot. The
+// resolution keeps the viewport aspect so picking and pointer space
+// align with the blit (the height is adjusted, the width is the request).
+const SettingsHost = struct {
+    rt: ?rl.RenderTexture = null,
+
+    fn setResolution(ctx: *anyopaque, w: u32, h: u32) ?[2]u32 {
+        const self: *SettingsHost = @ptrCast(@alignCast(ctx));
+        const vw = rl.GetScreenWidth();
+        const vh = rl.GetScreenHeight();
+        var height: u32 = h;
+        if (vw > 0 and vh > 0) {
+            height = @max(1, @as(u32, @intFromFloat(@round(
+                @as(f32, @floatFromInt(w)) * @as(f32, @floatFromInt(vh)) /
+                    @as(f32, @floatFromInt(vw)),
+            ))));
+        }
+        const next = rl.LoadRenderTexture(@intCast(w), @intCast(height));
+        if (!rl.IsRenderTextureValid(next)) return null;
+        if (self.rt) |old| rl.UnloadRenderTexture(old);
+        self.rt = next;
+        return .{ w, height };
+    }
+
+    fn setFpsCap(ctx: *anyopaque, fps: i32) void {
+        _ = ctx;
+        if (is_web) {
+            // raylib's EndDrawing wait cannot pace a no-asyncify wasm
+            // frame; re-registering the loop emulates the rate without
+            // crossing a JS boundary inside the frame.
+            _ = emscripten_set_main_loop(&webFrame, fps, 0);
+        } else {
+            rl.SetTargetFPS(fps);
+        }
+    }
 };
 
 // FABULA_MAXFPS=<n> overrides the 60 fps cap; 0 uncaps (raylib target 0).
@@ -553,6 +601,7 @@ pub const Harness = struct {
     e: eng.Engine,
     store: *GltfStore,
     lit: rl.Shader,
+    sctl: *SettingsHost,
     did_frame: bool = false,
     shot: ?Shot = null,
     frames: usize = 0,
@@ -594,7 +643,7 @@ fn webFrame() callconv(.c) void {
     if (h.e.shouldQuit()) {
         emscripten_cancel_main_loop();
         h_ptr = null;
-        shutdown(h.e, h.store, h.lit, h);
+        shutdown(h.e, h.store, h.lit, h, h.sctl);
     }
 }
 
@@ -725,8 +774,19 @@ fn frameOnce(h: *Harness) void {
 
     e.render.beginFrame();
 
+    e.render.beginFrame();
+
     rl.BeginDrawing();
     rl.ClearBackground(opts.clear_color);
+
+    // Viewport feed for the settings getter; an unlocked resolution
+    // follows the window (render resolution separate from viewport size
+    // once a script sets one).
+    e.settings.setViewport(@intCast(@max(0, rl.GetScreenWidth())), @intCast(@max(0, rl.GetScreenHeight())));
+
+    // 3D scene target: internal render texture when a script set a
+    // resolution. The overlay below stays viewport pixels.
+    const scene_rt = h.sctl.rt;
 
     // glTF doubleSided materials are not tracked per-mesh in raylib;
     // mirrored leaf quads (CW winding) vanish under backface culling.
@@ -734,7 +794,8 @@ fn frameOnce(h: *Harness) void {
     // write depth for the canopy to self-shadow correctly.
     rlDisableBackfaceCulling();
 
-    // PASS 1: depth from the light. stats=false: the pass is
+    // PASS 1: depth from the light (window framebuffer target: the
+    // shadow FBO is independent of the scene render texture). stats=false: the pass is
     // engine-internal, render/stats counts the scene draw only. Shadow
     // uniforms upload EVERY frame when the caster can move; the default
     // static rigs keep their set-once latch. A
@@ -785,6 +846,14 @@ fn frameOnce(h: *Harness) void {
         .fovy = 50.0,
         .projection = rl.CAMERA_PERSPECTIVE,
     };
+
+    // Render into the internal-resolution texture when set; aspect-fit
+    // the frame back onto the viewport afterwards.
+    if (scene_rt) |rt| {
+        rl.BeginTextureMode(rt);
+        rl.ClearBackground(opts.clear_color);
+    }
+
     rl.BeginMode3D(cam);
 
     // Engine auto-draw of :mesh entities (stats counted).
@@ -840,6 +909,29 @@ fn frameOnce(h: *Harness) void {
     }
     rl.EndMode3D();
     rlEnableBackfaceCulling();
+
+    if (scene_rt) |rt| {
+        rl.EndTextureMode();
+        // GL textures draw bottom-up: the source rect flips row order.
+        const vw: f32 = @floatFromInt(rl.GetScreenWidth());
+        const vh: f32 = @floatFromInt(rl.GetScreenHeight());
+        const tw: f32 = @floatFromInt(rt.texture.width);
+        const th: f32 = @floatFromInt(rt.texture.height);
+        const scale = @min(vw / tw, vh / th);
+        rl.DrawTexturePro(
+            rt.texture,
+            .{ .x = 0, .y = 0, .width = tw, .height = -th },
+            .{
+                .x = (vw - tw * scale) / 2,
+                .y = (vh - th * scale) / 2,
+                .width = tw * scale,
+                .height = th * scale,
+            },
+            .{ .x = 0, .y = 0 },
+            0,
+            rl.WHITE,
+        );
+    }
 
     // Camera framing: orbit around the mesh bounds once, deferring to
     // script camera ownership (set-mode!/update! set script-driven).
@@ -915,9 +1007,22 @@ pub fn run(opts: Opts) !void {
     var owned_store: ?*GltfStore = null;
     var owned_shader: ?rl.Shader = null;
     var owned_harness: ?*Harness = null;
-    defer shutdown(e, owned_store, owned_shader, owned_harness);
+    var owned_sctl: ?*SettingsHost = null;
+    defer shutdown(e, owned_store, owned_shader, owned_harness, owned_sctl);
     if (!rl.IsWindowReady()) return error.WindowInitFailed;
-    rl.SetTargetFPS(targetFps());
+    const boot_cap = targetFps();
+    rl.SetTargetFPS(boot_cap);
+    e.settings.setFpsCap(boot_cap); // hook not installed yet: records only
+    e.settings.setViewport(@intCast(rl.GetScreenWidth()), @intCast(rl.GetScreenHeight()));
+
+    const sctl = try fblAlloc().create(SettingsHost);
+    owned_sctl = sctl;
+    sctl.* = .{};
+    e.settings.setHooks(.{
+        .ctx = @ptrCast(sctl),
+        .setResolution = SettingsHost.setResolution,
+        .setFpsCap = SettingsHost.setFpsCap,
+    });
 
     const lit = lit_shader.load();
     if (lit.id == 0) return error.ShaderLoadFailed;
@@ -954,6 +1059,7 @@ pub fn run(opts: Opts) !void {
         .e = e,
         .store = store,
         .lit = lit,
+        .sctl = sctl,
         .shadow_on = render_shadow.knobEnabled(),
         .shadow_locs = lit_shader.shadowLocs(lit),
         .shot = if (is_web) null else shotArgs(),
@@ -982,11 +1088,15 @@ pub fn run(opts: Opts) !void {
     }
 }
 
-fn shutdown(e: eng.Engine, store: ?*GltfStore, shader: ?rl.Shader, harness: ?*Harness) void {
+fn shutdown(e: eng.Engine, store: ?*GltfStore, shader: ?rl.Shader, harness: ?*Harness, sctl: ?*SettingsHost) void {
     e.shutdown();
     if (harness) |h| {
         if (h.shadow_pass) |*pass| pass.deinit();
         fblAlloc().destroy(h);
+    }
+    if (sctl) |s| {
+        if (s.rt) |rt| rl.UnloadRenderTexture(rt);
+        fblAlloc().destroy(s);
     }
     if (store) |s| {
         s.models.deinit(fblAlloc());

@@ -94,7 +94,11 @@ pub fn build(b: *std.Build) void {
     const target = resolveTarget(b);
     const optimize = b.standardOptimizeOption(.{});
 
-    const engine_mod = b.createModule(.{
+    // Engine + host modules are published under fixed names: a
+    // downstream game's build.zig reaches them through its
+    // build.zig.zon dependency (dep.module("engine") / dep.module("host")),
+    // the engine-as-lib shape from architecture.md "Distribution".
+    const engine_mod = b.addModule("engine", .{
         .root_source_file = b.path("src/engine.zig"),
         .target = target,
         .optimize = optimize,
@@ -210,7 +214,7 @@ pub fn build(b: *std.Build) void {
     // The shared host harness links raylib while the
     // engine module itself stays raylib-free (keeps the test suite light).
     // An example's Zig is one host.run call.
-    const host_mod = b.createModule(.{
+    const host_mod = b.addModule("host", .{
         .root_source_file = b.path("src/host.zig"),
         .target = target,
         .optimize = optimize,

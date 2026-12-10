@@ -11,6 +11,8 @@ pub const input = @import("input.zig");
 pub const input_api = @import("input_api.zig");
 pub const render_stats = @import("render_stats.zig");
 pub const render_stats_api = @import("render_stats_api.zig");
+pub const render_settings = @import("render_settings.zig");
+pub const render_settings_api = @import("render_settings_api.zig");
 pub const scene_graph = @import("scene_graph.zig");
 pub const scene_api = @import("scene_api.zig");
 pub const render_assets = @import("render_assets.zig");
@@ -89,6 +91,7 @@ pub const Engine = struct {
     // Owned by the engine; cfuns reach them through *_api.
     input: *input.State,
     render: *render_stats.State,
+    settings: *render_settings.State,
     scene: *scene_api.State,
     draw: *draw.Queue,
     game: *game_api.State,
@@ -123,6 +126,12 @@ pub const Engine = struct {
         errdefer {
             render_stats_api.clearRegistered(rs);
             fbl.allocator.destroy(rs);
+        }
+        const rst = try fbl.allocator.create(render_settings.State);
+        rst.* = .{};
+        errdefer {
+            render_settings_api.clearRegistered(rst);
+            fbl.allocator.destroy(rst);
         }
         const sc = try fbl.allocator.create(scene_api.State);
         sc.* = scene_api.State.init(fbl.allocator);
@@ -171,6 +180,7 @@ pub const Engine = struct {
         try fbl.importAll(env, opts.fbl_lib);
         try input_api.register(env, st);
         try render_stats_api.register(env, rs);
+        try render_settings_api.register(env, rst);
         try scene_api.register(env, sc);
         try draw_api.register(env, dq);
         try game_api.register(env, gm);
@@ -257,7 +267,7 @@ pub const Engine = struct {
                 }
             }
         }
-        const out = Engine{ .env = env, .input = st, .render = rs, .scene = sc, .draw = dq, .game = gm, .cam = cm, .ent = en, .assets = ra, .lights = lg, .phys = out_phys, .nav = out_nav, .repl = out_repl, .reload = out_reload };
+        const out = Engine{ .env = env, .input = st, .render = rs, .settings = rst, .scene = sc, .draw = dq, .game = gm, .cam = cm, .ent = en, .assets = ra, .lights = lg, .phys = out_phys, .nav = out_nav, .repl = out_repl, .reload = out_reload };
         return out;
     }
 
@@ -267,6 +277,8 @@ pub const Engine = struct {
         fbl.allocator.destroy(self.input);
         render_stats_api.clearRegistered(self.render);
         fbl.allocator.destroy(self.render);
+        render_settings_api.clearRegistered(self.settings);
+        fbl.allocator.destroy(self.settings);
         scene_api.clearRegistered(self.scene);
         self.scene.deinit();
         fbl.allocator.destroy(self.scene);
@@ -468,6 +480,56 @@ test "input cfuns configure bindings and query actions" {
     _ = try engine.eval("(fbl.input/configure! {:button->action {0 :fire}})");
     engine.input.poll(.{ .keys = &.{}, .buttons = &.{0} });
     try std.testing.expect(try engine.evalBoolean("(fbl.input/just-pressed? :fire)"));
+}
+
+const HookCtx = struct { resolution: [2]u32 = .{ 0, 0 }, fps_cap: i32 = -1 };
+var hook_ctx: HookCtx = .{};
+
+fn hookSetResolution(ctx: *anyopaque, w: u32, h: u32) ?[2]u32 {
+    const r: *HookCtx = @ptrCast(@alignCast(ctx));
+    r.resolution = .{ w, h };
+    return .{ w, h };
+}
+
+fn hookSetFpsCap(ctx: *anyopaque, fps: i32) void {
+    const r: *HookCtx = @ptrCast(@alignCast(ctx));
+    r.fps_cap = fps;
+}
+
+test "render settings cfuns read back through settings" {
+    const engine = try Engine.boot(.{});
+    defer engine.shutdown();
+
+    const cap = try engine.eval("((fbl.render/settings) :fps-cap)");
+    try std.testing.expectEqual(@as(c_int, 60), c.janet_unwrap_integer(cap));
+
+    engine.settings.setViewport(1280, 720);
+    const res = try engine.eval("((fbl.render/settings) :resolution)");
+    try std.testing.expectEqual(@as(c_int, 1280), c.janet_unwrap_integer(c.janet_unwrap_tuple(res)[0]));
+    try std.testing.expectEqual(@as(c_int, 720), c.janet_unwrap_integer(c.janet_unwrap_tuple(res)[1]));
+
+    engine.settings.hooks = .{
+        .ctx = @ptrCast(&hook_ctx),
+        .setResolution = hookSetResolution,
+        .setFpsCap = hookSetFpsCap,
+    };
+    _ = try engine.eval("(fbl.render/set-resolution! [320 180])");
+    try std.testing.expectEqual([2]u32{ 320, 180 }, hook_ctx.resolution);
+    const locked = try engine.eval("((fbl.render/settings) :resolution)");
+    try std.testing.expectEqual(@as(c_int, 320), c.janet_unwrap_integer(c.janet_unwrap_tuple(locked)[0]));
+
+    _ = try engine.eval("(fbl.render/set-fps-cap! 30)");
+    try std.testing.expectEqual(@as(i32, 30), hook_ctx.fps_cap);
+    try std.testing.expectEqual(@as(i32, 30), engine.settings.snapshot().fps_cap);
+    const cap_after = try engine.eval("((fbl.render/settings) :fps-cap)");
+    try std.testing.expectEqual(@as(c_int, 30), c.janet_unwrap_integer(cap_after));
+
+    // Validation panics eval-fail.
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/set-resolution! [0 100])"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/set-resolution! [100])"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/set-resolution! :big)"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/set-fps-cap! -5)"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/set-fps-cap! 2000)"));
 }
 
 test "render cfun returns the last published frame snapshot" {

@@ -1,0 +1,23 @@
+.{
+    .name = .my_game,
+    .version = "0.0.1",
+    .fingerprint = 0xe30c18d807aa6eea, // Changing this has security and trust implications.
+    .minimum_zig_version = "0.16.0",
+    .dependencies = .{
+        // In-repo default: the engine repo that ships this template
+        // ("." resolves to the engine root the template folder lives
+        // in). For a real downstream, fetch it once and let zig pin it:
+        //   zig fetch --save=fabula <git-url-of-fabula>
+        // (build.zig then needs no change; scripts/wasm reads FABULA_DIR
+        // for the tools + vendors, see README.md).
+        .fabula = .{
+            .path = ".",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "scripts",
+    },
+}

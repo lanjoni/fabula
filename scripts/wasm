@@ -55,33 +55,6 @@ BUNDLE="-sALLOW_MEMORY_GROWTH=1 -sUSE_GLFW=3 -sASYNCIFY -sMAX_WEBGL_VERSION=2 \
 BUNDLE_NO_ASYNC="-sALLOW_MEMORY_GROWTH=1 -sUSE_GLFW=3 -sMAX_WEBGL_VERSION=2 \
     -sEXPORTED_RUNTIME_METHODS=ccall -sEXPORT_ALL $WEB_PAGE_FLAGS"
 
-cat > "$TMP/hotreload.js" <<'EOF'
-(function () {
-  'use strict';
-  var polling = false;
-  function pollOne(path) {
-    return fetch(new URL(path.slice(1), document.baseURI), { cache: 'no-store' })
-      .then(function (response) {
-        if (!response.ok) return;
-        return response.text().then(function (text) {
-          var fs = Module.FS;
-          if (!fs) return;
-          var current;
-          try { current = fs.readFile(path, { encoding: 'utf8' }); } catch (e) { return; }
-          if (current === text) return;
-          fs.writeFile(path, text);
-          console.log('fabula: hot reload source changed: ' + path);
-        });
-      })
-      .catch(function () { /* Retry on the next poll. */ });
-  }
-  setInterval(function () {
-    if (polling) return;
-    polling = true;
-    Promise.all(FABULA_HOTRELOAD_FILES.map(pollOne)).finally(function () { polling = false; });
-  }, 1000);
-})();
-EOF
 for bundle in $WEB_BUNDLES; do
     script_root="examples/$bundle/scripts"
     if [ ! -d "$script_root" ]; then continue; fi
@@ -89,7 +62,7 @@ for bundle in $WEB_BUNDLES; do
         const paths = require("fs").readFileSync(0, "utf8").split("\0").filter(Boolean).sort();
         console.log("var FABULA_HOTRELOAD_FILES = " + JSON.stringify(paths.map(path => "/" + path)) + ";");
     ' > "$TMP/hotreload-$bundle.js"
-    cat "$TMP/hotreload.js" >> "$TMP/hotreload-$bundle.js"
+    cat scripts/web-hotreload.js >> "$TMP/hotreload-$bundle.js"
 done
 
 # Jolt C++ (vendored zjolt). Source list mirrors vendor/zjolt/build.zig —

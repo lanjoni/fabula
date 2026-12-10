@@ -1,0 +1,59 @@
+const std = @import("std");
+
+// Pin glibc so Zig builds its own CRT (same fix the engine repo applies;
+// see fabula build.zig).
+const pinned_glibc = std.SemanticVersion{ .major = 2, .minor = 38, .patch = 0 };
+
+fn resolveTarget(b: *std.Build) std.Build.ResolvedTarget {
+    const target = b.standardTargetOptions(.{});
+    if (target.query.abi == null and target.query.os_tag == null and target.query.cpu_arch == null) {
+        if (b.graph.host.result.os.tag == .linux) {
+            var query = target.query;
+            query.abi = .gnu;
+            query.glibc_version = pinned_glibc;
+            return b.resolveTargetQuery(query);
+        }
+    }
+    if (target.result.os.tag == .linux and target.result.abi.isGnu() and target.query.glibc_version == null) {
+        var query = target.query;
+        query.glibc_version = pinned_glibc;
+        return b.resolveTargetQuery(query);
+    }
+    return target;
+}
+
+pub fn build(b: *std.Build) void {
+    const target = resolveTarget(b);
+    const optimize = b.standardOptimizeOption(.{});
+
+    // The engine dependency carries the engine + host modules and links
+    // its vendored deps (janet, jolt, recast, raylib) itself.
+    const fabula = b.dependency("fabula", .{ .target = target, .optimize = optimize });
+
+    const exe = b.addExecutable(.{
+        .name = "my-game",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "host", .module = fabula.module("host") },
+            },
+        }),
+    });
+    b.installArtifact(exe);
+
+    const run_cmd = b.addRunArtifact(exe);
+    run_cmd.step.dependOn(b.getInstallStep());
+    const run_step = b.step("run", "Run the game");
+    run_step.dependOn(&run_cmd.step);
+
+    // The wasm bundle: the engine owns the wasm build + bundle
+    // contracts (scripts/wasm-game + its web-guard checks); this repo
+    // carries no wasm tooling, only game content under scripts/.
+    const wasm_step = b.step("wasm", "Build the wasm bundle (game + contracts)");
+    const wasm_cmd = b.addSystemCommand(&.{"bash"});
+    wasm_cmd.addFileArg(fabula.path("scripts/wasm-game"));
+    wasm_cmd.addArgs(&.{ "--name", "my-game" });
+    wasm_step.dependOn(&wasm_cmd.step);
+}
