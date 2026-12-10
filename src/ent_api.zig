@@ -344,7 +344,7 @@ test "ent cfuns: spawn, data bag, transforms, teardown" {
 
     try std.testing.expectEqual(@as(u64, 0), engine.ent.mesh_revision);
     _ = try engine.eval(
-        \\(fbl.ent/new! :mesh {:mesh (fbl.render/load-gltf "assets/test/croctile/waterfallGuide18.gltf")})
+        \\(fbl.ent/new! :mesh {:mesh (fbl.render/load-gltf "assets/test/gltf/waterfallGuide18.gltf")})
     );
     try std.testing.expectEqual(@as(u64, 1), engine.ent.mesh_revision);
     _ = try engine.eval("(fbl.ent/remove-by-origin! :mesh)");

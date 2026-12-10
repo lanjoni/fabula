@@ -374,7 +374,7 @@ test "asset cfuns load the fixture and expose nodes" {
     const engine = try @import("engine.zig").Engine.boot(.{});
     defer engine.shutdown();
     const count = try engine.eval(
-        "(length (fbl.render/gltf-nodes (fbl.render/load-gltf \"assets/test/croctile/waterfallGuide18.gltf\")))",
+        "(length (fbl.render/gltf-nodes (fbl.render/load-gltf \"assets/test/gltf/waterfallGuide18.gltf\")))",
     );
     try std.testing.expectEqual(@as(c_int, 33), j.janet_unwrap_integer(count));
 
@@ -382,7 +382,7 @@ test "asset cfuns load the fixture and expose nodes" {
     const extras = try engine.eval(
         \\((fn [ns]
         \\    (first (filter |(not (nil? ($ :extras))) ns)))
-        \\  (fbl.render/gltf-nodes (fbl.render/load-gltf "assets/test/croctile/waterfallGuide18.gltf")))
+        \\  (fbl.render/gltf-nodes (fbl.render/load-gltf "assets/test/gltf/waterfallGuide18.gltf")))
     );
     try std.testing.expect(j.janet_checktype(extras, j.JANET_TABLE) != 0);
 
@@ -397,7 +397,7 @@ test "anim cfuns forward to the host hooks, validate handles" {
     const st = engine.assets;
 
     // No hooks: anim-count is 0 and anim-frame! raises.
-    _ = try st.load("assets/test/croctile/waterfallGuide18.gltf");
+    _ = try st.load("assets/test/gltf/waterfallGuide18.gltf");
     const none = try engine.eval("(fbl.render/anim-count 1)");
     try std.testing.expectEqual(@as(c_int, 0), j.janet_unwrap_integer(none));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/anim-frame! 1 0 3)"));
@@ -414,7 +414,7 @@ test "anim cfuns forward to the host hooks, validate handles" {
         }
     };
     st.setAnimHooks(.{ .ctx = @ptrCast(st), .count = H.count, .frame = H.frame });
-    _ = try st.load("assets/test/croctile/waterfallGuide18.gltf"); // handle 2 exists
+    _ = try st.load("assets/test/gltf/waterfallGuide18.gltf"); // handle 2 exists
     const n = try engine.eval("(fbl.render/anim-count 2)");
     try std.testing.expectEqual(@as(c_int, 1), j.janet_unwrap_integer(n));
     _ = try engine.eval("(fbl.render/anim-frame! 2 0 7)");
@@ -494,7 +494,7 @@ test "bake! validates entries and forwards to the hook" {
     };
     st.setBakeHooks(.{ .ctx = @ptrCast(st), .bake = H.bake });
 
-    const src = try st.load("assets/test/croctile/waterfallGuide18.gltf");
+    const src = try st.load("assets/test/gltf/waterfallGuide18.gltf");
     var buf: [128]u8 = undefined;
     const script = std.fmt.bufPrintZ(
         &buf,
@@ -535,13 +535,13 @@ test "mesh-bounds returns the loader hook's cube or nil" {
         }
     };
     st.setLoader(.{ .ctx = @ptrCast(st), .load = H.load, .unload = H.unload, .bounds = H.bounds });
-    _ = try st.load("assets/test/croctile/waterfallGuide18.gltf");
+    _ = try st.load("assets/test/gltf/waterfallGuide18.gltf");
 
     const b = try engine.eval("(fbl.render/mesh-bounds 1)");
     const minv = j.janet_get(b, j.janet_ckeywordv("min"));
     try std.testing.expectEqual(@as(f64, -0.5), j.janet_unwrap_number(j.janet_get(minv, j.janet_wrap_integer(1))));
     // Handle without bounds: nil.
-    _ = try st.load("assets/test/croctile/waterfallGuide18.gltf");
+    _ = try st.load("assets/test/gltf/waterfallGuide18.gltf");
     const none = try engine.eval("(fbl.render/mesh-bounds 2)");
     try std.testing.expect(j.janet_checktype(none, j.JANET_NIL) != 0);
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/mesh-bounds 999)"));

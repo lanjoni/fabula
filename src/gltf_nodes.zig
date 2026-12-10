@@ -435,8 +435,8 @@ test "node extras keep escapes, numbers, nested values" {
 // tests; the seam is what production load uses anyway).
 const fbl = @import("fbl.zig");
 
-test "crocotile fixture parses with names and extras" {
-    const bytes = try fbl.readFile(std.testing.allocator, "assets/test/croctile/waterfallGuide18.gltf");
+test "gltf fixture parses with names and extras" {
+    const bytes = try fbl.readFile(std.testing.allocator, "assets/test/gltf/waterfallGuide18.gltf");
     defer std.testing.allocator.free(bytes);
     var doc = try expectDoc(bytes);
     defer doc.deinit();

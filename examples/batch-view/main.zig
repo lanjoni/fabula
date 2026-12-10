@@ -1,6 +1,6 @@
 // batch-view as a pure Janet script over the shared
 // host harness (docs/protocol.md thin-main). The script loads the
-// Crocotile fixture, lays the instance grid, bakes it via
+// glTF fixture, lays the instance grid, bakes it via
 // fbl.render/bake!, and draws the level + HUD; the whole Zig side is
 // this harness call plus the batchview/lights game cfun (host cfg
 // data: env values a Janet script cannot read).

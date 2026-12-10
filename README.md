@@ -1,9 +1,10 @@
 # Fabula
 
 A 3D game engine in Zig with a Janet scripting layer and WASM as a
-first-class target. Levels are authored in Crocotile 3D and imported;
-games are written in Janet and developed live against a running
-engine.
+first-class target. Levels are glTF/GLB scenes with custom properties,
+authored in Blender (or any glTF exporter carrying node extras) and
+imported; games are written in Janet and developed live against a
+running engine.
 
 ## Setup
 

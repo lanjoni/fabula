@@ -319,7 +319,8 @@ wall-clock dt, wasm syscall/link details).
 
 ## Phase 5 — glTF level pipeline (4–8 sessions) — LAST PHASE
 
-Skipped the old Crocotile-integration phase (2026-12-09, human call):
+Skipped the old level-tool-integration phase (2026-12-09, human call;
+the dropped decision record lives in the journal):
 the level format is a glTF/GLB scene with custom properties instead of
 any tool's scene-data JSON scheme (feles-tales precedent). Levels are
 authored in Blender (or any glTF exporter that carries node extras);

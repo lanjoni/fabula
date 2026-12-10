@@ -1,6 +1,6 @@
 # batch-view as a pure Janet script over the shared host
 # harness. Static geometry batching: the
-# Crocotile fixture laid out as a 4x4 instance grid (528 objects) and
+# glTF fixture laid out as a 4x4 instance grid (528 objects) and
 # fbl.render/bake!d into batched meshes — one mesh per material, so the
 # level draws in a handful of calls. The script owns layout, lights and
 # HUD; the harness draws the baked :mesh entity.
@@ -18,12 +18,12 @@
 
 (defn load-fixture []
   (var found nil)
-  (each p ["assets/test/croctile/waterfallGuide18.gltf" "/waterfallGuide18.gltf"]
+  (each p ["assets/test/gltf/waterfallGuide18.gltf" "/waterfallGuide18.gltf"]
     (when (nil? found)
       (let [f (fiber/new (fn [] (fbl.render/load-gltf p)) :ti)
             res (resume f)]
         (when (= (fiber/status f) :dead) (set found res)))))
-  (or found (error "batch-view: cannot load the Crocotile fixture")))
+  (or found (error "batch-view: cannot load the glTF fixture")))
 
 (defn spread3 [b]
   (max (- ((b :max) 0) ((b :min) 0))

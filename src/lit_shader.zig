@@ -19,7 +19,7 @@ pub const Point = struct {
     color: [4]f32, // rgb color, a intensity
 };
 
-// Values tuned against the three.js reference on the Crocotile fixture.
+// Values tuned against the three.js reference on the waterfall glTF fixture.
 pub const default_config: Config = .{
     .dir = .{ 0.28, 0.55, 0.9 },
     .light_color = .{ 0.9, 0.88, 0.84, 1.0 },

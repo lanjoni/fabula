@@ -294,7 +294,7 @@ test "load parses nodes, retains and releases through hooks" {
     defer st.deinit();
     st.setLoader(.{ .ctx = @ptrCast(&st), .load = H.load, .unload = H.unload });
 
-    const h = try st.load("assets/test/croctile/waterfallGuide18.gltf");
+    const h = try st.load("assets/test/gltf/waterfallGuide18.gltf");
     try std.testing.expect(st.exists(h));
     const doc = st.docOf(h).?;
     try std.testing.expectEqual(@as(usize, 33), doc.nodes.len);
@@ -359,7 +359,7 @@ test "bake pins source deps; release unpins in order" {
     st.setLoader(.{ .ctx = @ptrCast(&st), .load = H.load, .unload = H.unload });
     st.setBakeHooks(.{ .ctx = @ptrCast(&st), .bake = H.bake });
 
-    const src = try st.load("assets/test/croctile/waterfallGuide18.gltf");
+    const src = try st.load("assets/test/gltf/waterfallGuide18.gltf");
     const entries = [_]BakeEntry{
         .{ .handle = src, .pos = .{ 0, 0, 0 } },
         .{ .handle = src, .pos = .{ 5, 0, 0 } },
@@ -407,7 +407,7 @@ test "failed bakes preserve sources and shutdown unloads unused handles" {
         defer state.deinit();
         state.setLoader(.{ .ctx = &hooks, .load = Hooks.load, .unload = Hooks.unload });
         state.setBakeHooks(.{ .ctx = &hooks, .bake = Hooks.bake });
-        const source = try state.load("assets/test/croctile/waterfallGuide18.gltf");
+        const source = try state.load("assets/test/gltf/waterfallGuide18.gltf");
         const entries = [_]BakeEntry{.{ .handle = source }};
         try std.testing.expectError(error.GenFailed, state.bake(&entries));
         try std.testing.expect(state.exists(source));
@@ -437,13 +437,13 @@ test "mesh-bounds goes through the optional loader hook" {
     var st = State.init(std.testing.allocator);
     defer st.deinit();
     st.setLoader(.{ .ctx = @ptrCast(&st), .load = H.load, .unload = H.unload, .bounds = H.bounds });
-    const h = try st.load("assets/test/croctile/waterfallGuide18.gltf");
+    const h = try st.load("assets/test/gltf/waterfallGuide18.gltf");
     const b = st.boundsOf(h).?;
     try std.testing.expectEqual(@as(f32, -1), b[0][1]);
     try std.testing.expectEqual(@as(f32, 10), b[1][0]);
     // No hook installed: boundsOf returns null.
     var st2 = State.init(std.testing.allocator);
     defer st2.deinit();
-    _ = try st2.load("assets/test/croctile/waterfallGuide18.gltf");
+    _ = try st2.load("assets/test/gltf/waterfallGuide18.gltf");
     try std.testing.expect(st2.boundsOf(1) == null);
 }

@@ -101,7 +101,7 @@ Agents read this first; the latest entry is the current truth.
   nightlies scheme, not from any dependency.
 - Crocotile test fixture added (2026-12-02): the human installed Crocotile 3D
   2.7.5 and exported the waterfall-guide example scene.
-  assets/test/croctile/waterfallGuide18.{crocotile,gltf}. glTF recon (glTF
+  assets/test/gltf/waterfallGuide18.{crocotile,gltf}. glTF recon (glTF
   2.0 via THREE.GLTFExporter): 33 nodes / 33 meshes / 1 material / 1 atlas
   PNG embedded, ~0.2 MB total; custom properties survive as node extras (32
   of 33 nodes); objects export as separate named nodes (Tree
@@ -116,7 +116,7 @@ Agents read this first; the latest entry is the current truth.
   URIs, so no external assets.
 - New example `examples/gltf-view`: window + orbital camera (mouse drag /
   wheel via raylib CAMERA_ORBITAL) + `LoadModel` of the Crocotile fixture
-  `assets/test/croctile/waterfallGuide18.gltf`, auto-framed from merged
+  `assets/test/gltf/waterfallGuide18.gltf`, auto-framed from merged
   per-mesh bounding boxes. Verified visually: the full waterfall-guide
   scene renders (native GL 3.3 screenshot, then browser WebGL2 screenshot
   via headless Chromium + `--headless --timeout`, old headless mode; the
@@ -183,7 +183,7 @@ Agents read this first; the latest entry is the current truth.
   has ~0 holes raylib doesn't, and finally a re-export (Tile Spacing >=1,
   POT atlas, Merge Vertices -> 512x512, buffer 223KB->157KB) making the
   torn canopy dense in plain raylib with no engine change. Fix applied:
-  assets/test/croctile/waterfallGuide18.gltf replaced with the new
+  assets/test/gltf/waterfallGuide18.gltf replaced with the new
   export (same 33 nodes, same material/sampler). Engine policy carried
   into Phase 5 importer notes: asset checklist = tile spacing in the
   Crocotile export (1-2px), POT textures, Merge Vertices on; engine docs

@@ -1,6 +1,6 @@
 // gltf-view as a pure Janet script over the shared
 // host harness (docs/protocol.md thin-main). The whole Zig side is the
-// harness call; the script loads the Crocotile fixture via
+// harness call; the script loads the glTF fixture via
 // fbl.render/load-gltf, spawns it through fbl.ent/new! with a :mesh
 // handle, and the harness auto-draws + auto-frames it.
 const host = @import("host");

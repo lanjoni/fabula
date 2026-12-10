@@ -1,6 +1,6 @@
-# gltf-view: loads the Crocotile glTF fixture as a
+# gltf-view: loads the glTF fixture as a
 # mesh asset, spawns it as a level entity, and the harness auto-draws
-# and auto-frames it. The node data path (names + Crocotile extras) is
+# and auto-frames it. The node data path (names + glTF extras) is
 # surfaced in the HUD: the level-importer surface builds on
 # fbl.render/gltf-nodes (docs/protocol.md).
 (import fbl/scene :as fbl.scene)
@@ -11,7 +11,7 @@
 # Native runs use the repo asset path; the wasm bundle preloads the
 # fixture at the FS root. First path that loads wins.
 (def fixture-paths
-  ["assets/test/croctile/waterfallGuide18.gltf"
+  ["assets/test/gltf/waterfallGuide18.gltf"
    "waterfallGuide18.gltf"])
 
 (defn load-fixture []
