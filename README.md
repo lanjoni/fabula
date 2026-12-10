@@ -28,8 +28,8 @@ scripts/wasm
 npx http-server zig-out/web   # open fabula-robot-arena.html
 ```
 
-The examples live in `examples/`, one folder per bundle, with the
-full list and what each demonstrates in `examples/README.md`.
+The examples live in [examples/](examples/), one folder per bundle.
+The folder listing carries the full rundown of what each proves.
 
 ## Start a game
 
