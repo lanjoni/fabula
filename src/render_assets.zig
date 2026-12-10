@@ -1,6 +1,7 @@
 const std = @import("std");
 const fbl = @import("fbl.zig");
 const gltf_nodes = @import("gltf_nodes.zig");
+const rm = @import("raymath");
 
 // Asset store behind fbl.render/load-gltf + gltf-nodes (docs/protocol.md
 // render/). Pure module: GPU loading is delegated to a host loader hook
@@ -30,6 +31,25 @@ pub const Loader = struct {
     // meshes), nil when the asset is not loaded/unknown/unsupported.
     // Read-only protocol surface (fbl.render/mesh-bounds).
     bounds: ?*const fn (ctx: *anyopaque, handle: u32) ?[2][3]f32 = null,
+    geometry: ?*const fn (*anyopaque, u32, ?PrimitiveRange, std.mem.Allocator, *Geometry) GeometryError!void = null,
+};
+
+pub const GeometryError = error{ InvalidMesh, OutOfMemory };
+
+pub const PrimitiveRange = struct {
+    start: usize,
+    count: usize,
+    mirrored: bool,
+};
+
+pub const Geometry = struct {
+    verts: std.ArrayList(f32) = .empty,
+    tris: std.ArrayList(u32) = .empty,
+
+    pub fn deinit(self: *Geometry, allocator: std.mem.Allocator) void {
+        self.verts.deinit(allocator);
+        self.tris.deinit(allocator);
+    }
 };
 
 // Primitive-mesh generation (fbl.render/gen-mesh!): the engine validates the spec, the host builds the GPU
@@ -78,6 +98,7 @@ pub const GenHooks = struct {
 
 // One baked instance: a source mesh handle placed at a world offset.
 pub const BakeEntry = struct {
+    primitives: ?PrimitiveRange = null,
     handle: u32,
     pos: [3]f32 = .{ 0, 0, 0 },
 };
@@ -258,6 +279,36 @@ pub const State = struct {
     pub fn docOf(self: *const State, handle: u32) ?*const gltf_nodes.Doc {
         if (self.entries.getPtr(handle)) |e| return &e.doc;
         return null;
+    }
+
+    pub fn primitiveRange(self: *const State, handle: u32, index: usize) GeometryError!PrimitiveRange {
+        const doc = self.docOf(handle) orelse return error.InvalidMesh;
+        if (index >= doc.nodes.len) return error.InvalidMesh;
+        const node = doc.nodes[index];
+        if (node.primitive_count == 0) return error.InvalidMesh;
+        return .{
+            .start = node.primitive_start,
+            .count = node.primitive_count,
+            .mirrored = rm.MatrixDeterminant(node.world) < 0,
+        };
+    }
+
+    pub fn appendGeometry(self: *State, handle: u32, index: ?usize, allocator: std.mem.Allocator, out: *Geometry) GeometryError!void {
+        const loader = self.loader orelse return error.InvalidMesh;
+        const geometry = loader.geometry orelse return error.InvalidMesh;
+        const doc = self.docOf(handle) orelse return error.InvalidMesh;
+        const start = out.tris.items.len;
+        if (index) |i| {
+            try geometry(loader.ctx, handle, try self.primitiveRange(handle, i), allocator, out);
+        } else if (doc.nodes.len == 0) {
+            try geometry(loader.ctx, handle, null, allocator, out);
+        } else {
+            for (doc.nodes, 0..) |node, i| {
+                if (node.active and node.primitive_count > 0)
+                    try geometry(loader.ctx, handle, try self.primitiveRange(handle, i), allocator, out);
+            }
+        }
+        if (start == out.tris.items.len) return error.InvalidMesh;
     }
 
     pub fn retain(self: *State, handle: u32) void {

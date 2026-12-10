@@ -294,7 +294,7 @@ fn cfunSetGamma(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
 // spot casters raster from the bulb.
 pub const Caster = union(enum) {
     directional: struct { dir: [3]f32, bias: f32, strength: f32 },
-    spot: struct { pos: [3]f32, range: f32, bias: f32, strength: f32 },
+    spot: struct { slot: usize, pos: [3]f32, range: f32, bias: f32, strength: f32 },
 };
 
 // One frame's shader inputs from the light rig. null (hookupOf) means
@@ -308,7 +308,8 @@ pub const Hookup = struct {
     points: [4]lit_shader.Point = undefined,
     point_count: usize = 0,
     point_range: f32 = 10,
-    spot: ?lit_shader.Spot = null,
+    spots: [lit_shader.max_spots]lit_shader.Spot = undefined,
+    spot_count: usize = 0,
     caster: ?Caster = null,
     gamma: bool = false,
 };
@@ -363,17 +364,17 @@ pub fn hookupOf(s: *State) ?Hookup {
                 }
             },
             .spot => {
-                // First enabled spot owns the shader's single spot slot.
-                if (h.spot == null) {
+                if (h.spot_count < h.spots.len) {
                     if (h.caster == null and e.casts_shadow) {
                         h.caster = .{ .spot = .{
+                            .slot = h.spot_count,
                             .pos = e.pos,
                             .range = e.range,
                             .bias = e.shadow_bias orelse defaultBias(.spot),
                             .strength = e.shadow_strength orelse 0.4,
                         } };
                     }
-                    h.spot = .{
+                    h.spots[h.spot_count] = .{
                         .pos = e.pos,
                         .dir = norm3(e.dir),
                         .color = .{ e.color[0], e.color[1], e.color[2], e.intensity },
@@ -381,6 +382,7 @@ pub fn hookupOf(s: *State) ?Hookup {
                         .inner_cos = cosOf(e.inner_deg),
                         .outer_cos = cosOf(e.outer_deg),
                     };
+                    h.spot_count += 1;
                 }
             },
         }
@@ -473,7 +475,8 @@ test "hookupOf: no entries is null; props map onto the shader slots" {
     try testing.expectEqual(@as(f32, 0.002), hk.caster.?.directional.bias);
 
     // Spot slots fill from the degrees: cos(0)=1 inner, cos(90)=0 outer.
-    if (hk.spot) |sp| {
+    if (hk.spot_count == 1) {
+        const sp = hk.spots[0];
         try testing.expectApproxEqAbs(@as(f64, 1), @as(f64, sp.inner_cos), 0.0001);
         try testing.expectApproxEqAbs(@as(f64, 0), @as(f64, sp.outer_cos), 0.0001);
         try testing.expectApproxEqAbs(@as(f64, -1), @as(f64, sp.dir[1]), 0.0001);
@@ -497,4 +500,21 @@ test "spot caster bias defaults to the perspective base" {
     const hk = hookupOf(engine.lights).?;
     try testing.expect(hk.caster.? == .spot);
     try testing.expectEqual(defaultBias(.spot), hk.caster.?.spot.bias);
+}
+
+test "moving spotlights fit beside the four room lights" {
+    const engine = try test_engine.Engine.boot(.{ .repl = false });
+    defer engine.shutdown();
+    _ = try engine.eval(
+        \\(fbl.render/light-add! {:kind :spot :cast-shadows true})
+        \\(for i 1 7 (fbl.render/light-add! {:kind :spot :pos [i 0 0]}))
+    );
+    var hk = hookupOf(engine.lights).?;
+    try testing.expectEqual(@as(usize, 7), hk.spot_count);
+    try testing.expectEqual(@as(f32, 6), hk.spots[6].pos[0]);
+    try testing.expectEqual(@as(usize, 0), hk.caster.?.spot.slot);
+    _ = try engine.eval("(for id 5 8 (fbl.render/light-set! id {:enabled false}))");
+    hk = hookupOf(engine.lights).?;
+    try testing.expectEqual(@as(usize, 4), hk.spot_count);
+    try testing.expectEqual(@as(usize, 0), hk.caster.?.spot.slot);
 }

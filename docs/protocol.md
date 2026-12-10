@@ -147,10 +147,9 @@ never step physics.
   `:rot [x y z w]`, `:motion :dynamic` (default) | `:static` |
   `:kinematic`, `:mass`, `:friction`, `:restitution`,
   `:angular-damping`
-  - `{:kind :mesh ...}` (static terrain/level bodies only; Jolt
-    MeshShape, triangle soup) is not in the parse surface yet; dynamic
-    mesh props go through a convex hull shape (to come with Phase 5
-    colliders).
+  - `{:kind :mesh :mesh source}` requires `:motion :static`. Pass a
+    loaded mesh handle or a glTF geometry reference. The source already
+    includes glTF node transforms. Body `:pos` and `:rot` apply on top.
 - `(fbl.phys/body-remove! id)`, `(fbl.phys/body-pos id)`,
   `(fbl.phys/body-rot id)`, `(fbl.phys/set-pos! id [x y z])`,
   `(fbl.phys/set-velocity! id [x y z])`,
@@ -172,11 +171,12 @@ steps characters — scripts only set velocities:
 
 ## fbl.nav/ — pathfinding (Recast/Detour)
 
-- `(fbl.nav/bake! meshes opts)` — pass one soup table
-  `{:verts [...] :tris [...]}` or a sequence of soup tables. Triangle
-  indices refer to vertices in the same table. Soup winding must
-  face up. The agent `:radius` option drives the cell size. A successful
-  bake replaces the active navmesh.
+- `(fbl.nav/bake! meshes opts)` accepts a loaded mesh handle, a glTF
+  geometry reference, a soup table `{:verts [...] :tris [...]}`, or a
+  sequence of these. Soup uses flat XYZ coordinates with local triangle
+  indices. Walkable faces wind upward. The agent `:radius` drives cell
+  size. A successful bake replaces the active navmesh. Pass `nil` and
+  an empty options map to clear it during scene teardown.
 - `(fbl.nav/find-path from to)` -> array of `[x y z]` waypoints or nil;
   unreachable goals yield a partial path when one exists
 - `(fbl.nav/random-point)` -> `[x y z]` on the navmesh or nil (kept
@@ -186,12 +186,16 @@ steps characters — scripts only set velocities:
 
 - Asset loading:
   - `(fbl.render/load-gltf path)` -> gltf handle (glTF/GLB)
-  - `(fbl.render/gltf-nodes handle)` -> node tables
-    `{:name :extras :pos :rot :scale}` — names + custom properties as
-    data for the feles-tales-style adapter pattern (glb scene ->
-    entities). Transforms are local to each node. A node matrix is
-    decomposed into local translation, rotation and scale. The full
-    level/ mapping lands with Phase 5.
+  - `(fbl.render/gltf-nodes handle)` returns node tables in file order.
+    `:pos`, `:rot`, and `:scale` are local. `:parent` and `:children`
+    hold zero-based node indices. `:active` marks nodes in the default
+    scene. `:world-pos`, `:world-rot`, and `:world-scale` describe the
+    decomposed world transform. Use the column-major `:world-matrix`
+    when the transform includes shear.
+  - A node's `:mesh` is a geometry reference `{:mesh handle :node index}`.
+    Its `:bounds` are local `[min max]` coordinates when the asset
+    provides bounds. `:extras` carries custom properties and `:light`
+    carries the referenced `KHR_lights_punctual` definition.
   - `(fbl.render/anim-count handle)` -> n — skinned animations on the
     asset (0 when none); `(fbl.render/anim-frame! handle anim frame)`
     — apply a pose per frame; `frame` is a script-owned counting value
@@ -211,9 +215,9 @@ steps characters — scripts only set velocities:
     shadowports shipped in the first item-6 pass).
   - `(fbl.render/bake! instances)` -> mesh handle — static geometry
     batching over mesh handles: `instances` is an array/tuple of
-    `{:mesh handle :pos [x y z]}` (an instance expands to every mesh
-    of the handle, each translated by `:pos`), and the result is one
-    batched handle with one mesh per material internally (a level's
+    `{:mesh handle :node index :pos [x y z]}`. Optional `:node`
+    selects a glTF node. Optional `:pos` translates the source. The
+    result is one batched handle with one mesh per material (a level's
     worth of repeated meshes in a handful of draw calls; groups split
     at the u16 index space). Sources stay pinned (refcounted) until
     the baked handle releases. Static-only by design: the bake is an
@@ -229,15 +233,13 @@ steps characters — scripts only set velocities:
     destroyed (engine-side refcount; shutdown releases stragglers) —
     the implementable reading of the origin-teardown guarantee for
     shared assets
-- Lights (budget policy: one shadow-casting directional by default,
-  ~4 point/spot max):
+- Lights use one shadow map. The shader supports four point lights and
+  eight spotlights.
   - `(fbl.render/light-add! props)` -> id — props: `:kind
     :directional | :point | :spot`, `:cast-shadows` (default false),
-    `:enabled` (default true). Over-budget lights are rejected (throw);
-    violations log once.
+    `:enabled` (default true). The rig warns once when the scene exceeds
+    the default budget. It accepts lights up to the rig capacity.
   - `(fbl.render/light-remove! id)`, `(fbl.render/light-set! id props)`
-  - per-light position/color/intensity uniforms land with Phase 5's
-    shader hookup
 - `(fbl.render/stats)` -> `{:fps n :draw-calls n :triangles n :meshes n}`
 - `(fbl.render/set-pixel-ratio ratio)` — explicit, never auto-halved
 
@@ -319,30 +321,18 @@ from `:update`/`:create` freely). Colors are `[r g b]` 0–255 tuples or
   next successful reload; the window keeps running); fixing the file
   reloads cleanly. Applied reloads log `fabula: hot reload applied`.
 
-## fbl.level/ — glTF scene pipeline (Phase 5, deferred)
+## glTF scene pipeline
 
 Levels are glTF/GLB scenes with custom properties, authored in Blender
 or any glTF exporter carrying node extras. Fabula imports its output;
 it does not author levels. Engine guarantees: teardown removes by
 origin and frees GPU resources.
 
-Already live under other namespaces: `(fbl.render/load-gltf path)` +
-`(fbl.render/gltf-nodes handle)` expose names, transforms, and node
-extras (custom properties) as Janet tables.
-
-Deferred (Phase 5):
-
-- gltf-nodes grows scene-graph hierarchy (children + world transforms)
-- `(fbl.nav/bake! ...)` and `(fbl.phys/body-add! ...)` accept mesh
-  handles as statics input (engine feeds the loaded mesh geometry
-  across; the soup-table forms stay unchanged)
-- `(fbl.level/load path mapping)` — script adapter over the above:
-  dispatches node extras on a marker convention and spawns entities
-
-Marker convention: scripts attach behavior to nodes by custom property
-(`game_type`-style: player/enemy/score/area/light, `collider_type`,
-`collision_shape`). The mapping table lives in game scripts, not in
-the engine.
+Games load a glTF and read its active nodes from `fbl.render/gltf-nodes`.
+They choose the geometry to batch, bake for navigation, or use for
+static physics. Each game defines how custom properties become
+entities, lights, and triggers. The Feles Tales example keeps its
+mapping in `examples/feles-level/scripts/level.janet`.
 
 ## editor/ — in-house editing (optional, later)
 

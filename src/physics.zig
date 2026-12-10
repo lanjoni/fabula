@@ -100,6 +100,7 @@ pub const Shape = union(enum) {
     sphere: f32,
     cylinder: struct { half_height: f32, radius: f32 },
     capsule: struct { half_height: f32, radius: f32 },
+    mesh: struct { verts: []const f32, tris: []const u32 },
 };
 
 pub const BodyDesc = struct {
@@ -136,6 +137,8 @@ fn makeShape(desc: Shape) !*zphy.Shape {
         .sphere => |radius| positive(radius),
         .cylinder => |d| positive(d.half_height) and positive(d.radius),
         .capsule => |d| std.math.isFinite(d.half_height) and d.half_height >= 0 and positive(d.radius),
+        .mesh => |mesh| mesh.verts.len >= 9 and mesh.verts.len % 3 == 0 and mesh.verts.len / 3 <= std.math.maxInt(u32) and
+            mesh.tris.len >= 3 and mesh.tris.len % 3 == 0 and mesh.tris.len <= std.math.maxInt(u32),
     };
     if (!valid) return error.InvalidShape;
     const settings = switch (desc) {
@@ -143,6 +146,14 @@ fn makeShape(desc: Shape) !*zphy.Shape {
         .sphere => |r| (try zphy.SphereShapeSettings.create(r)).asShapeSettings(),
         .cylinder => |d| (try zphy.CylinderShapeSettings.create(d.half_height, d.radius)).asShapeSettings(),
         .capsule => |d| (try zphy.CapsuleShapeSettings.create(d.half_height, d.radius)).asShapeSettings(),
+        .mesh => |mesh| blk: {
+            const vertex_count = mesh.verts.len / 3;
+            for (mesh.verts) |value| if (!std.math.isFinite(value)) return error.InvalidShape;
+            for (mesh.tris) |index| if (index >= vertex_count) return error.InvalidShape;
+            const settings = try zphy.MeshShapeSettings.create(mesh.verts.ptr, @intCast(vertex_count), @sizeOf([3]f32), mesh.tris);
+            settings.sanitize();
+            break :blk settings.asShapeSettings();
+        },
     };
     defer settings.release();
     return settings.createShape();
@@ -231,6 +242,7 @@ pub const World = struct {
     }
 
     pub fn addBody(self: *World, desc: BodyDesc) !zphy.BodyId {
+        if (desc.shape == .mesh and desc.motion != .static) return error.InvalidShape;
         for (desc.pos) |coordinate| if (!std.math.isFinite(coordinate)) return error.InvalidBody;
         var rotation_length_sq: f64 = 0;
         for (desc.rot) |component| rotation_length_sq += @as(f64, component) * component;

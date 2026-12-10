@@ -213,7 +213,7 @@ pub const Engine = struct {
         };
         if (comptime features.nav) {
             const nv = try fbl.allocator.create(nav_api.State);
-            nv.* = nav_api.State.init(fbl.allocator);
+            nv.* = nav_api.State.init(fbl.allocator, ra);
             nv.seedRng();
             out_nav = nv;
             try nav_api.register(env, nv);

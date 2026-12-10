@@ -317,7 +317,7 @@ The earlier attempt's engine-side learnings stay in journal.md history
 (Janet keyword-call dispatch, fixed-timestep accumulator design, host
 wall-clock dt, wasm syscall/link details).
 
-## Phase 5 — glTF level pipeline (4–8 sessions) — LAST PHASE
+## Phase 5 — glTF level pipeline (complete)
 
 Skipped the old level-tool-integration phase (2026-12-09, human call;
 the dropped decision record lives in the journal):
@@ -326,28 +326,13 @@ any tool's scene-data JSON scheme (feles-tales precedent). Levels are
 authored in Blender (or any glTF exporter that carries node extras);
 Fabula consumes the GLB and maps node extras -> entities.
 
-The protocol surface already carries the load path: `fbl.render/load-gltf`
-+ `fbl.render/gltf-nodes` expose names, transforms, and node extras
-(custom properties) as Janet tables — what remains is extending the
-reader and a Janet-side mapping-table level loader:
-
-- Scene-graph hierarchy in the reader: parent/child reconstruction
-  (children, spawn points under parents) with world transforms; pure
-  and testable
-- Statics seam: a mesh handle feeds `fbl.nav` bake and static Jolt
-  bodies (the nav-physics demo proves the dual use by hand; make the
-  engine pass the loaded mesh's geometry across)
-- Lights from the scene: custom properties on an empty (e.g.
-  `{:light :point :intensity 1.5}`) mapped onto the existing
-  `fbl.render` light rig (KHR_lights_punctual can come later if
-  authoring lights as empties feels clunky)
-- Mapping-table level loader: a Janet adapter dispatching on a
-  `game_type`-style extras convention (`collider_type`,
-  `collision_shape`, `game_type`, spawn/trigger/light markers) onto
-  `fbl.scene/register!` / `fbl.ent/new!` / `fbl.phys` / `fbl.nav`
-- A real level fixture authored end-to-end in Blender proving the
-  chain: export GLB with custom properties -> import -> play with
-  player, enemy, trigger, navmesh
+- The glTF reader exposes node hierarchy, world transforms, mesh
+  references, extras, and punctual light definitions.
+- Render batching, static Jolt bodies, and Recast baking use geometry
+  from the loaded scene.
+- The Feles Tales Level 1 export is the shipped fixture. The Janet
+  adapter maps the authored colliders, lights, player, enemy patrols,
+  scores, and exit area. The exit prints the next level.
 
 An in-house editor is NOT part of this roadmap. The extras convention
 is editor-agnostic: any tool that can export glTF with custom
@@ -357,6 +342,8 @@ uses.
 
 ## Phase 6 — Hardening (8–12 sessions)
 
+- Graphics settings example with a Janet menu for internal resolution
+  and FPS caps. Keep render resolution separate from viewport size.
 - Level round-trip polish: export -> import -> fix -> re-export stays
   fast (asset caching, extras -> components)
 - Prefabs: a GLB/Blender object export as a reusable entity

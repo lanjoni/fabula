@@ -4,6 +4,7 @@ const j = @import("janet_h.zig");
 const jz = @import("jz.zig");
 const render_assets = @import("render_assets.zig");
 const gltf_nodes = @import("gltf_nodes.zig");
+const rm = @import("raymath");
 
 // The fbl.render asset cfuns (docs/protocol.md render/): load-gltf +
 // gltf-nodes. The GPU half runs through the host loader hook; node data
@@ -25,7 +26,7 @@ pub fn register(env: [*c]j.JanetTable, s: *render_assets.State) fbl.Error!void {
         mod,
         "gltf-nodes",
         j.janet_wrap_cfunction(&cfunNodes),
-        "(fbl.render/gltf-nodes handle)\n\nNode tables for a loaded glTF: {:name :extras :pos :rot :scale} in file order (name/extras/pos/rot/scale are nil when the node omits them). extras is a table of the glTF node's custom properties (Blender's custom properties export as extras).",
+        "(fbl.render/gltf-nodes handle)\n\nReturn node tables in file order. :pos, :rot and :scale are local. :parent and :children are zero-based node indices. :active marks the default scene. :world-pos, :world-rot, :world-scale and :world-matrix describe world transforms. :mesh is a geometry reference for a mesh node, :bounds holds its local [min max], and :light carries KHR_lights_punctual data. :extras contains the node's custom properties.",
     );
     j.janet_def(
         mod,
@@ -49,7 +50,7 @@ pub fn register(env: [*c]j.JanetTable, s: *render_assets.State) fbl.Error!void {
         mod,
         "bake!",
         j.janet_wrap_cfunction(&cfunBake),
-        "(fbl.render/bake! instances)\n\nBake static geometry: instances is an array/tuple of {:mesh handle :pos [x y z]} (pos optional, default origin) and the result is ONE batched mesh handle, one mesh per material internally (a level's worth of repeated meshes in a handful of draw calls). Sources stay pinned until the baked handle releases. Static-only by design: the bake is an import-time data transform, not per-frame.",
+        "(fbl.render/bake! instances)\n\nBake static geometry from maps {:mesh handle :node index :pos [x y z]}. :node selects one glTF node and :pos offsets the source. Both are optional. Returns one batched mesh handle; sources stay pinned until it releases.",
     );
     j.janet_def(
         mod,
@@ -107,14 +108,43 @@ fn cfunNodes(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     const out = j.janet_array(@as(i32, @intCast(doc.nodes.len)));
     const outv = j.janet_wrap_array(out);
     j.janet_gcroot(outv);
-    for (doc.nodes) |node| {
-        const tv = j.janet_wrap_table(j.janet_table(8));
+    for (doc.nodes, 0..) |node, index| {
+        const tv = j.janet_wrap_table(j.janet_table(16));
         j.janet_gcroot(tv);
         j.janet_put(tv, j.janet_ckeywordv("name"), stringOrNull(node.name));
         j.janet_put(tv, j.janet_ckeywordv("pos"), tupleOrNull(node.translation));
         j.janet_put(tv, j.janet_ckeywordv("rot"), tupleOrNull(node.rotation));
         j.janet_put(tv, j.janet_ckeywordv("scale"), tupleOrNull(node.scale));
         j.janet_put(tv, j.janet_ckeywordv("extras"), extraOrNull(node.extras));
+        j.janet_put(tv, j.janet_ckeywordv("parent"), if (node.parent) |parent| j.janet_wrap_integer(@intCast(parent)) else j.janet_wrap_nil());
+        const children = j.janet_tuple_begin(@intCast(node.children.len));
+        for (node.children, 0..) |child, i| children[i] = j.janet_wrap_integer(@intCast(child));
+        j.janet_put(tv, j.janet_ckeywordv("children"), j.janet_wrap_tuple(j.janet_tuple_end(children)));
+        j.janet_put(tv, j.janet_ckeywordv("active"), j.janet_wrap_boolean(@intFromBool(node.active)));
+        const world = gltf_nodes.decompose(node.world);
+        j.janet_put(tv, j.janet_ckeywordv("world-pos"), tupleOf(world.pos));
+        j.janet_put(tv, j.janet_ckeywordv("world-rot"), tupleOf(world.rot));
+        j.janet_put(tv, j.janet_ckeywordv("world-scale"), tupleOf(world.scale));
+        j.janet_put(tv, j.janet_ckeywordv("world-matrix"), tupleOf(rm.MatrixToFloatV(node.world).v));
+        if (node.primitive_count > 0) {
+            const mesh = j.janet_wrap_table(j.janet_table(2));
+            j.janet_put(tv, j.janet_ckeywordv("mesh"), mesh);
+            j.janet_put(mesh, j.janet_ckeywordv("mesh"), argv[0]);
+            j.janet_put(mesh, j.janet_ckeywordv("node"), j.janet_wrap_integer(@intCast(index)));
+        }
+        if (node.bounds) |bounds| {
+            const lower = tupleOf(bounds[0]);
+            j.janet_gcroot(lower);
+            const upper = tupleOf(bounds[1]);
+            j.janet_gcroot(upper);
+            const pair = j.janet_tuple_begin(2);
+            pair[0] = lower;
+            pair[1] = upper;
+            j.janet_put(tv, j.janet_ckeywordv("bounds"), j.janet_wrap_tuple(j.janet_tuple_end(pair)));
+            _ = j.janet_gcunroot(upper);
+            _ = j.janet_gcunroot(lower);
+        }
+        j.janet_put(tv, j.janet_ckeywordv("light"), extraOrNull(node.light));
         j.janet_array_push(out, tv);
         _ = j.janet_gcunroot(tv);
     }
@@ -207,7 +237,8 @@ fn cfunBake(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
         const is_dict = j.janet_checktype(item, j.JANET_TABLE) != 0 or
             j.janet_checktype(item, j.JANET_STRUCT) != 0;
         if (!is_dict) j.janet_panic("fbl.render/bake!: each instance must be a table {:mesh :pos}");
-        _ = readHandle(j.janet_get(item, j.janet_ckeywordv("mesh")), "bake!");
+        const ref = meshRef(item) orelse j.janet_panic("fbl.render/bake!: invalid mesh reference");
+        if (ref.node) |node| _ = st.primitiveRange(ref.handle, node) catch j.janet_panic("fbl.render/bake!: invalid glTF mesh node");
         const pos = j.janet_get(item, j.janet_ckeywordv("pos"));
         if (j.janet_checktype(pos, j.JANET_NIL) == 0) _ = readVecN(pos, 3, "bake!", ":pos");
     }
@@ -218,8 +249,10 @@ fn cfunBake(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
         for (entries, 0..) |*entry, index| {
             const item = j.janet_get(argv[0], j.janet_wrap_integer(@intCast(index)));
             const pos = j.janet_get(item, j.janet_ckeywordv("pos"));
+            const ref = meshRef(item).?;
             entry.* = .{
-                .handle = readHandle(j.janet_get(item, j.janet_ckeywordv("mesh")), "bake!"),
+                .handle = ref.handle,
+                .primitives = if (ref.node) |node| st.primitiveRange(ref.handle, node) catch unreachable else null,
                 .pos = if (j.janet_checktype(pos, j.JANET_NIL) == 0) vec3Of(pos) else .{ 0, 0, 0 },
             };
         }
@@ -303,12 +336,32 @@ fn stringOrNull(s: ?[]const u8) j.Janet {
 }
 
 fn tupleOrNull(v: anytype) j.Janet {
-    const vals = v orelse return j.janet_wrap_nil();
+    return tupleOf(v orelse return j.janet_wrap_nil());
+}
+
+fn tupleOf(vals: anytype) j.Janet {
     // tuple_begin allocates once; fills never allocate, so no GC can
     // sweep between creation and return.
     const tuple = j.janet_tuple_begin(@as(i32, @intCast(vals.len)));
     inline for (0..vals.len) |i| tuple[@intCast(i)] = j.janet_wrap_number(vals[i]);
     return j.janet_wrap_tuple(j.janet_tuple_end(tuple));
+}
+
+pub fn meshRef(value: j.Janet) ?struct { handle: u32, node: ?usize } {
+    if (!fbl.isMap(value)) return .{ .handle = unsignedOf(value, 1) orelse return null, .node = null };
+    const handle = unsignedOf(j.janet_get(value, j.janet_ckeywordv("mesh")), 1) orelse return null;
+    const node = j.janet_get(value, j.janet_ckeywordv("node"));
+    return .{
+        .handle = handle,
+        .node = if (j.janet_checktype(node, j.JANET_NIL) != 0) null else @as(usize, unsignedOf(node, 0) orelse return null),
+    };
+}
+
+fn unsignedOf(value: j.Janet, min: f64) ?u32 {
+    if (j.janet_checktype(value, j.JANET_NUMBER) == 0) return null;
+    const n = j.janet_unwrap_number(value);
+    if (!(n >= min and n <= std.math.maxInt(u32) and @floor(n) == n)) return null;
+    return @intFromFloat(n);
 }
 // Json tree -> Janet (objects become tables keyed by keywords; arrays
 // tuples; strings/numbers/bools direct). Child containers are built

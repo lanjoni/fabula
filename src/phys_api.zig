@@ -3,6 +3,8 @@ const fbl = @import("fbl.zig");
 const j = @import("janet_h.zig");
 const physics = @import("physics.zig");
 const ent_api = @import("ent_api.zig");
+const assets = @import("render_assets.zig");
+const assets_api = @import("render_assets_api.zig");
 const zphy = @import("zjolt");
 
 // The fbl.phys/ cfuns (docs/protocol.md phys/): builder-style props
@@ -23,7 +25,7 @@ pub fn register(env: [*c]j.JanetTable, s: *State) fbl.Error!void {
     registered = s;
     s.ent.on_destroy = .{ .ctx = @ptrCast(s), .call = &onEntityDestroyed };
     const mod = try fbl.module(env, "phys");
-    j.janet_def(mod, "body-add!", j.janet_wrap_cfunction(&cfunBodyAdd), "(fbl.phys/body-add! props)\n\nSpawn a rigid body from a props table -> the entity id. Props: :origin (required), :shape (one of {:kind :box :size [hx hy hz]}, {:kind :sphere :size [r]}, {:kind :capsule :size [half-height r]}, {:kind :cylinder :size [half-height r]}), :pos [x y z], :rot [x y z w], :motion (:dynamic default | :static | :kinematic), :mass, :friction, :restitution, :angular-damping. Invalid props throw. Destroying the entity removes the body (fbl.phys/body-remove! or fbl.ent/destroy!).");
+    j.janet_def(mod, "body-add!", j.janet_wrap_cfunction(&cfunBodyAdd), "(fbl.phys/body-add! props)\n\nSpawn a rigid body and return its entity id. Requires :origin and :shape. Primitive shapes use :kind and :size. Static triangle meshes use {:kind :mesh :mesh source}, with a mesh handle or geometry reference as source. Other props are :pos, :rot, :motion (:dynamic default | :static | :kinematic), :mass, :friction, :restitution and :angular-damping. Destroying the entity removes its body.");
     j.janet_def(mod, "body-remove!", j.janet_wrap_cfunction(&cfunBodyRemove), "(fbl.phys/body-remove! id)\n\nRemove a body (and its entity). The id came from fbl.phys/body-add!.");
     j.janet_def(mod, "body-pos", j.janet_wrap_cfunction(&cfunBodyPos), "(fbl.phys/body-pos id) -> [x y z]");
     j.janet_def(mod, "body-rot", j.janet_wrap_cfunction(&cfunBodyRot), "(fbl.phys/body-rot id) -> [x y z w]");
@@ -172,9 +174,6 @@ fn shapeOf(v: j.Janet, comptime fname: []const u8) physics.Shape {
         fbl.panicFmt(&msg_buf, "fbl.phys/{s}: :shape must be a map {{:kind ... :size [...]}}", .{fname});
     const name = fbl.valueName(j.janet_get(v, j.janet_ckeywordv("kind"))) orelse
         j.janet_panic("fbl.phys: :shape :kind must be a keyword");
-    if (std.mem.eql(u8, name, "mesh")) {
-        fbl.panicFmt(&msg_buf, "fbl.phys/{s}: mesh shapes are not supported yet; use a :box level collider for now", .{fname});
-    }
     const size = j.janet_get(v, j.janet_ckeywordv("size"));
     if (std.mem.eql(u8, name, "box")) {
         return .{ .box = readVecN(size, 3, fname, ":size") };
@@ -218,6 +217,16 @@ fn onEntityDestroyed(ctx: *anyopaque, e: physics.Entity) void {
     if (st.world.characterOfEntity(e)) |character| st.world.removeCharacter(character);
 }
 
+fn spawnMesh(st: *State, origin: physics.Origin, desc: physics.BodyDesc, ref: j.Janet) !physics.Link {
+    const mesh = assets_api.meshRef(ref) orelse return error.InvalidMesh;
+    var geometry: assets.Geometry = .{};
+    defer geometry.deinit(st.allocator);
+    try st.ent.assets.appendGeometry(mesh.handle, mesh.node, st.allocator, &geometry);
+    var body = desc;
+    body.shape = .{ .mesh = .{ .verts = geometry.verts.items, .tris = geometry.tris.items } };
+    return st.world.spawnLinked(&st.ent.store, origin, body);
+}
+
 fn cfunBodyAdd(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     j.janet_fixarity(argc, 1);
     const st = state();
@@ -225,8 +234,11 @@ fn cfunBodyAdd(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     if (j.janet_checktype(props, j.JANET_TABLE) == 0 and j.janet_checktype(props, j.JANET_STRUCT) == 0)
         j.janet_panic("fbl.phys/body-add!: props must be a table or struct");
 
+    const shape = j.janet_get(props, j.janet_ckeywordv("shape"));
+    const kind = if (fbl.isMap(shape)) fbl.valueName(j.janet_get(shape, j.janet_ckeywordv("kind"))) else null;
+    const is_mesh = std.mem.eql(u8, kind orelse "", "mesh");
     const desc = physics.BodyDesc{
-        .shape = shapeOf(j.janet_get(props, j.janet_ckeywordv("shape")), "body-add!"),
+        .shape = if (is_mesh) .{ .mesh = .{ .verts = &.{}, .tris = &.{} } } else shapeOf(shape, "body-add!"),
         .pos = readVecOpt(props, "pos", 3, "body-add!", @splat(0)),
         .rot = readVecOpt(props, "rot", 4, "body-add!", .{ 0, 0, 0, 1 }),
         .mass = numOpt(props, "mass", 0),
@@ -237,7 +249,11 @@ fn cfunBodyAdd(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     };
     const origin = st.ent.store.intern(originOfRequired(props, "body-add!")) catch
         j.janet_panic("fbl.phys/body-add!: out of memory");
-    const link = st.world.spawnLinked(&st.ent.store, origin, desc) catch
+    if (is_mesh and desc.motion != .static) j.janet_panic("fbl.phys/body-add!: mesh shapes require :motion :static");
+    const link = (if (is_mesh)
+        spawnMesh(st, origin, desc, j.janet_get(shape, j.janet_ckeywordv("mesh")))
+    else
+        st.world.spawnLinked(&st.ent.store, origin, desc)) catch
         j.janet_panic("fbl.phys/body-add!: body creation failed");
     return j.janet_wrap_integer(@intCast(link.entity.id()));
 }
