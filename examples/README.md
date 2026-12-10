@@ -23,7 +23,7 @@ zig build run-<example-name>
 | robot-arena | `zig build run-robot-arena` | A complete Janet game: combat (raycast punches), knockback, score, HUD, debug overlay |
 | feles-level | `zig build run-feles-level` | A full glTF level import: colliders, navmesh, lights, enemies, pickups and an exit |
 
-The wasm bundles build with `scripts/wasm` into `zig-out/web` (serve
+The wasm bundles build with `scripts/wasm-compile-examples` into `zig-out/web` (serve
 with `npx http-server zig-out/web`). Each example also runs there as
 `fabula-<example-name>.html` with script hot reload (triangle is the
 pre-Janet renderer gate: no engine, no scripts).

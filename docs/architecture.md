@@ -49,7 +49,7 @@ so a future renderer swap stays contained.
 ## Platforms
 
 - Web: the primary, everywhere target. wasm32 (zig objects + emsdk
-  link, `scripts/wasm-game` for games). Single-threaded Jolt. Assets
+  link, `scripts/wasm-build` for games). Single-threaded Jolt. Assets
   bundled via Emscripten file system. COOP/COEP only if
   SharedArrayBuffer/threads ever adopted. Web renderer is WebGL2
   (Emscripten), no WebGPU dependency.
@@ -87,9 +87,9 @@ Landed shape:
   `scripts/main.janet` with a starter scene. The repo tree carries
   game content only. The wasm build and the bundle contracts belong
   to the engine: the template's `build.zig` exposes a `zig build wasm`
-  step that runs the engine's `scripts/wasm-game` through the
-  dependency path (`dep.path("scripts/wasm-game")`, with `--name` from
-  the game's exe and `--features` opt-in). `scripts/wasm-game` runs
+  step that runs the engine's `scripts/wasm-build` through the
+  dependency path (`dep.path("scripts/wasm-build")`, with `--name` from
+  the game's exe and `--features` opt-in). `scripts/wasm-build` runs
   from the game repo root. It builds the bundle with the pinned tools
   (`FABULA_DIR`), the bootstrapped shared cache (`zig build
   install-tools` into `~/.cache/fabula/tools`, which mirrors the fbl

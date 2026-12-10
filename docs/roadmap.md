@@ -349,7 +349,7 @@ uses.
       build.zig so downstream reaches them via its build.zig.zon
       dependency. Game boilerplate in template/ carries game content
       only. The wasm build and bundle contracts stay engine-owned:
-      scripts/wasm-game runs from the game root through a `zig build
+      scripts/wasm-build runs from the game root through a `zig build
       wasm` step, so game repos redistribute no tooling. Verified by a
       real downstream checkout with a path dep (native + wasm +
       contracts green, starter scene boots and draws).

@@ -24,7 +24,7 @@ zig build run-robot-arena   # or any other run-<example> step, see examples/READ
 Web (bundles and serves into `zig-out/web`):
 
 ```sh
-scripts/wasm
+scripts/wasm-compile-examples
 npx http-server zig-out/web   # open fabula-robot-arena.html
 ```
 

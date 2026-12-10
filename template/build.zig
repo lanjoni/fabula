@@ -58,13 +58,13 @@ pub fn build(b: *std.Build) void {
     run_step.dependOn(&run_cmd.step);
 
     // The wasm bundle: the engine owns the wasm build + bundle
-    // contracts (scripts/wasm-game + its web-guard checks); this repo
+    // contracts (scripts/wasm-build + its web-guard checks); this repo
     // carries no wasm tooling, only game content under scripts/. The
     // wasm netrepl is always off; --release also strips the script
     // hot-reload poller (a released page should not poll its sources).
     const wasm_step = b.step("wasm", "Build the wasm bundle (game + contracts)");
     const wasm_cmd = b.addSystemCommand(&.{"bash"});
-    wasm_cmd.addFileArg(fabula.path("scripts/wasm-game"));
+    wasm_cmd.addFileArg(fabula.path("scripts/wasm-build"));
     wasm_cmd.addArgs(&.{ "--name", "my-game" });
     if (!netrepl) {
         wasm_cmd.addArg("--release");

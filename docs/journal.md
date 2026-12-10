@@ -2985,3 +2985,20 @@ Agents read this first; the latest entry is the current truth.
   mirror when it runs inside the engine checkout. Toolchain bumps now
   touch one file. Wrapper's skip path probed against the present
   tools/.
+- Human call: one base builder, two thin consumers. scripts/web-build
+  now carries every shared web recipe (raylib/janet objects, feature
+  switches, the engine module wiring with jolt/zrecast archives, emcc
+  link shapes, hot-reload JS, and the single bundle contract check):
+  scripts/wasm-compile-examples is the example matrix over it and
+  scripts/wasm-build the downstream game entry (renamed from
+  wasm-game for clarity alongside the examples compiler). Wasm-game
+  gained real --features phys,nav (archives live in the base now), so
+  a git-dependency game can build archive-backed web bundles.
+  Verified: the 12 example bundles rebuild byte-close to the baseline
+  (three phys+nav bundles differ 4 bytes from embedded path lengths;
+  contracts hold), template native + dev/release/phys+nav wasm green
+  (phys+nav bundle 3.1 MB under contracts). Bugs found on the fresh
+  cache: a bash array closed as ")    local" parses as a scalar
+  (silently empty list), the -M module key must match the --dep import
+  name (zphysics_options), and the options files must exist before
+  webb_zig_obj (archives write them first now).
