@@ -23,6 +23,13 @@ Native (dev build: netrepl on 9365, hot reload watching `scripts/`):
     zig build            # the engine's pinned zig, or any zig 0.16
     zig build run
 
+Game release (zero server code — the engine compiles out the netrepl
+server and the native hot-reload watcher; the web poller is dropped
+from the generated shell):
+
+    zig build -Doptimize=ReleaseSafe -Dnetrepl=false
+    zig build -Dnetrepl=false wasm
+
 Web bundle (builds the game into `zig-out/web/my-game.html` and
 enforces the engine's bundle contracts):
 

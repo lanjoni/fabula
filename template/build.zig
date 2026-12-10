@@ -26,9 +26,18 @@ pub fn build(b: *std.Build) void {
     const target = resolveTarget(b);
     const optimize = b.standardOptimizeOption(.{});
 
+    // The netrepl server (+ the native hot-reload watcher) is dev
+    // tooling: releases build with -Dnetrepl=false and compile zero
+    // server code. Forwarded into the engine dependency.
+    const netrepl = b.option(bool, "netrepl", "Include the netrepl server (dev tooling)") orelse true;
+
     // The engine dependency carries the engine + host modules and links
     // its vendored deps (janet, jolt, recast, raylib) itself.
-    const fabula = b.dependency("fabula", .{ .target = target, .optimize = optimize });
+    const fabula = b.dependency("fabula", .{
+        .target = target,
+        .optimize = optimize,
+        .netrepl = netrepl,
+    });
 
     const exe = b.addExecutable(.{
         .name = "my-game",
@@ -50,10 +59,15 @@ pub fn build(b: *std.Build) void {
 
     // The wasm bundle: the engine owns the wasm build + bundle
     // contracts (scripts/wasm-game + its web-guard checks); this repo
-    // carries no wasm tooling, only game content under scripts/.
+    // carries no wasm tooling, only game content under scripts/. The
+    // wasm netrepl is always off; --release also strips the script
+    // hot-reload poller (a released page should not poll its sources).
     const wasm_step = b.step("wasm", "Build the wasm bundle (game + contracts)");
     const wasm_cmd = b.addSystemCommand(&.{"bash"});
     wasm_cmd.addFileArg(fabula.path("scripts/wasm-game"));
     wasm_cmd.addArgs(&.{ "--name", "my-game" });
+    if (!netrepl) {
+        wasm_cmd.addArg("--release");
+    }
     wasm_step.dependOn(&wasm_cmd.step);
 }

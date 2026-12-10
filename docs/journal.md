@@ -2951,3 +2951,15 @@ Agents read this first; the latest entry is the current truth.
   a drift warning (vendors travel in the package cache; tools do not).
   FABULA_DIR keeps pinning them. Probed the fallback error path and
   re-ran the downstream wasm gate green.
+- Human challenge on the deferred release story: landed, not deferred.
+  The earlier journal note ("the -Dnetrepl switch binds inside the
+  engine's build") was wrong — b.dependency forwards user options, and
+  the template now does: -Dnetrepl=false compiles zero server code in
+  native release builds (the engine's reload watcher rides the same
+  switch, reload.zig) and the wasm release (--release, driven by the
+  same flag) drops the script hot-reload poller from the shell (the
+  wasm netrepl was already compiled off). Verified in the downstream
+  checkout: dev boots with a live 9365 listener and the poller in the
+  bundle; -Dnetrepl=false builds boot and draw with no listener and a
+  poller-free shell. Remaining template deferrals: CI workflow file,
+  asset packaging beyond the assets/ auto-preload.

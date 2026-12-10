@@ -94,9 +94,13 @@ Landed shape:
   the dependency.
 - **Downstream CI** — `zig build` (native) + `zig build wasm` (bundle +
   contracts) from the boilerplate; nothing else.
-- Still deferred: a CI workflow file for downstream repos, asset
-  packaging beyond the `assets/` auto-preload, and a release story for
-  stripping the netrepl from dependency builds.
+- **Game releases** — the netrepl server and the native hot-reload
+  watcher are one feature switch: the template forwards
+  `-Dnetrepl=false` into the engine dependency (native builds compile
+  zero server code) and the wasm release drops the script poller from
+  the shell (the wasm netrepl is always off).
+- Still deferred: a CI workflow file for downstream repos and asset
+  packaging beyond the `assets/` auto-preload.
 
 The template is verified by a real downstream checkout: a copy with the
 path dependency turned into `../fabula` runs the native build green

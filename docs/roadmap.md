@@ -355,8 +355,7 @@ uses.
       path dep (native + wasm + contracts green, starter scene boots
       and draws); architecture.md "Distribution" now records the
       landed shape. Deferred: downstream CI template, asset packaging
-      (wasm preload manifests), netrepl release strip from dependency
-      builds (the -Dnetrepl switch binds inside the engine's build).
+      (wasm preload manifests).
 - [x] Graphics settings with a Janet menu for internal resolution and
       FPS caps, render resolution separate from viewport size, inside
       Robot Arena (2026-12-10, same session). fbl.render grew

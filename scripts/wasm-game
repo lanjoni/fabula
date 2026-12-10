@@ -17,10 +17,12 @@ set -e
 
 NAME=""
 FEATURES=""
+RELEASE=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --name) NAME="$2"; shift 2 ;;
         --features) FEATURES="$2"; shift 2 ;;
+        --release) RELEASE=1; shift 1 ;;
         *) echo "wasm-game: unknown arg $1" >&2; exit 1 ;;
     esac
 done
@@ -100,11 +102,20 @@ EOF
     -Mfeatures="$TMP/features.zig" \
     -femit-bin="$TMP/$NAME.o"
 
-GAME_SCRIPTS=$(find scripts -type f -name '*.janet' | sed 's|^|"/|; s|$|"|' | paste -sd, -)
-cat > "$TMP/hotreload.js" <<EOF
+HOTRELOAD_ARGS=()
+if [ "$RELEASE" -eq 1 ]; then
+    # Released page: no live-edit loop, no source polling (and the
+    # native release builds strip the counterpart with -Dnetrepl=false
+    # — see the engine's reload.zig / build feature switch).
+    :
+else
+    GAME_SCRIPTS=$(find scripts -type f -name '*.janet' | sed 's|^|"/|; s|$|"|' | paste -sd, -)
+    cat > "$TMP/hotreload.js" <<EOF
 var FABULA_HOTRELOAD_FILES = [$GAME_SCRIPTS];
 EOF
-cat "$ROOT/scripts/web-hotreload.js" >> "$TMP/hotreload.js"
+    cat "$ROOT/scripts/web-hotreload.js" >> "$TMP/hotreload.js"
+    HOTRELOAD_ARGS=(--post-js "$TMP/hotreload.js")
+fi
 
 # Optional assets: present at the game root -> bundle them.
 ASSETS_ARG=""
@@ -127,7 +138,7 @@ emcc "$TMP/$NAME.o" "$TMP/janet.o" "$TMP/rcore.o" "$TMP/rshapes.o" \
     -sEXPORTED_FUNCTIONS='["_main"]' \
     --pre-js "$ROOT/scripts/web-options.js" \
     --post-js "$ROOT/scripts/web-viewport.js" \
-    --post-js "$TMP/hotreload.js"
+    "${HOTRELOAD_ARGS[@]}"
 
 # The shell's hot reload fetches /scripts/... next to the bundle; the
 # served tree needs the real files linked, not a stale copy.
