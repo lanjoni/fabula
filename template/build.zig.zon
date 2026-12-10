@@ -6,10 +6,10 @@
     .dependencies = .{
         .fabula = .{
             .path = ".", // engine repo (this template's checkout)
-            // Downstream: delete .path, uncomment, run `zig fetch --save=fabula
-            // <git-url>` once and zig fills .url + .hash for you.
-            // .url = "git+https://github.com/rafaeldelboni/fabula",
-            // .hash = "fabula-1220<zig prints this>",
+            // Downstream: `zig fetch --save=fabula <git-url>` rewrites
+            // this entry into a fetched dependency (verified on zig
+            // 0.16: URL sources store as .path; the content hash pins
+            // the global package cache, not the zon).
         },
     },
     .paths = .{
