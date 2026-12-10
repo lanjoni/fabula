@@ -48,12 +48,15 @@ so a future renderer swap stays contained.
 
 ## Platforms
 
-- Native: Linux with glibc and X11. Windows and macOS need platform
-  build wiring and verification.
-- Web: wasm32 (zig objects + emsdk link, `scripts/wasm`). Single-threaded
-  Jolt. Assets bundled via Emscripten file system. COOP/COEP only if
+- Web: the primary, everywhere target. wasm32 (zig objects + emsdk
+  link, `scripts/wasm-game` for games). Single-threaded Jolt. Assets
+  bundled via Emscripten file system. COOP/COEP only if
   SharedArrayBuffer/threads ever adopted. Web renderer is WebGL2
-  (Emscripten); no WebGPU dependency.
+  (Emscripten), no WebGPU dependency.
+- Native (dev loop): builds and runs on Linux today. The roadmap
+  carries the platform guarantees: mac next, then windows (see
+  roadmap.md Later). The pinned toolchain bootstrap grows a platform
+  branch when the first of those lands.
 - Web frame path and bundle contracts are not per-example knowledge:
   the harness (src/host.zig) owns the rAF main loop, and `scripts/wasm`
   enforces the bundle contracts (asyncify, jolt/recast-free script-only

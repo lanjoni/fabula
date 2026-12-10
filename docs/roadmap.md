@@ -384,6 +384,12 @@ uses.
 
 ## Later / optional
 
+- Native platform support beyond Linux. Web stays the everywhere
+  target. Guarantee native mac next (raylib platform wiring, framework
+  linkage, a platform-aware toolchain bootstrap in
+  scripts/install-tools, and a hardware gate session per the usual
+  method). Windows eventually, explicitly harder and more optional
+  (same shape, Apple is ahead of it).
 - Bump everything to zig 0.17
 - Jolt version bumps as own sessions, gated by ABI drift tests
 - Consider vendors as forks and import as normal zig libs
