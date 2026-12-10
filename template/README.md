@@ -1,66 +1,49 @@
-# My Fabula Game — boilerplate template
+# My Fabula Game
 
-The game-template shape from the engine's `docs/architecture.md`
-"Distribution": the engine is a `build.zig.zon` dependency, your whole
-Zig side is one `host.run` call, and the repo tree carries game content
-only — `scripts/main.janet` and `src/main.zig`. The wasm build and the
-bundle contracts are the engine's, reached through the dependency (no
-wasm tooling ships in the game repo).
+A Fabula game: your Zig is one `host.run` call (`src/main.zig`) and the
+game itself is Janet under `scripts/main.janet`.
 
-## Layout
+## Install
 
-```
-build.zig           target fix + engine dep wiring + the wasm step
-build.zig.zon       the fabula dependency (path default; see below)
-scripts/main.janet  the engine evaluates this at boot
-src/main.zig        thin main: one host.run + the wasm entry shim
+The engine (`fabula`) and its toolchain:
+
+```sh
+git clone https://github.com/rafaeldelboni/fabula ../fabula
+export FABULA_DIR=$PWD/../fabula
 ```
 
-## Building
+`FABULA_DIR` gives the build the engine's pinned zig + emsdk and
+resolves the engine-owned fbl editor stubs at runtime. Prefer your own
+zig 0.16 / emsdk 7.0.1 and a fetched dependency instead? Then:
 
-Native (dev build: netrepl on 9365, hot reload watching `scripts/`):
+```sh
+zig fetch --save=fabula <git-url-of-fabula>   # pins the engine package
+```
 
-    zig build            # the engine's pinned zig, or any zig 0.16
-    zig build run
+(the wasm build warns when it must fall back to your system toolchain)
 
-Game release (zero server code — the engine compiles out the netrepl
-server and the native hot-reload watcher; the web poller is dropped
-from the generated shell):
+## Build
 
-    zig build -Doptimize=ReleaseSafe -Dnetrepl=false
-    zig build -Dnetrepl=false wasm
+```sh
+zig build run                   # dev, native: netrepl :9365, hot reload
+```
 
-Web bundle (builds the game into `zig-out/web/my-game.html` and
-enforces the engine's bundle contracts):
+The engine evaluates `scripts/main.janet` at boot. Live edit scripts —
+the running game re-evaluates on save; or eval through netrepl.
 
-    zig build wasm
+## Release
 
-The wasm step runs the engine's `scripts/wasm-game` through the
-dependency path; the pinned tools (zig, emsdk) resolve from
-`FABULA_DIR` when set (the engine checkout, as the build.zig.zon path
-default), or from the system `zig`/`emcc` on `PATH` (with a drift
-warning — the bundle contracts are toolchain version-sensitive). A
-game that uses physics or navigation adds
-`--features phys,nav` to the wasm step args in `build.zig`.
+```sh
+zig build -Doptimize=ReleaseSafe -Dnetrepl=false
+```
 
-Native dev resolves the engine-owned fbl editor stubs through
-`FABULA_DIR` (the template main already does); the wasm bundle
-preloads them itself.
+Zero server code: no netrepl, no hot-reload watcher.
 
-## The engine dependency
+## Web
 
-`build.zig.zon` points at the engine repo that ships this template
-(`.` resolves there from inside `template/`). For a real downstream
-repo, fetch the engine once and let zig pin it — replace the `.path`
-dependency with:
+```sh
+zig build wasm                        # dev bundle + bundle contracts
+zig build -Dnetrepl=false wasm        # release: no hot-reload poller
+```
 
-    zig fetch --save=fabula <git-url-of-fabula>
-
-`build.zig` needs no change (the dependency path lookup works for
-fetched deps too; wasm-game finds the vendors in the package cache,
-and the pinned tools still come from `FABULA_DIR`).
-
-Known template gaps (deferred, see the engine journal): a CI workflow
-file, asset packaging details beyond the `assets/` auto-preload, and a
-release story for stripping the netrepl from dependency builds (the
-engine switches it off with `-Dnetrepl=false` in its own repo).
+Output: `zig-out/web/my-game.html`.
