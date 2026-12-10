@@ -24,12 +24,9 @@ scripts/wasm                        # bundles into zig-out/web
 npx http-server zig-out/web         # then open fabula-input-demo.html
 ```
 
-The web canvas scales to fit the browser window at its original aspect
-ratio and internal render resolution.
-
 ## Live development
 
-Connect an editor (nvim + conjure, or any spork netrepl client) to a
+Connect an editor (Ie. nvim + conjure, or any spork netrepl client) to a
 running native game at `127.0.0.1:9365` and evaluate forms against it.
 Saving a script applies to the running game; retuned vars take effect
 the next frame. Details in docs/scripting.md.
