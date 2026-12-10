@@ -326,11 +326,11 @@ any tool's scene-data JSON scheme (feles-tales precedent). Levels are
 authored in Blender (or any glTF exporter that carries node extras);
 Fabula consumes the GLB and maps node extras -> entities.
 
-- The glTF reader exposes node hierarchy, world transforms, mesh
+- [x] The glTF reader exposes node hierarchy, world transforms, mesh
   references, extras, and punctual light definitions.
-- Render batching, static Jolt bodies, and Recast baking use geometry
+- [x] Render batching, static Jolt bodies, and Recast baking use geometry
   from the loaded scene.
-- The Feles Tales Level 1 export is the shipped fixture. The Janet
+- [x] The Feles Tales Level 1 export is the shipped fixture. The Janet
   adapter maps the authored colliders, lights, player, enemy patrols,
   scores, and exit area. The exit prints the next level.
 
@@ -342,24 +342,29 @@ uses.
 
 ## Phase 6 — Hardening (8–12 sessions)
 
-- Graphics settings example with a Janet menu for internal resolution
+- Packaging; wasm binary budget check; docs update
+- Packaging shape (sketched in docs/architecture.md):
+  engine-as-lib (build.zig.zon dependency) + game boilerplate template
+- Graphics settings example with a Janet menu for internal resolution 
   and FPS caps. Keep render resolution separate from viewport size.
-- Level round-trip polish: export -> import -> fix -> re-export stays
-  fast (asset caching, extras -> components)
-- Prefabs: a GLB/Blender object export as a reusable entity
+  This can go inside existing example (Robot Arena)
+- Packaged example, a new repo using the engine as zig lib and port Robot Arena
+  to a new repository to use the engine.
 - Hot path: edit level in Blender -> re-export -> see changes via netrepl
   or web hot reload without restarting the game
-- Packaging; wasm binary budget check; docs update
-- Phase 6 packaging shape (sketched in docs/architecture.md):
-  engine-as-lib (build.zig.zon dependency) + game boilerplate template
 
 ## Later / optional
 
+- Bump everything to zig 0.17
+- Jolt version bumps as own sessions, gated by ABI drift tests
+- Consider vendors as forks and import as normal zig libs
 - SharedArrayBuffer threading on web (currently deferred)
 - KHR_lights_punctual if lights-as-empties proves clunky
 - In-house glTF-scene editor (Janet-scripted editor behaviors) if the
   level workflow ever proves limiting
-- Jolt version bumps as own sessions, gated by ABI drift tests
+- Level round-trip polish: export -> import -> fix -> re-export stays
+  fast (asset caching, extras -> components)
+- Prefabs: a GLB/Blender object export as a reusable entity
 
 Calibration: ~2–2.5 calendar months from empty repo to "author a level in
 Blender, export GLB, import it, and script it live," assuming daily human
