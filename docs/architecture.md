@@ -87,10 +87,11 @@ Landed shape:
   that runs the engine's `scripts/wasm-game` through the dependency
   path (`dep.path("scripts/wasm-game")`; --name from the game's exe,
   --features opt-in). `scripts/wasm-game` runs from the game repo root,
-  builds the game's bundle with the engine's pinned tools (resolved
-  from `FABULA_DIR` when set), and ends with the web-guard contract
-  checks — game repos carry no wasm tooling and updates ride the
-  dependency.
+  builds the game's bundle with the pinned tools (`FABULA_DIR`) or the
+  system `zig`/`emcc` (warned fallback — the pinned toolchain is not
+  packaged; vendors travel, tools do not), and ends with the web-guard
+  contract checks — game repos carry no wasm tooling and updates ride
+  the dependency.
 - **Downstream CI** — `zig build` (native) + `zig build wasm` (bundle +
   contracts) from the boilerplate; nothing else.
 - Still deferred: a CI workflow file for downstream repos, asset

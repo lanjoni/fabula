@@ -30,7 +30,9 @@ if [ -z "$NAME" ]; then
 fi
 
 # Engine root: FABULA_DIR when set (tools + vendors), else this
-# script's own checkout.
+# script's own checkout — for a fetched git dependency the vendors
+# ship in the package cache, the pinned tools do not (too heavy to
+# package): fall back to a zig/emcc on PATH with a drift warning.
 SELF_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 ROOT=${FABULA_DIR:-$SELF_ROOT}
 if [ ! -d "$ROOT/vendor/raylib/src" ]; then
@@ -40,11 +42,22 @@ fi
 
 ZIG="$ROOT/tools/zig/zig"
 EMSDK="$ROOT/tools/emsdk"
-if [ ! -x "$ZIG" ]; then
-    echo "wasm-game: missing $ZIG (install the pinned toolchain or set FABULA_DIR to an engine checkout)" >&2
-    exit 1
+TOOLCHAIN=pinned
+if [ -x "$ZIG" ]; then
+    . "$EMSDK/emsdk_env.sh" >/dev/null 2>&1
+else
+    ZIG=$(command -v zig) || {
+        echo "wasm-game: no pinned zig at $ZIG and none on PATH (wasm-game: set FABULA_DIR to an engine checkout for the pinned toolchain)" >&2
+        exit 1
+    }
+    emcc=$(command -v emcc) || true
+    if [ -z "$emcc" ]; then
+        echo "wasm-game: no emsdk at $EMSDK and no emcc on PATH (wasm-game: install emsdk or set FABULA_DIR to an engine checkout)" >&2
+        exit 1
+    fi
+    TOOLCHAIN=system
+    echo "wasm-game: WARNING: using the system zig/emcc instead of the engine's pinned toolchain; bundle contracts are version-sensitive (FABULA_DIR pins them)" >&2
 fi
-. "$EMSDK/emsdk_env.sh" >/dev/null 2>&1
 
 R="$ROOT/vendor/raylib/src"
 OUT=zig-out/web

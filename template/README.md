@@ -31,7 +31,9 @@ enforces the engine's bundle contracts):
 The wasm step runs the engine's `scripts/wasm-game` through the
 dependency path; the pinned tools (zig, emsdk) resolve from
 `FABULA_DIR` when set (the engine checkout, as the build.zig.zon path
-default). A game that uses physics or navigation adds
+default), or from the system `zig`/`emcc` on `PATH` (with a drift
+warning — the bundle contracts are toolchain version-sensitive). A
+game that uses physics or navigation adds
 `--features phys,nav` to the wasm step args in `build.zig`.
 
 Native dev resolves the engine-owned fbl editor stubs through

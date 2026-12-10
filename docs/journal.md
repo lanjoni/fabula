@@ -2945,3 +2945,9 @@ Agents read this first; the latest entry is the current truth.
   exposes `zig build wasm` via dep.path("scripts/wasm-game"). Contract
   updates ride the engine dependency. Downstream CI = `zig build` +
   `zig build wasm`.
+- Follow-up on the same call: the pinned tools are not packaged
+  (tools/ stays out of build.zig.zon .paths), so a fetched git
+  dependency's wasm step falls back to a system zig/emcc on PATH with
+  a drift warning (vendors travel in the package cache; tools do not).
+  FABULA_DIR keeps pinning them. Probed the fallback error path and
+  re-ran the downstream wasm gate green.
