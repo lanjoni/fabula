@@ -4,7 +4,7 @@ const rm = @import("raymath");
 // Minimal glTF scene-graph reader for fbl.render/gltf-nodes (protocol.md
 // render/). raylib's LoadModel flattens the node hierarchy into merged
 // meshes, but the level adapter needs node names, transforms and custom
-// properties (Crocotile glTF extras) as data. This parses the JSON
+// properties (Blender glTF extras) as data. This parses the JSON
 // directly (plain .gltf or the JSON chunk of a .glb) without pulling
 // libc-only parsers: allocations go through the caller's arena and the
 // host's libc stdio seam reads the file.
@@ -429,7 +429,7 @@ test "node extras keep escapes, numbers, nested values" {
     try std.testing.expect(on);
 }
 
-// Fixture-driven checks exercise the real Crocotile export (33 nodes,
+// Fixture-driven checks exercise a real glTF export (33 nodes,
 // 32 with extras) and the GLB container path (robot.glb). File reads go
 // through fbl's libc stdio seam (std.Io needs a threaded io instance in
 // tests; the seam is what production load uses anyway).

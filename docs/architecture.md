@@ -26,10 +26,12 @@ writes games on top of it and lives in the Janet REPL.
 4. **One protocol.** All observable engine state is reachable from Janet
    through the cfuns in `docs/protocol.md`. There is no second access path.
    Level/asset tooling walks the same protocol the game scripts do.
-5. **Levels are authored in Crocotile 3D.** Fabula is a consumer, not an
-   authoring tool: it imports Crocotile scene-data JSON and/or glTF/GLB
-   exports and maps objects/instances/custom properties to entities.
-   An in-house editor is a possible later phase, not a roadmap deliverable.
+5. **Levels are glTF/GLB scenes with custom properties.** Fabula is a
+   consumer, not an authoring tool: levels are authored in Blender (or
+   any glTF exporter carrying node extras) and imported as GLB; custom
+   properties cross as glTF node extras and map to entities. No
+   tool-specific scene-data JSON is parsed. An in-house editor is a
+   possible later phase, not a roadmap deliverable.
 6. **No filesystem assumptions.** Assets load through an asset-manager
    abstraction from day one so the wasm virtual-FS build stays trivial.
 
@@ -96,8 +98,9 @@ lights, and PBR under many lights — measured fingerprints: pixel ratio
 halved (`pixel-ratio * 0.5`) and 192px shadow maps. Fabula hard-codes the
 lessons so Phase 1 builds them in:
 
-- **Static geometry batching.** Level imports (Crocotile glTF/GLB) merge
-  tiles into one mesh per material/atlas before upload. Target: a level is
+- **Static geometry batching.** Level imports (Blender GLB and other
+  glTF exporters) merge meshes into one per material/atlas before
+  upload. Target: a level is
   a handful of draw calls for statics, not hundreds.
 - **Light budget.** One shadow-casting directional light by default.
   Ambient/hemisphere cheap and free. Point/spot cast no shadows unless

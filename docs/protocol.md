@@ -319,25 +319,30 @@ from `:update`/`:create` freely). Colors are `[r g b]` 0–255 tuples or
   next successful reload; the window keeps running); fixing the file
   reloads cleanly. Applied reloads log `fabula: hot reload applied`.
 
-## fbl.level/ — Crocotile integration (Phase 5)
+## fbl.level/ — glTF scene pipeline (Phase 5, deferred)
 
-Levels are authored in Crocotile 3D. Fabula imports its output; it does
-not author levels. Engine guarantees: teardown removes by origin and
-frees GPU resources.
+Levels are glTF/GLB scenes with custom properties, authored in Blender
+or any glTF exporter carrying node extras. Fabula imports its output;
+it does not author levels. Engine guarantees: teardown removes by
+origin and frees GPU resources.
 
-- `(fbl.level/load-croctile path)` — parse .ctrn / scene-data JSON,
-  spawn entities from objects and instances (returns level root id)
-- `(fbl.level/load-gltf path)` — same via glTF/GLB export; a script
-  adapter over `fbl.render/load-gltf` + `fbl.render/gltf-nodes` +
-  `fbl.ent/new!`
-- `(fbl.level/instance-info id)` — source object name, tile layer,
-  custom props (behavior attaches by marker)
-- `(fbl.level/colliders-from-meshes)` — simple box/convex colliders
-  from imported tile geometry
+Already live under other namespaces: `(fbl.render/load-gltf path)` +
+`(fbl.render/gltf-nodes handle)` expose names, transforms, and node
+extras (custom properties) as Janet tables.
 
-Marker convention: scripts attach behavior to Crocotile objects by
-name or custom property (`spawn-player`, `light`, `nav-blocker`). The
-mapping table lives in game scripts, not in the engine.
+Deferred (Phase 5):
+
+- gltf-nodes grows scene-graph hierarchy (children + world transforms)
+- `(fbl.nav/bake! ...)` and `(fbl.phys/body-add! ...)` accept mesh
+  handles as statics input (engine feeds the loaded mesh geometry
+  across; the soup-table forms stay unchanged)
+- `(fbl.level/load path mapping)` — script adapter over the above:
+  dispatches node extras on a marker convention and spawns entities
+
+Marker convention: scripts attach behavior to nodes by custom property
+(`game_type`-style: player/enemy/score/area/light, `collider_type`,
+`collision_shape`). The mapping table lives in game scripts, not in
+the engine.
 
 ## editor/ — in-house editing (optional, later)
 

@@ -29,7 +29,7 @@ Generate a primitive mesh from a spec -> a mesh handle (the same handle type loa
 (def gltf-nodes
   "(fbl.render/gltf-nodes handle)
 
-Node tables for a loaded glTF: {:name :extras :pos :rot :scale} in file order (name/extras/pos/rot/scale are nil when the node omits them). extras is a table of the glTF node's custom properties (Crocotile objects export them)."
+Node tables for a loaded glTF: {:name :extras :pos :rot :scale} in file order (name/extras/pos/rot/scale are nil when the node omits them). extras is a table of the glTF node's custom properties (Blender's custom properties export as extras)."
   nil)
 
 (def light-add!

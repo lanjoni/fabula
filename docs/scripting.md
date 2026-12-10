@@ -43,7 +43,8 @@ A reference Janet implementation ships with the engine (`scripts/lib/fsm.janet`)
 ## Levels as data + markers
 
 - A level file is thin: paths, level key, load call. Geometry comes from
-  Crocotile (glTF/GLB); behavior comes from the marker mapping table.
+  Blender (glTF/GLB with custom properties) or any glTF exporter;
+  behavior comes from the marker mapping table.
 - Spawn everything from a level with one origin tag (e.g. `:level-2`);
   teardown is `ent/remove-by-origin!` plus explicit disposal of GPU
   resources handled by the engine.

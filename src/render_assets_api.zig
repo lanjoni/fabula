@@ -7,7 +7,7 @@ const gltf_nodes = @import("gltf_nodes.zig");
 
 // The fbl.render asset cfuns (docs/protocol.md render/): load-gltf +
 // gltf-nodes. The GPU half runs through the host loader hook; node data
-// (names, transforms, Crocotile extras) parses engine-side and crosses
+// (names, transforms, glTF extras) parses engine-side and crosses
 // to Janet as tables keyed by keywords.
 
 var registered: ?*render_assets.State = null;
@@ -25,7 +25,7 @@ pub fn register(env: [*c]j.JanetTable, s: *render_assets.State) fbl.Error!void {
         mod,
         "gltf-nodes",
         j.janet_wrap_cfunction(&cfunNodes),
-        "(fbl.render/gltf-nodes handle)\n\nNode tables for a loaded glTF: {:name :extras :pos :rot :scale} in file order (name/extras/pos/rot/scale are nil when the node omits them). extras is a table of the glTF node's custom properties (Crocotile objects export them).",
+        "(fbl.render/gltf-nodes handle)\n\nNode tables for a loaded glTF: {:name :extras :pos :rot :scale} in file order (name/extras/pos/rot/scale are nil when the node omits them). extras is a table of the glTF node's custom properties (Blender's custom properties export as extras).",
     );
     j.janet_def(
         mod,

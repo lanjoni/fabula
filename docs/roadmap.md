@@ -317,32 +317,50 @@ The earlier attempt's engine-side learnings stay in journal.md history
 (Janet keyword-call dispatch, fixed-timestep accumulator design, host
 wall-clock dt, wasm syscall/link details).
 
-## Phase 5 — Crocotile integration (4–8 sessions)
+## Phase 5 — glTF level pipeline (4–8 sessions) — LAST PHASE
 
-Levels are built in Crocotile 3D; Fabula imports its output.
+Skipped the old Crocotile-integration phase (2026-12-09, human call):
+the level format is a glTF/GLB scene with custom properties instead of
+any tool's scene-data JSON scheme (feles-tales precedent). Levels are
+authored in Blender (or any glTF exporter that carries node extras);
+Fabula consumes the GLB and maps node extras -> entities.
 
-- glTF/GLB path (preferred for geometry): already loads in Phase 1;
-  map Crocotile custom properties (glTF node extras) to Janet-visible
-  component data
-- Scene-data JSON path: parse .ctrn / "Export Scene Data" JSON for
-  objects, instances, lights, cameras, custom global properties
-- `(level/load-croctile path)` and `(level/load-gltf path)` in protocol
-- Marker convention: object names / custom properties attach behavior
-  via a mapping table in game scripts
-- Collider generation from tile geometry (boxes or convex hulls per
-  instance)
+The protocol surface already carries the load path: `fbl.render/load-gltf`
++ `fbl.render/gltf-nodes` expose names, transforms, and node extras
+(custom properties) as Janet tables — what remains is extending the
+reader and a Janet-side mapping-table level loader:
 
-An in-house Crocotile-style editor is NOT part of this roadmap. It can be
-added later if the Crocotile round-trip ever proves limiting; the engine
-protocol it needs (selection, gizmos, undo) is the same one the game uses.
+- Scene-graph hierarchy in the reader: parent/child reconstruction
+  (children, spawn points under parents) with world transforms; pure
+  and testable
+- Statics seam: a mesh handle feeds `fbl.nav` bake and static Jolt
+  bodies (the nav-physics demo proves the dual use by hand; make the
+  engine pass the loaded mesh's geometry across)
+- Lights from the scene: custom properties on an empty (e.g.
+  `{:light :point :intensity 1.5}`) mapped onto the existing
+  `fbl.render` light rig (KHR_lights_punctual can come later if
+  authoring lights as empties feels clunky)
+- Mapping-table level loader: a Janet adapter dispatching on a
+  `game_type`-style extras convention (`collider_type`,
+  `collision_shape`, `game_type`, spawn/trigger/light markers) onto
+  `fbl.scene/register!` / `fbl.ent/new!` / `fbl.phys` / `fbl.nav`
+- A real level fixture authored end-to-end in Blender proving the
+  chain: export GLB with custom properties -> import -> play with
+  player, enemy, trigger, navmesh
+
+An in-house editor is NOT part of this roadmap. The extras convention
+is editor-agnostic: any tool that can export glTF with custom
+properties works. If an editor is ever added later, the engine
+protocol it needs (selection, gizmos, undo) is the same one the game
+uses.
 
 ## Phase 6 — Hardening (8–12 sessions)
 
-- Level authoring round-trip polish: import, fix, re-import from
-  Crocotile stays fast (asset caching, glTF extras -> components)
-- Prefabs (Crocotile .c3dp object exports as reusable entities)
-- Hot path: edit level in Crocotile -> reload -> see changes via netrepl
-  without restarting the game
+- Level round-trip polish: export -> import -> fix -> re-export stays
+  fast (asset caching, extras -> components)
+- Prefabs: a GLB/Blender object export as a reusable entity
+- Hot path: edit level in Blender -> re-export -> see changes via netrepl
+  or web hot reload without restarting the game
 - Packaging; wasm binary budget check; docs update
 - Phase 6 packaging shape (sketched in docs/architecture.md):
   engine-as-lib (build.zig.zon dependency) + game boilerplate template
@@ -350,11 +368,11 @@ protocol it needs (selection, gizmos, undo) is the same one the game uses.
 ## Later / optional
 
 - SharedArrayBuffer threading on web (currently deferred)
-- In-house Crocotile-style editor if the round-trip workflow ever
-  proves limiting (Janet-scripted editor behaviors: auto-tile rules,
-  randomizers)
+- KHR_lights_punctual if lights-as-empties proves clunky
+- In-house glTF-scene editor (Janet-scripted editor behaviors) if the
+  level workflow ever proves limiting
 - Jolt version bumps as own sessions, gated by ABI drift tests
 
 Calibration: ~2–2.5 calendar months from empty repo to "author a level in
-Crocotile, import it, and script it live," assuming daily human review —
-the in-house editor is gone from the critical path.
+Blender, export GLB, import it, and script it live," assuming daily human
+review — the in-house editor is gone from the critical path.

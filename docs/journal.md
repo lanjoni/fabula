@@ -2781,3 +2781,20 @@ Agents read this first; the latest entry is the current truth.
     suite green: 273/273, native ReleaseSafe, all 11 wasm bundles and
     web-guard pass; gen-stubs output is byte-identical to the
     committed stubs.
+
+- 2026-12-09 (pitch pivot, human call) — Crocotile integration dropped:
+  levels are glTF/GLB scenes with custom properties (feles-tales
+  precedent), moved to the LAST phase. Investigation found the Janet
+  side needs nothing new — `fbl.render/gltf-nodes` already crosses
+  node extras as tables and Phase 2/3/4 prove colliders, navmesh bake,
+  and pure-Janet level composition — the gaps are engine-side Zig:
+  scene-graph hierarchy in the reader, mesh handles as
+  nav/phys statics input, lights mapped from extras onto the existing
+  rig. Rewrote docs/roadmap.md Phase 5/6 (+ Later, calibration),
+  architecture.md principle 5 and the batching bullet, scripting.md's
+  levels section, protocol.md's deferred fbl.level/ section (soup
+  forms unchanged; `fbl.level/load path mapping` is a script adapter;
+  KHR_lights_punctual deferred in favor of lights-as-extras), and the
+  Crocotile docstring wording (cfun + regenerated stub kept identical
+  by hand; gen-stubs cannot run under system Zig, pre-existing).
+  The croctile test fixture keeps its name/paths, out of scope.
