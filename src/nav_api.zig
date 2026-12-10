@@ -2,20 +2,17 @@ const std = @import("std");
 const fbl = @import("fbl.zig");
 const j = @import("janet_h.zig");
 const nav = @import("nav.zig");
-
-// The fbl.nav/ cfuns (docs/protocol.md nav/): one active navmesh,
-// baked from geometry at level load, queried per frame. Mesh handles
-// from fbl.render/load-gltf are not supported as bake input yet; only
-// the soup table form ({:verts [...] :tris [...]}) is implemented.
+const assets = @import("render_assets.zig");
+const assets_api = @import("render_assets_api.zig");
 
 var registered: ?*State = null;
 
 pub fn register(env: [*c]j.JanetTable, s: *State) fbl.Error!void {
     registered = s;
     const mod = try fbl.module(env, "nav");
-    j.janet_def(mod, "bake!", j.janet_wrap_cfunction(&cfunBake), "(fbl.nav/bake! meshes opts)\n\nBake a navmesh, replacing the previous one (a rebake swaps it). Pass one soup table or a sequence of {:verts [...] :tris [...]} tables. Use flat x y z coordinates and local triangle indices with upward winding. opts: :radius sets the agent radius (default 0.4). A failed bake keeps the current navmesh.");
+    j.janet_def(mod, "bake!", j.janet_wrap_cfunction(&cfunBake), "(fbl.nav/bake! meshes opts)\n\nReplace the active navmesh. Pass a mesh handle, a geometry reference {:mesh handle :node index}, a soup {:verts [...] :tris [...]}, or a sequence of these. Soup uses flat x y z coordinates and local triangle indices with upward winding. :radius sets the agent radius (default 0.4). A failed bake keeps the current navmesh. Pass nil to clear it.");
     j.janet_def(mod, "find-path", j.janet_wrap_cfunction(&cfunFindPath), "(fbl.nav/find-path from to)\n\nWalkable waypoints from -> to as an array of [x y z], or nil when an endpoint is off the mesh or no corridor exists. Unreachable goals yield a partial path when one exists.");
-    j.janet_def(mod, "random-point", j.janet_wrap_cfunction(&cfunRandomPoint), "(fbl.nav/random-point)\n\nA random walkable point [x y z] on the navmesh, or nil before any bake.");
+    j.janet_def(mod, "random-point", j.janet_wrap_cfunction(&cfunRandomPoint), "(fbl.nav/random-point)\n\nA random walkable point [x y z] on the active navmesh, or nil if sampling fails. Requires a navmesh.");
     try fbl.merge(env, "nav");
 }
 
@@ -25,14 +22,15 @@ pub fn clearRegistered(s: *State) void {
 
 pub const State = struct {
     allocator: std.mem.Allocator,
+    assets: *assets.State,
     navmesh: ?*nav.Nav = null,
     bake_log: [nav.bake_log_size]u8 = undefined,
     // Fixed-seed wander PRNG (the Zig demo's seed): fine for demo
     // wander goals; games wanting a seed pass a soup and rebake anyway.
     rng: nav.random_source.Source = undefined,
 
-    pub fn init(allocator: std.mem.Allocator) State {
-        return .{ .allocator = allocator };
+    pub fn init(allocator: std.mem.Allocator, render: *assets.State) State {
+        return .{ .allocator = allocator, .assets = render };
     }
 
     // Seed the wander PRNG: must run after heap placement (init points
@@ -53,15 +51,14 @@ fn state() *State {
 
 var msg_buf: [192]u8 = undefined;
 
-const BakeError = nav.Error || error{ InvalidMeshes, InvalidSoup, InvalidVerts, InvalidTris, InvalidOptions, InvalidRadius };
+const BakeError = nav.Error || assets.GeometryError || error{ InvalidMeshes, InvalidVerts, InvalidTris, InvalidRadius };
 
 fn appendSoup(
     allocator: std.mem.Allocator,
     soup: j.Janet,
     verts: *std.ArrayListUnmanaged(f32),
-    tris: *std.ArrayListUnmanaged(i32),
+    tris: *std.ArrayListUnmanaged(u32),
 ) BakeError!void {
-    if (!fbl.isMap(soup)) return error.InvalidSoup;
     var vert_values: [*c]const j.Janet = null;
     var tri_values: [*c]const j.Janet = null;
     var vert_len: i32 = 0;
@@ -86,12 +83,19 @@ fn appendSoup(
         const index = j.janet_unwrap_number(value);
         if (!(index >= 0 and index < @as(f64, @floatFromInt(count)) and @floor(index) == index))
             return error.InvalidTris;
-        tris.appendAssumeCapacity(@as(i32, @intCast(base)) + @as(i32, @intFromFloat(index)));
+        tris.appendAssumeCapacity(@as(u32, @intCast(base)) + @as(u32, @intFromFloat(index)));
     }
 }
 
+fn appendInput(st: *State, value: j.Janet, out: *assets.Geometry) BakeError!void {
+    if (fbl.isMap(value) and j.janet_checktype(j.janet_get(value, j.janet_ckeywordv("mesh")), j.JANET_NIL) != 0) {
+        return appendSoup(st.allocator, value, &out.verts, &out.tris);
+    }
+    const ref = assets_api.meshRef(value) orelse return error.InvalidMeshes;
+    return st.assets.appendGeometry(ref.handle, ref.node, st.allocator, out);
+}
+
 fn bake(st: *State, meshes: j.Janet, options: j.Janet) BakeError!*nav.Nav {
-    if (!fbl.isMap(options)) return error.InvalidOptions;
     const raw_radius = j.janet_get(options, j.janet_ckeywordv("radius"));
     const radius = if (j.janet_checktype(raw_radius, j.JANET_NIL) != 0)
         0.4
@@ -99,30 +103,34 @@ fn bake(st: *State, meshes: j.Janet, options: j.Janet) BakeError!*nav.Nav {
         fbl.finiteFloat(raw_radius) orelse return error.InvalidRadius;
     if (!(radius / 4 > 0)) return error.InvalidRadius;
 
-    var verts: std.ArrayListUnmanaged(f32) = .empty;
-    var tris: std.ArrayListUnmanaged(i32) = .empty;
-    defer verts.deinit(st.allocator);
-    defer tris.deinit(st.allocator);
-    if (fbl.isMap(meshes)) {
-        try appendSoup(st.allocator, meshes, &verts, &tris);
+    var geometry: assets.Geometry = .{};
+    defer geometry.deinit(st.allocator);
+    if (fbl.isMap(meshes) or j.janet_checktype(meshes, j.JANET_NUMBER) != 0) {
+        try appendInput(st, meshes, &geometry);
     } else {
         var soups: [*c]const j.Janet = null;
         var len: i32 = 0;
         if (j.janet_indexed_view(meshes, &soups, &len) == 0 or len == 0) return error.InvalidMeshes;
-        for (soups[0..@intCast(len)]) |soup| try appendSoup(st.allocator, soup, &verts, &tris);
+        for (soups[0..@intCast(len)]) |soup| try appendInput(st, soup, &geometry);
     }
-    return nav.Nav.bake(st.allocator, .{ .radius = radius }, verts.items, tris.items, &st.bake_log);
+    const tris: []const i32 = @ptrCast(geometry.tris.items);
+    return nav.Nav.bake(st.allocator, .{ .radius = radius }, geometry.verts.items, tris, &st.bake_log);
 }
 
 fn cfunBake(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     j.janet_fixarity(argc, 2);
     const st = state();
+    if (!fbl.isMap(argv[1])) j.janet_panic("fbl.nav/bake!: opts must be a table or struct");
+    if (j.janet_checktype(argv[0], j.JANET_NIL) != 0) {
+        st.deinit();
+        return j.janet_wrap_nil();
+    }
     st.bake_log[0] = 0;
     const baked = bake(st, argv[0], argv[1]) catch |err| switch (err) {
-        error.InvalidMeshes, error.InvalidSoup => j.janet_panic("fbl.nav/bake!: expected a soup table or a sequence of soup tables"),
+        error.InvalidMeshes => j.janet_panic("fbl.nav/bake!: expected a mesh reference, soup table or sequence of geometry inputs"),
+        error.InvalidMesh => j.janet_panic("fbl.nav/bake!: mesh geometry is unavailable"),
         error.InvalidVerts => j.janet_panic("fbl.nav/bake!: :verts must contain finite x y z coordinates"),
         error.InvalidTris => j.janet_panic("fbl.nav/bake!: :tris must contain groups of three local vertex indices"),
-        error.InvalidOptions => j.janet_panic("fbl.nav/bake!: opts must be a table or struct"),
         error.InvalidRadius => j.janet_panic("fbl.nav/bake!: :radius must be a finite positive number"),
         else => {
             const log_text = std.mem.sliceTo(&st.bake_log, 0);
@@ -251,4 +259,34 @@ test "nav bake uses local triangle indices for each soup" {
     try testing.expect(try engine.evalBoolean("(array? (fbl.nav/find-path [18 0 0] [22 0 0]))"));
     try testing.expectError(error.EvalFailed, engine.eval("(fbl.nav/bake! {:verts [0 0 0] :tris [0 1 2]} {})"));
     try testing.expect(try engine.evalBoolean("(array? (fbl.nav/find-path [18 0 0] [22 0 0]))"));
+}
+
+test "one glTF node supplies static collision and navigation geometry" {
+    const engine = try test_engine.Engine.boot(.{ .repl = false });
+    defer engine.shutdown();
+    const hooks = struct {
+        fn load(_: *anyopaque, _: u32, _: [:0]const u8) bool {
+            return true;
+        }
+        fn unload(_: *anyopaque, _: u32) void {}
+        fn geometry(_: *anyopaque, _: u32, range: ?assets.PrimitiveRange, allocator: std.mem.Allocator, out: *assets.Geometry) assets.GeometryError!void {
+            if (range == null or range.?.start != 0 or range.?.count != 1) return error.InvalidMesh;
+            try out.verts.appendSlice(allocator, &.{ -5, 0, 5, 5, 0, 5, 5, 0, -5, -5, 0, -5 });
+            try out.tris.appendSlice(allocator, &.{ 0, 1, 2, 0, 2, 3 });
+        }
+    };
+    engine.assets.setLoader(.{ .ctx = engine.assets, .load = hooks.load, .unload = hooks.unload, .geometry = hooks.geometry });
+    _ = try engine.eval(
+        \\(def level (fbl.render/load-gltf "examples/feles-level/assets/level1.glb"))
+        \\(def floor (get (get (fbl.render/gltf-nodes level) 1) :mesh))
+        \\(def collider (fbl.phys/body-add! {:origin :level :motion :static :shape {:kind :mesh :mesh floor}}))
+        \\(fbl.nav/bake! floor {})
+    );
+    try testing.expect(try engine.evalBoolean("(= collider (get (fbl.phys/raycast [0 5 0] [0 -5 0]) :body))"));
+    try testing.expect(try engine.evalBoolean("(array? (fbl.nav/find-path [-4 0 0] [4 0 0]))"));
+    try testing.expectError(error.EvalFailed, engine.eval("(fbl.nav/bake! {:mesh level :node 0} {})"));
+    try testing.expect(try engine.evalBoolean("(array? (fbl.nav/find-path [-4 0 0] [4 0 0]))"));
+    _ = try engine.eval("(fbl.ent/remove-by-origin! :level) (fbl.nav/bake! nil {})");
+    try testing.expect(try engine.evalBoolean("(nil? (fbl.phys/raycast [0 5 0] [0 -5 0]))"));
+    try testing.expect(engine.nav.?.navmesh == null);
 }

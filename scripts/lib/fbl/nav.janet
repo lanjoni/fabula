@@ -5,7 +5,7 @@
 (def bake!
   "(fbl.nav/bake! meshes opts)
 
-Bake a navmesh, replacing the previous one (a rebake swaps it). Pass one soup table or a sequence of {:verts [...] :tris [...]} tables. Use flat x y z coordinates and local triangle indices with upward winding. opts: :radius sets the agent radius (default 0.4). A failed bake keeps the current navmesh."
+Replace the active navmesh. Pass a mesh handle, a geometry reference {:mesh handle :node index}, a soup {:verts [...] :tris [...]}, or a sequence of these. Soup uses flat x y z coordinates and local triangle indices with upward winding. :radius sets the agent radius (default 0.4). A failed bake keeps the current navmesh. Pass nil to clear it."
   nil)
 
 (def find-path
@@ -17,6 +17,6 @@ Walkable waypoints from -> to as an array of [x y z], or nil when an endpoint is
 (def random-point
   "(fbl.nav/random-point)
 
-A random walkable point [x y z] on the navmesh, or nil before any bake."
+A random walkable point [x y z] on the active navmesh, or nil if sampling fails. Requires a navmesh."
   nil)
 

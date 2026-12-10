@@ -104,7 +104,8 @@ lessons so Phase 1 builds them in:
   a handful of draw calls for statics, not hundreds.
 - **Light budget.** One shadow-casting directional light by default.
   Ambient/hemisphere cheap and free. Point/spot cast no shadows unless
-  a script explicitly flags them, and the count is budgeted (~4 max).
+  a script explicitly flags them. The default budget warns when a scene
+  uses more than four point and spot lights.
 - **Instancing** for repeated objects (enemies, pickups, props).
 - **Live stats.** `render/stats` returns fps, draw calls, triangles,
   GPU-visible mesh count — inspectable from the netrepl while tuning.

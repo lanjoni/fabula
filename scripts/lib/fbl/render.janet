@@ -17,7 +17,7 @@ Apply a skinned-asset animation pose; call per frame with your own counting valu
 (def bake!
   "(fbl.render/bake! instances)
 
-Bake static geometry: instances is an array/tuple of {:mesh handle :pos [x y z]} (pos optional, default origin) and the result is ONE batched mesh handle, one mesh per material internally (a level's worth of repeated meshes in a handful of draw calls). Sources stay pinned until the baked handle releases. Static-only by design: the bake is an import-time data transform, not per-frame."
+Bake static geometry from maps {:mesh handle :node index :pos [x y z]}. :node selects one glTF node and :pos offsets the source. Both are optional. Returns one batched mesh handle; sources stay pinned until it releases."
   nil)
 
 (def gen-mesh!
@@ -29,7 +29,7 @@ Generate a primitive mesh from a spec -> a mesh handle (the same handle type loa
 (def gltf-nodes
   "(fbl.render/gltf-nodes handle)
 
-Node tables for a loaded glTF: {:name :extras :pos :rot :scale} in file order (name/extras/pos/rot/scale are nil when the node omits them). extras is a table of the glTF node's custom properties (Blender's custom properties export as extras)."
+Return node tables in file order. :pos, :rot and :scale are local. :parent and :children are zero-based node indices. :active marks the default scene. :world-pos, :world-rot, :world-scale and :world-matrix describe world transforms. :mesh is a geometry reference for a mesh node, :bounds holds its local [min max], and :light carries KHR_lights_punctual data. :extras contains the node's custom properties."
   nil)
 
 (def light-add!

@@ -9,10 +9,6 @@ const rm = @import("raymath");
 // libc-only parsers: allocations go through the caller's arena and the
 // host's libc stdio seam reads the file.
 //
-// Scope: top-level "nodes" in file order (scene-graph order is not
-// reconstructed). Only name/translation/rotation/scale/extras are kept —
-// the protocol's node table surface.
-
 pub const Json = union(enum) {
     nil,
     boolean: bool,
@@ -30,6 +26,15 @@ pub const Node = struct {
     rotation: ?[4]f64 = null,
     scale: ?[3]f64 = null,
     extras: ?Json = null,
+    parent: ?usize = null,
+    children: []const usize = &.{},
+    active: bool = false,
+    local: rm.Matrix = rm.MatrixIdentity(),
+    world: rm.Matrix = rm.MatrixIdentity(),
+    primitive_start: usize = 0,
+    primitive_count: usize = 0,
+    bounds: ?[2][3]f64 = null,
+    light: ?Json = null,
 };
 
 pub const Error = error{ ParseFailed, OutOfMemory };
@@ -82,7 +87,12 @@ pub fn parse(child: std.mem.Allocator, bytes: []const u8) Error!Doc {
         .array => |items| items,
         else => return error.ParseFailed,
     };
-    const nodes = try arena.allocator().alloc(Node, list.len);
+    const alloc = arena.allocator();
+    const nodes = try alloc.alloc(Node, list.len);
+    const meshes = arrayOf(member(r, "meshes"));
+    const accessors = arrayOf(member(r, "accessors"));
+    const lights = arrayOf(field(field(member(r, "extensions"), "KHR_lights_punctual"), "lights"));
+    var primitive_start: usize = 0;
     for (list, 0..) |item, i| {
         const obj = switch (item) {
             .object => |m| m,
@@ -94,13 +104,126 @@ pub fn parse(child: std.mem.Allocator, bytes: []const u8) Error!Doc {
             .rotation = vec4Of(member(obj, "rotation")),
             .scale = vec3Of(member(obj, "scale")),
             .extras = member(obj, "extras"),
+            .primitive_start = primitive_start,
         };
         if (member(obj, "matrix")) |matrix| {
             const values = vecOf(16, matrix) orelse return error.ParseFailed;
-            try readMatrix(&nodes[i], values);
+            nodes[i].local = try readMatrix(values);
+            const trs = decompose(nodes[i].local);
+            nodes[i].translation = trs.pos;
+            nodes[i].rotation = trs.rot;
+            nodes[i].scale = trs.scale;
+        } else {
+            const t = nodes[i].translation orelse .{ 0, 0, 0 };
+            const s = nodes[i].scale orelse .{ 1, 1, 1 };
+            const q = nodes[i].rotation orelse .{ 0, 0, 0, 1 };
+            nodes[i].local = rm.MatrixMultiply(
+                rm.MatrixMultiply(rm.MatrixScale(@floatCast(s[0]), @floatCast(s[1]), @floatCast(s[2])), rm.QuaternionToMatrix(.{
+                    .x = @floatCast(q[0]),
+                    .y = @floatCast(q[1]),
+                    .z = @floatCast(q[2]),
+                    .w = @floatCast(q[3]),
+                })),
+                rm.MatrixTranslate(@floatCast(t[0]), @floatCast(t[1]), @floatCast(t[2])),
+            );
+        }
+        const children = arrayOf(member(obj, "children"));
+        if (children.len > 0) {
+            const indices = try alloc.alloc(usize, children.len);
+            for (children, indices) |value, *index| index.* = try indexOf(value, list.len);
+            nodes[i].children = indices;
+        }
+        if (member(obj, "mesh")) |mesh| {
+            const primitives = arrayOf(field(meshes[try indexOf(mesh, meshes.len)], "primitives"));
+            var bounds: [2][3]f64 = .{ @splat(std.math.inf(f64)), @splat(-std.math.inf(f64)) };
+            var have_bounds = true;
+            for (primitives) |primitive| {
+                if (field(primitive, "mode")) |mode| {
+                    if (mode != .number or mode.number != 4) continue;
+                }
+                primitive_start += 1;
+                nodes[i].primitive_count += 1;
+                const position = field(field(primitive, "attributes"), "POSITION");
+                if (!mergeBounds(accessors, position, &bounds)) have_bounds = false;
+            }
+            if (have_bounds and nodes[i].primitive_count > 0) nodes[i].bounds = bounds;
+        }
+        const light_extension = field(member(obj, "extensions"), "KHR_lights_punctual");
+        if (field(light_extension, "light")) |light| {
+            nodes[i].light = lights[try indexOf(light, lights.len)];
         }
     }
+    try resolveNodes(alloc, nodes, r);
     return .{ .arena = arena, .nodes = nodes };
+}
+
+fn mergeBounds(accessors: []const Json, position: ?Json, bounds: *[2][3]f64) bool {
+    const accessor = accessors[indexOf(position orelse return false, accessors.len) catch return false];
+    const min = vecOf(3, field(accessor, "min")) orelse return false;
+    const max = vecOf(3, field(accessor, "max")) orelse return false;
+    for (0..3) |axis| {
+        if (!std.math.isFinite(min[axis]) or !std.math.isFinite(max[axis]) or min[axis] > max[axis]) return false;
+        bounds[0][axis] = @min(bounds[0][axis], min[axis]);
+        bounds[1][axis] = @max(bounds[1][axis], max[axis]);
+    }
+    return true;
+}
+
+fn resolveNodes(alloc: std.mem.Allocator, nodes: []Node, root: []const Member) Error!void {
+    const order = try alloc.alloc(usize, nodes.len);
+    defer alloc.free(order);
+    for (nodes, 0..) |node, i| {
+        for (node.children) |child| {
+            if (nodes[child].parent != null) return error.ParseFailed;
+            nodes[child].parent = i;
+        }
+    }
+    const scenes = arrayOf(member(root, "scenes"));
+    if (scenes.len > 0) {
+        const scene = if (member(root, "scene")) |index| try indexOf(index, scenes.len) else 0;
+        for (arrayOf(field(scenes[scene], "nodes"))) |value| {
+            const index = try indexOf(value, nodes.len);
+            if (nodes[index].parent != null) return error.ParseFailed;
+            nodes[index].active = true;
+        }
+    }
+    var count: usize = 0;
+    for (nodes, 0..) |*node, i| {
+        if (node.parent != null) continue;
+        if (scenes.len == 0) node.active = true;
+        node.world = node.local;
+        order[count] = i;
+        count += 1;
+    }
+    var next: usize = 0;
+    while (next < count) : (next += 1) {
+        const node = nodes[order[next]];
+        for (node.children) |child| {
+            nodes[child].world = rm.MatrixMultiply(nodes[child].local, node.world);
+            nodes[child].active = node.active;
+            order[count] = child;
+            count += 1;
+        }
+    }
+    if (count != nodes.len) return error.ParseFailed;
+}
+
+fn indexOf(value: Json, len: usize) Error!usize {
+    if (value != .number) return error.ParseFailed;
+    const index = value.number;
+    if (!(index >= 0 and index < @as(f64, @floatFromInt(len)) and @floor(index) == index))
+        return error.ParseFailed;
+    return @intFromFloat(index);
+}
+
+fn arrayOf(v: ?Json) []const Json {
+    const value = v orelse return &.{};
+    return if (value == .array) value.array else &.{};
+}
+
+fn field(v: ?Json, key: []const u8) ?Json {
+    const value = v orelse return null;
+    return if (value == .object) member(value.object, key) else null;
 }
 
 // GLB binary container: magic "glTF", version, total length, then the
@@ -124,14 +247,14 @@ fn glbJsonChunk(bytes: []const u8) Error!?[]const u8 {
     return bytes[20..][0..json_len];
 }
 
-fn readMatrix(node: *Node, values: [16]f64) Error!void {
+fn readMatrix(values: [16]f64) Error!rm.Matrix {
     var matrix: [16]f32 = undefined;
     for (values, &matrix) |value, *dest| {
         dest.* = @floatCast(value);
         if (!std.math.isFinite(dest.*)) return error.ParseFailed;
     }
     if (matrix[3] != 0 or matrix[7] != 0 or matrix[11] != 0 or matrix[15] != 1) return error.ParseFailed;
-    const m: rm.Matrix = .{
+    return .{
         .m0 = matrix[0],
         .m1 = matrix[1],
         .m2 = matrix[2],
@@ -149,13 +272,18 @@ fn readMatrix(node: *Node, values: [16]f64) Error!void {
         .m14 = matrix[14],
         .m15 = matrix[15],
     };
+}
+
+pub fn decompose(m: rm.Matrix) struct { pos: [3]f64, rot: [4]f64, scale: [3]f64 } {
     var translation: rm.Vector3 = undefined;
     var rotation: rm.Quaternion = undefined;
     var scale: rm.Vector3 = undefined;
     rm.MatrixDecompose(m, &translation, &rotation, &scale);
-    node.translation = .{ translation.x, translation.y, translation.z };
-    node.rotation = .{ rotation.x, rotation.y, rotation.z, rotation.w };
-    node.scale = .{ scale.x, scale.y, scale.z };
+    return .{
+        .pos = .{ translation.x, translation.y, translation.z },
+        .rot = .{ rotation.x, rotation.y, rotation.z, rotation.w },
+        .scale = .{ scale.x, scale.y, scale.z },
+    };
 }
 
 fn member(members: []const Member, key: []const u8) ?Json {
@@ -462,17 +590,25 @@ test "glb container parses robot fixture" {
     try std.testing.expectError(error.ParseFailed, expectDoc(bytes[0 .. bytes.len - 1]));
 }
 
-test "node matrix and child translation are local" {
+test "node hierarchy keeps local transforms and resolves the default scene" {
     var doc = try expectDoc(
-        \\{"nodes": [
-        \\  {"translation": [0, 8, 0], "children": [1]},
-        \\  {"matrix": [2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 4, 0, 1, 2, 3, 1]}]}
+        \\{"scene": 1, "scenes": [{"nodes":[2]}, {"nodes":[1]}], "nodes": [
+        \\  {"matrix": [2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 4, 0, 1, 2, 3, 1]},
+        \\  {"translation": [0, 8, 0], "rotation":[1, 0, 0, 0], "scale":[2, 2, 2], "children": [0]},
+        \\  {}]}
     );
     defer doc.deinit();
-    try std.testing.expectEqual([3]f64{ 0, 8, 0 }, doc.nodes[0].translation.?);
-    try std.testing.expectEqual([3]f64{ 1, 2, 3 }, doc.nodes[1].translation.?);
-    try std.testing.expectEqual([3]f64{ 2, 3, 4 }, doc.nodes[1].scale.?);
-    try std.testing.expectEqual([4]f64{ 0, 0, 0, 1 }, doc.nodes[1].rotation.?);
+    try std.testing.expectEqual([3]f64{ 1, 2, 3 }, doc.nodes[0].translation.?);
+    try std.testing.expectEqual([3]f64{ 2, 3, 4 }, doc.nodes[0].scale.?);
+    try std.testing.expectEqual([4]f64{ 0, 0, 0, 1 }, doc.nodes[0].rotation.?);
+    try std.testing.expectEqual(@as(?usize, 1), doc.nodes[0].parent);
+    try std.testing.expectEqualSlices(usize, &.{0}, doc.nodes[1].children);
+    try std.testing.expectEqual([3]f64{ 2, 4, -6 }, decompose(doc.nodes[0].world).pos);
+    try std.testing.expect(doc.nodes[0].active);
+    try std.testing.expect(!doc.nodes[2].active);
+    try std.testing.expectError(error.ParseFailed, expectDoc(
+        \\{"nodes":[{"children":[1]},{"children":[0]}]}
+    ));
 }
 
 test "malformed input fails cleanly" {

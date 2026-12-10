@@ -44,15 +44,16 @@ emcc "$R/rmodels.c" -c -o "$TMP/rmodels.o" \
     -DPLATFORM_WEB -DGRAPHICS_API_OPENGL_ES2 \
     -I"$R" -I"$R/external/glfw/include"
 
+WEB_PAGE_FLAGS="--pre-js scripts/web-options.js --post-js scripts/web-viewport.js"
 BUNDLE="-sALLOW_MEMORY_GROWTH=1 -sUSE_GLFW=3 -sASYNCIFY -sMAX_WEBGL_VERSION=2 \
-    -sEXPORTED_RUNTIME_METHODS=ccall -sEXPORT_ALL"
+    -sEXPORTED_RUNTIME_METHODS=ccall -sEXPORT_ALL $WEB_PAGE_FLAGS"
 # Physics bundle runs one frame per emscripten_set_main_loop callback
 # instead of the synchronous raylib loop, so no ASYNCIFY: the global
 # instrument measured 6x on Jolt hot loops and the sync loop unwinds/
 # rewinds the whole stack every frame (emscripten_sleep inside
 # WindowShouldClose).
 BUNDLE_NO_ASYNC="-sALLOW_MEMORY_GROWTH=1 -sUSE_GLFW=3 -sMAX_WEBGL_VERSION=2 \
-    -sEXPORTED_RUNTIME_METHODS=ccall -sEXPORT_ALL"
+    -sEXPORTED_RUNTIME_METHODS=ccall -sEXPORT_ALL $WEB_PAGE_FLAGS"
 
 cat > "$TMP/hotreload.js" <<'EOF'
 (function () {
@@ -569,6 +570,7 @@ build_phys_nav_bundle() {
 
 build_phys_nav_bundle nav-physics
 build_phys_nav_bundle robot-arena --preload-file assets/examples/robot.glb@/assets/examples/robot.glb
+build_phys_nav_bundle feles-level --preload-file examples/feles-level/assets@/examples/feles-level/assets
 
 # Harness gate: the shared src/host.zig harness + engine module (janet
 # externs; the harness bundles link no physics/nav archives, just the

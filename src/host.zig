@@ -47,6 +47,7 @@ pub const Opts = struct {
     setup: ?*const fn (*eng.Engine) anyerror!void = null,
     width: c_int = 960,
     height: c_int = 600,
+    show_fps: bool = false,
     clear_color: rl.Color = rl.SKYBLUE,
     // Harness orbit camera start distance; the fbl.camera mode surface
     // (set-mode!/update!) owns the pose once a script sets a mode.
@@ -356,7 +357,13 @@ const GltfStore = struct {
             var sources: std.ArrayListUnmanaged(render_batch.Source) = .empty;
             defer sources.deinit(allocator);
             for (entries[start..end]) |entry| {
-                for (0..@intCast(model.meshCount)) |i| {
+                const range = entry.primitives orelse render_assets.PrimitiveRange{
+                    .start = 0,
+                    .count = @intCast(model.meshCount),
+                    .mirrored = false,
+                };
+                if (range.start + range.count > model.meshCount) return error.InvalidMeshRange;
+                for (range.start..range.start + range.count) |i| {
                     try sources.append(allocator, .{
                         .mesh = model.meshes[i],
                         .material = model.meshMaterial[i],
@@ -411,6 +418,46 @@ const GltfStore = struct {
             }
         }
         return if (any) .{ min, max } else null;
+    }
+
+    fn geometry(
+        ctx: *anyopaque,
+        handle: u32,
+        selection: ?render_assets.PrimitiveRange,
+        allocator: std.mem.Allocator,
+        out: *render_assets.Geometry,
+    ) render_assets.GeometryError!void {
+        const self: *GltfStore = @ptrCast(@alignCast(ctx));
+        const model = (self.models.get(handle) orelse return error.InvalidMesh).model;
+        const range = selection orelse render_assets.PrimitiveRange{
+            .start = 0,
+            .count = @intCast(model.meshCount),
+            .mirrored = false,
+        };
+        if (range.start + range.count > model.meshCount) return error.InvalidMesh;
+        for (model.meshes[range.start .. range.start + range.count]) |mesh| {
+            if (mesh.vertices == null or mesh.vertexCount <= 0 or mesh.triangleCount <= 0)
+                return error.InvalidMesh;
+            const count: usize = @intCast(mesh.vertexCount);
+            const base = out.verts.items.len / 3;
+            if (base + count > std.math.maxInt(i32)) return error.InvalidMesh;
+            const vertices = mesh.vertices[0 .. count * 3];
+            for (vertices) |value| if (!std.math.isFinite(value)) return error.InvalidMesh;
+            try out.verts.appendSlice(allocator, vertices);
+            const index_count = @as(usize, @intCast(mesh.triangleCount)) * 3;
+            if (mesh.indices == null and index_count > count) return error.InvalidMesh;
+            if (mesh.indices != null and count > 65536) return error.InvalidMesh;
+            try out.tris.ensureUnusedCapacity(allocator, index_count);
+            for (0..@intCast(mesh.triangleCount)) |i| {
+                const order: [3]usize = if (range.mirrored) .{ 0, 2, 1 } else .{ 0, 1, 2 };
+                for (order) |corner| {
+                    const offset = i * 3 + corner;
+                    const index = if (mesh.indices == null) offset else mesh.indices[offset];
+                    if (index >= count) return error.InvalidMesh;
+                    out.tris.appendAssumeCapacity(@intCast(base + index));
+                }
+            }
+        }
     }
 };
 
@@ -520,6 +567,7 @@ pub const Harness = struct {
     shadow_locs: eng.lit_shader.ShadowLocs = undefined,
     shadow_pass: ?render_shadow.Pass = null,
     shadow_set: bool = false,
+    script_lights: bool = false,
     caster: render_shadow.Caster = undefined,
     // FABULA_UNLIT=1 compares against the lit default (flat texture
     // colors); the light hookup stays off so the A/B is clean.
@@ -661,13 +709,19 @@ fn frameOnce(h: *Harness) void {
     if (hookup) |hk| {
         lit_shader.setDirLight(lit, hk.dir, hk.light_color, hk.ambient);
         lit_shader.setPoints(lit, hk.points[0..hk.point_count], hk.point_range);
-        if (hk.spot) |sp| {
-            lit_shader.setSpot(lit, sp);
-        } else {
-            lit_shader.disableSpot(lit);
-        }
+        const spot_caster = if (hk.caster) |caster| switch (caster) {
+            .spot => |spot| spot.slot,
+            else => null,
+        } else null;
+        lit_shader.setSpots(lit, hk.spots[0..hk.spot_count], spot_caster);
         lit_shader.setGamma(lit, h.shadow_locs, hk.gamma);
+    } else if (h.script_lights) {
+        lit_shader.setConfig(lit, lit_shader.default_config);
+        lit_shader.setSpots(lit, &.{}, null);
+        lit_shader.setGamma(lit, h.shadow_locs, false);
+        h.shadow_set = false;
     }
+    h.script_lights = hookup != null;
 
     e.render.beginFrame();
 
@@ -813,15 +867,12 @@ fn frameOnce(h: *Harness) void {
         }
     }
 
-    // FPS readout is a dev aid, opt-in per run (FABULA_FPS=1):
-    // games own their HUD — scripts draw what they want via
-    // fbl.draw/text! + fbl.render/stats; the harness imposes
-    // nothing.
-    if (fpsDebugEnabled()) {
+    if (opts.show_fps or fpsDebugEnabled()) {
         var fps_buf: [16]u8 = undefined;
         const fps_label = std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{rl.GetFPS()}) catch "FPS";
         const fps_w = rl.MeasureText(fps_label.ptr, 18);
-        rl.DrawText(fps_label.ptr, opts.width - fps_w - 10, 10, 18, rl.DARKGREEN);
+        const color = if (opts.show_fps) rl.RAYWHITE else rl.DARKGREEN;
+        rl.DrawText(fps_label.ptr, rl.GetScreenWidth() - fps_w - 10, 10, 18, color);
     }
     if (script_error) {
         rl.DrawText("script error this frame (see console)", 10, opts.height - 30, 18, rl.RED);
@@ -878,7 +929,13 @@ pub fn run(opts: Opts) !void {
     const store = try fblAlloc().create(GltfStore);
     store.* = .{ .lit = lit };
     owned_store = store;
-    e.assets.setLoader(.{ .ctx = @ptrCast(store), .load = GltfStore.load, .unload = GltfStore.unload, .bounds = GltfStore.bounds });
+    e.assets.setLoader(.{
+        .ctx = @ptrCast(store),
+        .load = GltfStore.load,
+        .unload = GltfStore.unload,
+        .bounds = GltfStore.bounds,
+        .geometry = GltfStore.geometry,
+    });
     e.assets.setAnimHooks(.{ .ctx = @ptrCast(store), .count = GltfStore.animCount, .frame = GltfStore.animFrame });
     e.assets.setGenHooks(.{ .ctx = @ptrCast(store), .gen = GltfStore.gen });
     e.assets.setBakeHooks(.{ .ctx = @ptrCast(store), .bake = GltfStore.bake });

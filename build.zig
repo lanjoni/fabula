@@ -436,4 +436,17 @@ pub fn build(b: *std.Build) void {
     const robot_arena_run = b.addRunArtifact(robot_arena_exe);
     const run_robot_arena_step = b.step("run-robot-arena", "Run the native Robot Arena demo");
     run_robot_arena_step.dependOn(&robot_arena_run.step);
+
+    const feles_level = b.addExecutable(.{
+        .name = "fabula-feles-level",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("examples/feles-level/main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "host", .module = host_mod }},
+        }),
+    });
+    b.installArtifact(feles_level);
+    const run_feles_level = b.step("run-feles-level", "Run Feles Tales Level 1");
+    run_feles_level.dependOn(&b.addRunArtifact(feles_level).step);
 }

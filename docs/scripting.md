@@ -46,8 +46,13 @@ A reference Janet implementation ships with the engine (`scripts/lib/fsm.janet`)
   Blender (glTF/GLB with custom properties) or any glTF exporter;
   behavior comes from the marker mapping table.
 - Spawn everything from a level with one origin tag (e.g. `:level-2`);
-  teardown is `ent/remove-by-origin!` plus explicit disposal of GPU
-  resources handled by the engine.
+  call `fbl.ent/remove-by-origin!` in the scene's destroy callback.
+  The engine releases physics bodies and render assets with their
+  entities. Remove script-owned lights and clear the navmesh there.
+- Read only active glTF nodes for the level. Use world transforms for
+  spawn markers and pass each node's mesh reference to render, physics,
+  or navigation as needed. See the Feles Tales Level 1 adapter under
+  `examples/feles-level/scripts/`.
 
 ## Scenes
 

@@ -2798,3 +2798,62 @@ Agents read this first; the latest entry is the current truth.
   Crocotile docstring wording (cfun + regenerated stub kept identical
   by hand; gen-stubs cannot run under system Zig, pre-existing).
   The croctile test fixture keeps its name/paths, out of scope.
+
+- 2026-12-10 — Phase 5, glTF level pipeline.
+  - The level example uses the unchanged Feles Tales
+    `resources/public/assets/level1.glb` from asset revision
+    `ddb62ad5648fd67fa5e79a3c033a8fdfff519628`. The fixture is CC0
+    and lives with the example so native and web use the same bytes.
+  - glTF node data now includes hierarchy, world transforms, local
+    bounds, mesh references, and punctual light definitions. The
+    renderer batches selected nodes by material. Jolt and Recast use
+    the loaded geometry, with winding corrected on mirrored nodes.
+    The light rig renders four spots with one shared shadow caster.
+  - Janet maps the game's markers. Level 1 loads 49 colliders and
+    nav sources, four spotlights, one player, three enemies, three
+    scores, and one exit. It uses capsule visuals for the actors.
+    The exit prints the next level after the player collects a score.
+  - Native checks confirmed floor and wall collision, an 11-point
+    path from spawn to exit, moving patrols, score pickup, one
+    exit message on entry, and teardown and reentry. The level
+    rendered in three mesh draw calls.
+  - `scripts/check` passed with 274 tests, the ReleaseSafe native
+    build, all 12 WASM bundles, and web guard. Chromium rendered
+    Level 1 and picked up a score through keyboard input.
+  - Level 1 assigns the shadow slot to the closest authored spotlight.
+    Player, enemies, and pickups use lit meshes so they cast shadows.
+    B toggles box collider outlines, a floor ray, trigger volumes,
+    the route to the exit, and enemy patrol paths. Native and Chromium
+    captures confirmed the shadows and overlay. `scripts/check` passed.
+  - Each enemy now has the moving vision spotlight from the original
+    game code. It has a 45-degree half-angle, a range of 20, and shadow
+    casting disabled. The shader fits all seven spotlights. L toggles
+    the enemy lights and FPS is visible in the top-right corner. The
+    single room shadow fades out and back in around the caster handoff.
+  - An uncapped ReleaseSafe run at a fixed maze camera kept ten mesh
+    draw calls in every mode. Median frame times across three samples
+    were 2.42 ms with all lights, 1.88 ms with room lights and shadows,
+    1.50 ms with room lights alone, and 0.76 ms with ambient only.
+    Chromium verified the light toggle and FPS display. All 275 tests
+    and 12 WASM bundles passed.
+  - WASM pages fit the canvas to the browser window with CSS. The
+    canvas keeps its aspect ratio and render resolution. Chromium
+    confirmed the 960×600 framebuffer and pointer coordinates in
+    landscape and portrait windows, including at 2× device scale.
+  - `?uncapped` disables raylib's frame delay and uses immediate
+    Emscripten callbacks for the benchmark. Regular play uses the
+    display-paced loop. An empty-scene Chromium probe exceeded the
+    display-paced rate. `scripts/check` passed.
+  - Firefox exposed a problem with immediate callbacks. Level 1 ran
+    over 1,200 game callbacks per second, but Firefox delivered about
+    6–8 animation callbacks per second. `?uncapped` now clears only
+    raylib's frame delay and keeps `requestAnimationFrame`.
+  - At the same 960×600 render size with all lights on, Firefox and
+    Chromium both reached about 240 FPS with the default browser
+    settings. The fastest samples were 342 FPS in Firefox with
+    `layout.frame_rate=0` and 1,226 FPS in Chromium with
+    `--disable-frame-rate-limit`. These were short samples of Level 1
+    at spawn. All 12 WASM bundles and `scripts/check` passed.
+  - The Level 1 camera now looks along positive Z, as in the original
+    Feles Tales game. Up moves toward positive Z and right toward
+    negative X, so the route toward the exit runs up the screen.
