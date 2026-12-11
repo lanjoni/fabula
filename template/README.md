@@ -5,18 +5,16 @@ game itself is Janet under `scripts/main.janet`.
 
 ## Install
 
-Prerequisite: zig 0.16 on `PATH`. Everything else comes from the
-engine dependency:
+Prerequisite: Zig 0.16 on `PATH`. Zig fetches the Fabula revision
+pinned in `build.zig.zon`. For local engine development, replace the
+`fabula` dependency with a path to your engine checkout.
 
 ```sh
-zig build install-tools        # pinned zig + emsdk -> ~/.cache/fabula/tools
+zig build install-tools        # pinned Zig and Emscripten for WASM builds
 ```
 
-(or point `FABULA_DIR` at an engine checkout: that checkout
-carries the pinned toolchain, and `scripts/install-tools` is the
-same bootstrap by hand).
-`install-tools` also mirrors the engine-owned code stubs into the
-cache, so native dev resolves them without an engine checkout.
+The default tool cache is `~/.cache/fabula/tools`. Set `FABULA_DIR` to
+reuse the tools from a checkout of the same engine revision.
 
 ## Native
 
@@ -28,7 +26,8 @@ zig build run
 
 The engine evaluates `scripts/main.janet` at boot. Dev build: netrepl
 on :9365 (or eval through it) and hot reload. Edit a script and the
-running game re-evaluates on save.
+running game re-evaluates on save. The native executable reads the
+engine's Janet stubs from the dependency used to build it.
 
 ### Release
 
@@ -49,6 +48,9 @@ zig build wasm
 Output `zig-out/web/my-game.html` under the engine's bundle contracts
 (no asyncify, script-only features, 20 MB budget). Dev bundle carries
 the script hot-reload poller.
+
+For physics and navigation on the web, add `"--features", "phys,nav"`
+to the `wasm_cmd` arguments in `build.zig`.
 
 ### Release
 

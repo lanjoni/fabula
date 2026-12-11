@@ -3019,3 +3019,17 @@ Agents read this first; the latest entry is the current truth.
   switching from 60 to 30, 120, or 240 FPS and back. Game time still
   matched elapsed time. Robot Arena's settings round trip, the native
   smoke test, and `scripts/check` passed.
+
+- 2026-12-10 — Robot Arena now starts at 1280×800. The native screenshot
+  and Chromium drawing buffer both matched that size. The web settings
+  round trip and `scripts/check` passed.
+
+- 2026-12-10 — Addressed the graphics and packaging review. Skipped
+  browser callbacks leave camera deltas for the next frame. Invalid
+  FPS values and incomplete framebuffers preserve the active settings.
+  The starter pins a Git dependency. Its native build uses Janet stubs
+  from that dependency, and WASM uses the preloaded stubs. The copied
+  starter booted natively and in Chromium in dev and release WASM
+  builds. The optional physics and navigation bundle stepped a body
+  and found a path. `scripts/check` and the browser regression probes
+  passed.

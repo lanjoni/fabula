@@ -50,6 +50,9 @@ pub fn build(b: *std.Build) void {
             },
         }),
     });
+    const game_options = b.addOptions();
+    game_options.addOptionPath("fbl_lib", fabula.path("scripts/lib"));
+    exe.root_module.addOptions("game_options", game_options);
     b.installArtifact(exe);
 
     const run_cmd = b.addRunArtifact(exe);

@@ -76,9 +76,9 @@ Landed shape:
   `build.zig` reaches them with
   `b.dependency("fabula", ...).module("host")` and links the vendored
   deps (janet, jolt, recast, raylib) through the module graph. The fbl
-  editor stubs travel with the lib (`scripts/lib/`). A game's native
-  dev resolves them at runtime through `FABULA_DIR`, then the
-  install-tools cache, and the wasm bundle preloads them itself.
+  editor stubs travel with the lib (`scripts/lib/`). The template pins
+  a Git revision and uses its stub directory in native builds. The
+  wasm bundle preloads the stubs at `/scripts/lib`.
   Feature switches (`phys`, `nav`, `netrepl`) bind inside the
   dependency's build. The netrepl release switch (`-Dnetrepl=false`)
   forwards through it.
@@ -92,8 +92,8 @@ Landed shape:
   the game's exe and `--features` opt-in). `scripts/wasm-build` runs
   from the game repo root. It builds the bundle with the pinned tools
   (`FABULA_DIR`), the bootstrapped shared cache (`zig build
-  install-tools` into `~/.cache/fabula/tools`, which mirrors the fbl
-  stubs for native dev), or the system `zig`/`emcc` (warned fallback,
+  install-tools` into `~/.cache/fabula/tools`), or the system
+  `zig`/`emcc` (warned fallback,
   because the pinned toolchain is not packaged: vendors travel, tools
   do not). It ends with the web-guard contract checks. Game repos
   carry no wasm tooling and updates ride the dependency.

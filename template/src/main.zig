@@ -1,29 +1,10 @@
-const std = @import("std");
 const host = @import("host");
-
-extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
-
-var lib_buf: [512]u8 = undefined;
-
-var cache_buf: [512]u8 = undefined;
-
-// The fbl editor stubs are engine-owned and never live in the game
-// tree: the engine checkout (FABULA_DIR), the install-tools bootstrap
-// cache, or the wasm bundle's preloaded copy.
-fn fblLib() []const u8 {
-    if (getenv("FABULA_DIR")) |dir|
-        return std.fmt.bufPrint(&lib_buf, "{s}/scripts/lib", .{std.mem.span(dir)}) catch "scripts/lib";
-    if (getenv("FABULA_TOOLS_DIR")) |dir|
-        return std.fmt.bufPrint(&lib_buf, "{s}/scripts/lib", .{std.mem.span(dir)}) catch "scripts/lib";
-    const home = getenv("HOME") orelse return "scripts/lib";
-    return std.fmt.bufPrint(&cache_buf, "{s}/.cache/fabula/tools/scripts/lib", .{std.mem.span(home)}) catch "scripts/lib";
-}
 
 pub fn main() void {
     host.run(.{
         .title = "My Fabula Game",
         .scripts = "scripts",
-        .fbl_lib = fblLib(),
+        .fbl_lib = if (@import("builtin").cpu.arch.isWasm()) "/scripts/lib" else @import("game_options").fbl_lib,
     }) catch @panic("my-game: run failed");
 }
 

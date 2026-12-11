@@ -33,7 +33,8 @@ The folder listing carries the full rundown of what each proves.
 
 ## Start a game
 
-Copy `template/` and make the build:
+With Zig 0.16 on `PATH`, copy `template/` and run the starter. Zig
+fetches the Fabula revision pinned in the template.
 
 ```sh
 cp -r template ../my-game && cd ../my-game
