@@ -756,7 +756,6 @@ fn frameOnce(h: *Harness) void {
                     h.sctl.web_run_count = 0;
                     h.sctl.web_window_start = now;
                 }
-                return;
             }
             if (h.sctl.web_bank < period) return; // skip this rAF frame
             // Constant dt while pacing healthy: run frames advance game
