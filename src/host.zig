@@ -84,6 +84,12 @@ const SettingsHost = struct {
     web_run_count: u32 = 0,
     web_window_start: f64 = 0,
     web_fps: i32 = 0,
+    // Display (rAF callback) rate, measured per second: a cap at or
+    // above it degrades into display-paced real-time runs (the
+    // uncapped loop's behavior) instead of constant-period dt.
+    web_tick_count: u32 = 0,
+    web_tick_start: f64 = 0,
+    web_display_fps: i32 = 0,
 
     fn setResolution(ctx: *anyopaque, w: u32, h: u32) ?[2]u32 {
         const self: *SettingsHost = @ptrCast(@alignCast(ctx));
@@ -722,12 +728,36 @@ fn frameOnce(h: *Harness) void {
     var dt: f64 = if (rl.IsWindowHidden()) 0 else @floatCast(rl.GetFrameTime());
     if (is_web) {
         const now = rl.GetTime() * 1000.0;
+        // Display-rate measure runs on every callback, skipped or not.
+        h.sctl.web_tick_count += 1;
+        if (now - h.sctl.web_tick_start >= 1000.0) {
+            h.sctl.web_display_fps = @intCast(h.sctl.web_tick_count);
+            h.sctl.web_tick_count = 0;
+            h.sctl.web_tick_start = now;
+        }
         if (h.sctl.web_cap > 0) {
             const period = 1000.0 / @as(f64, @floatFromInt(h.sctl.web_cap));
             if (h.sctl.web_last) |last| {
                 h.sctl.web_bank += @max(0.0, now - last);
             }
             h.sctl.web_last = now;
+            // Cap at or above the display rate: display-paced real time
+            // (the uncapped loop's behavior, no time distortion).
+            if (h.sctl.web_display_fps > 0 and
+                h.sctl.web_cap >= h.sctl.web_display_fps)
+            {
+                if (h.sctl.web_last) |last| {
+                    dt = @min((now - last) / 1000.0, 0.25);
+                }
+                h.sctl.web_last = now;
+                h.sctl.web_run_count += 1;
+                if (now - h.sctl.web_window_start >= 1000.0) {
+                    h.sctl.web_fps = @intCast(h.sctl.web_run_count);
+                    h.sctl.web_run_count = 0;
+                    h.sctl.web_window_start = now;
+                }
+                return;
+            }
             if (h.sctl.web_bank < period) return; // skip this rAF frame
             // Constant dt while pacing healthy: run frames advance game
             // time by the cap period, so motion steps uniformly across
