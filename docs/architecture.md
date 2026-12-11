@@ -1,4 +1,4 @@
-# Fabula — Architecture
+# Fabula architecture
 
 Fabula is a 3D game engine written in Zig. Game code runs in Janet, so
 developers can edit scripts and evaluate code against a running game.
@@ -141,8 +141,8 @@ Fabula uses the following defaults and tools to manage those costs.
   a script explicitly flags them. The default budget warns when a scene
   uses more than four point and spot lights.
 - **Instancing** for repeated objects (enemies, pickups, props).
-- **Live stats.** `render/stats` returns fps, draw calls, triangles,
-  GPU-visible mesh count — inspectable from the netrepl while tuning.
+- **Live stats.** `fbl.render/stats` returns FPS, draw calls, triangles,
+  and the GPU-visible mesh count. Inspect them in the netrepl while tuning.
 
 These rules are **floors, not ceilings**. Batching is an import-time data
 transform with zero runtime cost; the light budget is a default with
@@ -182,11 +182,10 @@ tested. On web, some systems start async; the graph handles that.
 
 ## Entity lifecycle and teardown
 
-Every entity is spawned with an **origin** (e.g. `:level-1`, `:player`,
-`:editor`). Bulk cleanup is `ent/remove-by-origin` — this is what makes
-level changes safe: loading a new level removes everything from the old
-one. Destroying renderable entities also frees GPU resources (meshes,
-materials) explicitly, never relying on the GC.
+Every entity is spawned with an **origin** such as `:level-1`, `:player`,
+or `:editor`. Use `fbl.ent/remove-by-origin!` to remove the old level's
+entities when loading a new one. Destroying renderable entities frees
+their GPU resources through explicit teardown.
 
 - Janet is compiled into the binary (amalgamated `janet.c`).
 - The engine boots a Janet environment with the protocol cfuns registered.

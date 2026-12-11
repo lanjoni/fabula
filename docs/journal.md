@@ -3064,3 +3064,6 @@ Agents read this first; the latest entry is the current truth.
   checks, example README, and site index.
   `scripts/check` and the release WASM build passed. Chromium loaded
   the generated site and Robot Arena under the `/fabula/` path.
+
+- 2026-12-11 — Put Janet signatures above their descriptions and
+  rewrote the hot reload guide around the development workflow.

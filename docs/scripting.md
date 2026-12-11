@@ -1,4 +1,4 @@
-# Fabula — Scripting conventions
+# Fabula scripting conventions
 
 This guide covers the conventions used by Fabula's Janet examples.
 Start a new game with the [template](../template/README.md) and write
@@ -11,9 +11,9 @@ the [Janet API reference](protocol.md).
   Everything else is pure and returns values.
 - Keep functions small and pure where possible: pure logic is unit-testable
   and REPL-tunable. Side effects live at the edges.
-- Give every `def`/`defn` a name a reader can pronounce on first pass
-  (`forward-x`, not `fx`; `planar-len`, not `cl`). If a helper does a
-  describable job, it becomes its own named fn — a 4-phase frame reads
+- Give every `def` and `defn` a name a reader can pronounce on first
+  pass, such as `forward-x` or `planar-len`. Name each function after
+  the job it does. A four-phase frame might read
   `(move-player) (draw-arena) (draw-bodies) (draw-hud …)`.
 - Docstring what deserves it: module-level fns and anything exported to
   other scripts carry a one-line `(defn f "what it does" [args] …)`. The
@@ -32,9 +32,8 @@ Use a small finite-state machine (FSM) for entities with state, such as
 the player or enemies.
 
 - Each state declares `:enter-fn`, `:process-fn`, `:exit-fn`.
-- `next!` only records the pending state; the actual transition happens
-  **at the end of the frame**, after `:process-fn`. Never transition
-  mid-frame — it causes order-dependent bugs.
+- `next!` records the pending state. Apply the transition **at the end
+  of the frame**, after `:process-fn`, to avoid order-dependent bugs.
 - Keep FSM state in the entity data map, previous state included (useful
   for enter logic).
 
@@ -53,9 +52,8 @@ the player or enemies.
 
 ## Scenes
 
-- Game, HUD, menus, debug views are scenes. A scene holds localized state
-  in its own table and cleans it in `:destroy` — nothing leaks across
-  scene switches.
+- The game, HUD, menus, and debug views are scenes. Keep scene state in
+  its own table and clean it up in `:destroy` when switching scenes.
 - Use `fbl.scene/set-delta-factor!` for slow motion or pause in a scene.
 
 ## Input
@@ -72,12 +70,12 @@ line protocol. Set `FABULA_REPL_PORT` to change the port. Use
 `-Dnetrepl=false` to leave it out of a release.
 
 - Declare tunables as `(var speed 10)` in the script and retune with
-  `(set speed 8)` — `set` mutates the cell already-compiled code reads.
+  `(set speed 8)`. `set` changes the binding that compiled code reads.
 - `(def speed 8)` and `(var speed 8)` from the REPL on an
-  already-var-bound symbol also retune: the netrepl rewrites them to
-  `(set sym v)` (a raw def would fork a new binding the game cannot
-  see — that is plain Janet, and the rule for any other client).
-  Defs of new symbols and `defn` redefs keep normal behavior.
+  existing `var` binding also retune it. The netrepl rewrites both to
+  `(set sym v)`. In plain Janet, a raw `def` makes a new binding while
+  the game keeps reading the original one. New definitions and `defn`
+  redefinitions follow Janet's usual rules.
 - Grouped tunables often read better as one mutable table:
   `(def cfg @{:speed 10 :range 20})`, read `(:speed cfg)`, retune with
   `(put cfg :speed 8)`. Tables mutate in place.
@@ -88,81 +86,65 @@ line protocol. Set `FABULA_REPL_PORT` to change the port. Use
   engine calls and game scripts from the REPL while the game runs.
 - Pass dependencies as arguments so tests can supply their own data.
 
-## Modules — organizing game scripts
+## Organizing game scripts into modules
 
 Game scripts import the fbl namespaces for the editor even though the
 engine binds them at boot (`(import fbl/input :as fbl.input)` resolves
 to scripts/lib/fbl/input.janet with the generated docstrings; the
 module cache makes it free at runtime).
 
-`scripts/main.janet` is the only file the engine evaluates by default;
-it imports everything else. Imported scripts are plain Janet modules
-(the game's script root is `host.run(.{ .scripts = ... })` data, not a
-magic path — modules resolve under that root and main defaults to
-`<scripts>/main.janet`):
+The `.scripts` option of `host.run` sets the game script directory. The
+engine evaluates `<scripts>/main.janet` by default. That file imports
+the rest of the game as Janet modules.
 
-- `(import ai/goblin)` loads `<scripts>/ai/goblin.janet` — the module
-  path template `<scripts>/:all:.janet` is installed from the host's
-  `.scripts` root (relative to the process cwd).
-- One scripts root per game: keep every `import` under it. Modules
-  resolving outside the root run fine but sit outside the reload
-  boundary (not file-watched, not dropped by a reload) — that class
-  is for engine-owned and vendor-installed scripts, not for sharing
-  game code across projects. Don't reach outside with `../` paths.
-- A module evaluates once per run — later imports hit the cache. A
-  module-level `(var state @())` is a singleton shared game-wide; its
-  top-level defs are its surface, reached as `goblin/update!`.
-- One module evaluates once; keep side effects (engine calls) out of
-  module load except for the main's scene registration, or the reload
-  story gets murky.
+- `(import ai/goblin)` loads `<scripts>/ai/goblin.janet`. The module
+  path template is `<scripts>/:all:.janet`, with `.scripts` relative to
+  the process working directory.
+- Keep game imports inside one scripts directory. Engine and vendor
+  modules can live outside it and stay loaded across reloads.
+- A module evaluates once and later imports reuse it from the cache.
+  A module-level `(var state @())` is shared across the game. Other
+  scripts can call top-level definitions such as `goblin/update!`.
+- Put engine calls in functions that run after import. Scene
+  registration in the entry script can run when the module loads.
 
 ## Hot reload
 
-The engine re-evaluates game scripts in the running game. See the
-[game API](protocol.md#fblgame--loop-and-lifecycle).
+Save a Janet script and the development build reloads it in the running
+game. This covers the entry script and modules imported under the game's
+scripts directory.
 
-- `(fbl.game/reload!)` schedules a reload, applied at the start of
-  the next frame. Dev builds also reload automatically (every
-  ~0.5 s) when a script file changes — native via the mtime watch,
-  web via the shell's script poller (below) — and the watcher covers
-  main and every module imported under the scripts root at boot or
-  after the last reload.
-- A reload drops the game script modules from Janet's module cache
-  (the `fbl/<ns>` stubs and system modules stay cached), tears the
-  scene graph down (active scenes run `:destroy`, entities clean up
-  through the origin/destroy conventions), then re-evaluates main in
-  the same environment. The fresh `register!`/`switch!` calls bind
-  the new closures, so edited behavior is live immediately.
-- The environment survives: top-level defs from other sources, dyn
-  bindings (netrepl `(setdyn ...)` values) and engine states (netrepl
-  server, asset store, live-tuned fbl cfuns) all stay.
-- Script-module state resets: main re-creating `(var speed 8)`
-  replaces the binding, so netrepl-tuned var values are lost — reload
-  re-evaluation is a restart of the data main owns. Engine states
-  (entities, physics bodies, mesh handles) survive unless the script's
-  own `:destroy` cleans them.
-- Keep side effects out of module load (nothing re-runs module bodies
-  except after a cache drop; make each behavior a named defn instead).
-- A broken edit fails the reload with the error logged and a sticky
-  red `hot-reload failed: <message>` line on the window (the harness
-  draws it until the next successful reload clears it). The window
-  keeps running. Fixing the file reloads the scenes.
-- The watcher is dev-bundle tooling: game-release native builds
-  (`-Dnetrepl=false`) carry neither the netrepl server nor the
-  watcher; web dev bundles carry the poller (below). The
-  `(fbl.game/reload!)` cfun stays everywhere (a game can bind it to
-  an in-game reload button); on web its re-evaluation reads the
-  baked script FS unless the poller has refreshed it.
+### Reload during development
 
-Workflow (native, netrepl client connected): save the file — the
-watcher applies it within about half a second; over the wire call
-`(fbl.game/reload!)` instead. Tune the reloaded behavior with
-var/set or `(setdyn ...)` values from the client.
+- **Native:** Save the file or evaluate `(fbl.game/reload!)` in the
+  connected netrepl. Manual reload starts on the next frame.
+- **Web:** Serve a development bundle with `npx http-server zig-out/web`.
+  The page checks served scripts once per second and updates its virtual
+  file system when they change. Rebuild the bundle after adding script
+  files so the page can watch them.
 
-Workflow (web): run `npx http-server zig-out/web -g` and open
-`/<bundle>.html`. The page polls the served script files every second
-and mirrors saves into its virtual FS for the watcher to reload.
-Rebuild the bundle after adding new script files so the poller can
-include them.
-The console logs `fabula: hot reload source changed: <path>` when
-it sees a save and `fabula: hot reload applied` after a successful reload.
+Automatic reload is a development feature. Build native releases with
+`-Dnetrepl=false` to disable the server and the watcher. Web releases
+omit the browser poller. Games can still call `(fbl.game/reload!)`.
+On web, that call reads the scripts currently in the virtual file system.
+
+### What reload resets
+
+On reload, Fabula removes cached game modules, calls `:destroy` on
+active scenes, and clears scene registrations and the game update hook.
+It runs the entry script again in the same Janet environment. Register
+and start your scenes there, and reinstall the game update hook if you
+use one. See [`fbl.game/reload!`](protocol.md#fblgamereload).
+
+Script variables are initialized again. For example, if your script
+declares `(var speed 8)`, a live adjustment to `speed` resets to `8`.
+Separate REPL definitions and values set with `(setdyn ...)` survive.
+Clean up scene-owned entities and resources in `:destroy` so a scene
+can recreate them cleanly.
+
+### Recover from a broken edit
+
+Look for `hot-reload failed: <message>` in the game window and details
+in the console. The window stays open. Fix the script and save again.
+The next successful reload restores the scenes, clears the error, and
+logs `fabula: hot reload applied`.

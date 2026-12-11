@@ -1,4 +1,4 @@
-# Fabula — Janet Protocol
+# Fabula Janet protocol
 
 This is the API reference for Janet game scripts, editor tools, and
 the live REPL. Changes to this contract require maintainer approval.
@@ -33,9 +33,8 @@ when the editor needs static resolution:
 (import fbl/scene :as fbl.scene)
 ```
 
-Janet resolves `fbl.scene/register!` as module `fbl.scene`, member
-`register!` — one level (verified: Janet module refs are one member
-deep; nested paths like `fbl.scene.game/...` do not resolve).
+Janet resolves `fbl.scene/register!` as member `register!` of module
+`fbl.scene`. The portion after `/` is a single member name.
 
 ## Starting a game from Zig
 
@@ -61,258 +60,398 @@ carry a `:mesh`; everything else is script-drawn. Nothing example-
 specific lives in Zig unless it genuinely cannot (new device kinds,
 new engine systems).
 
-## fbl.scene/ — lifecycle
+## Scene lifecycle (`fbl.scene/`)
 
-Scenes follow a Phaser-like lifecycle, managed from Janet:
+Scenes follow a Phaser-like lifecycle. The engine updates scenes that
+define `:update`. Clean up scene-local state in `:destroy`.
 
-- `(fbl.scene/register! scenes opts?)` — `scenes` is a map of scene keys
-  to tables or structs with optional `:preload`,
-  `:create`, `:update`, `:destroy` functions and `:depends` (array of
-  scene keys; missing and cyclic depends rejected). All scenes in one
-  map share one graph validation, so they may depend on each other.
-  Duplicate keys throw.
-  With `{:start-only [:key1 :key2]}`, the engine replaces the active
-  stack at the end of the frame. It starts the listed scenes in
-  order, from bottom to top. Keys must be distinct and registered.
-  Scenes omitted from the list stay registered and can start later
-  with `push!` or `switch!`. An empty list clears the stack. Without
-  the option, registration leaves scene activation to the caller.
-- `(fbl.scene/switch! key)` / `(fbl.scene/push! key)` / `(fbl.scene/pop!)`
-  — deferred to end of frame (deactivating scenes run `:destroy`, new
-  ones run `:preload` then `:create`).
-- `(fbl.scene/set-delta-factor! key factor)` — time-scale one scene
-  (slow-mo, pause) without affecting physics or other scenes.
-- Update runs only for scenes with an `:update` fn; `:destroy` is the
-  only place that must clean scene-local state.
+### `(fbl.scene/register! scenes opts?)`
 
-## fbl.ent/ — entities
+Register a map of scene keys to tables or structs. Each scene can define
+`:preload`, `:create`, `:update`, `:destroy`, and a `:depends` array of
+scene keys. Scenes registered together can depend on each other. The
+engine rejects duplicate keys and missing or cyclic dependencies.
+
+Pass `{:start-only [:key1 :key2]}` to replace the active stack at the end
+of the frame. The engine starts the listed scenes from bottom to top.
+Keys must be registered and distinct. Omitted scenes stay registered and
+can start later with `push!` or `switch!`. An empty list clears the
+stack. Without `:start-only`, the caller controls scene activation.
+
+### `(fbl.scene/switch! key)` / `(fbl.scene/push! key)` / `(fbl.scene/pop!)`
+
+Change the active stack at the end of the frame. Scenes that leave run
+`:destroy`. New scenes run `:preload`, then `:create`.
+
+### `(fbl.scene/set-delta-factor! key factor)`
+
+Scale the delta passed to one scene's update callback for effects such
+as slow motion or pause. Physics and other scenes keep their usual delta.
+
+## Entities (`fbl.ent/`)
 
 Entities are data-first: the caller passes a props table, the engine
 keeps it and attaches handles. Game logic lives in scripts.
 
-- `(fbl.ent/new! origin props)` -> id — `origin` is required (drives
-  bulk teardown). `props` is a mutable table (or a struct literal,
-  copied into an engine-owned table); it may carry `:mesh` (a handle
-  from `fbl.render/load-gltf`), `:pos [x y z]`, `:rot [x y z w]`,
-  `:scale [x y z]`, plus any script-private keys.
-- `(fbl.ent/destroy! id)`
-- `(fbl.ent/remove-by-origin! origin)` — bulk cleanup for level teardown
-- `(fbl.ent/set-pos! id [x y z])`, `(fbl.ent/get-pos id)`
-- `(fbl.ent/set-rot! id [x y z w])`, `(fbl.ent/get-rot id)`
-- `(fbl.ent/set-scale! id [x y z])`, `(fbl.ent/get-scale id)`
-- `(fbl.ent/data id)` -> the per-entity mutable table (FSM state,
-  timers, counters). Engine-owned; value-level immutability discipline:
-  keep immutable values inside and swap whole values. Event hooks are
-  intentionally open until gameplay proves the need.
+### `(fbl.ent/new! origin props)` → id
 
-## fbl.input/ — action-based
+Create an entity with a required `origin` for bulk cleanup. Pass a
+mutable `props` table or a struct literal that the engine copies into a
+table. It can contain `:mesh` (a handle from `fbl.render/load-gltf`),
+`:pos [x y z]`, `:rot [x y z w]`, `:scale [x y z]`, and script-private keys.
 
-Game code queries actions, never raw keys:
+### `(fbl.ent/destroy! id)`
 
-- `(fbl.input/configure! {:key->action ... :button->action ...
-  :axis-index->action ...})` — gamepad keys optional, but both gamepad
-  maps required together or neither; invalid config throws
-  (`fbl.input/configure` remains a compatibility alias)
-- `:button->action` uses raylib mouse button codes as-is and gamepad
-  button codes plus 256. For example, gamepad button 7 uses code 263.
-- `(fbl.input/pressed? action)`, `(fbl.input/just-pressed? action)`
-- `(fbl.input/pointer-pos)` -> `[x y]` in viewport pixels, or nil when
-  the pointer is outside the viewport
-- `just-pressed?` flags clear at end of frame after update callbacks
+Destroy one entity.
 
-## fbl.phys/ — physics (Jolt)
+### `(fbl.ent/remove-by-origin! origin)`
+
+Remove all entities with the given origin, for example when unloading a
+level.
+
+### `(fbl.ent/set-pos! id [x y z])` / `(fbl.ent/get-pos id)`
+
+Set or read an entity's position.
+
+### `(fbl.ent/set-rot! id [x y z w])` / `(fbl.ent/get-rot id)`
+
+Set or read an entity's rotation quaternion.
+
+### `(fbl.ent/set-scale! id [x y z])` / `(fbl.ent/get-scale id)`
+
+Set or read an entity's scale.
+
+### `(fbl.ent/data id)`
+
+Return the engine-owned mutable table for one entity. It can hold state,
+timers, or counters. Store immutable values and replace them as needed.
+Event hooks are intentionally open until gameplay proves the need.
+
+## Input actions (`fbl.input/`)
+
+Game code queries actions defined by the input configuration.
+
+### `(fbl.input/configure! config)`
+
+Pass a map of bindings. Use `:key->action` for keys and
+`:button->action` for mouse buttons. Gamepad bindings require both
+`:button->action` and `:axis-index->action`. Invalid configurations
+throw. The older `fbl.input/configure` name is a compatibility alias.
+
+`:button->action` uses raylib mouse button codes as-is and gamepad
+button codes plus 256. For example, gamepad button 7 uses code 263.
+
+### `(fbl.input/pressed? action)` / `(fbl.input/just-pressed? action)`
+
+Check whether an action is held or was just pressed. The engine clears
+`just-pressed?` flags at the end of the frame after update callbacks.
+
+### `(fbl.input/pointer-pos)`
+
+Return `[x y]` in viewport pixels, or `nil` outside the viewport.
+
+## Jolt physics (`fbl.phys/`)
 
 One props table per component kind, builder style. Invalid props throw.
 `:origin` is required on spawn props. The engine steps bodies and
 characters once per fixed timestep (1/60, catch-up capped); scripts
 never step physics.
 
-- `(fbl.phys/body-add! props)` -> id — props: `:shape` (one of
-  `{:kind :box :size [hx hy hz]}`, `{:kind :sphere :size [r]}`,
-  `{:kind :capsule :size [half-height r]}`,
-  `{:kind :cylinder :size [half-height r]}`), `:pos`,
-  `:rot [x y z w]`, `:motion :dynamic` (default) | `:static` |
-  `:kinematic`, `:mass`, `:friction`, `:restitution`,
-  `:angular-damping`
-  - `{:kind :mesh :mesh source}` requires `:motion :static`. Pass a
-    loaded mesh handle or a glTF geometry reference. The source already
-    includes glTF node transforms. Body `:pos` and `:rot` apply on top.
-- `(fbl.phys/body-remove! id)`, `(fbl.phys/body-pos id)`,
-  `(fbl.phys/body-rot id)`, `(fbl.phys/set-pos! id [x y z])`,
-  `(fbl.phys/set-velocity! id [x y z])`,
-  `(fbl.phys/apply-impulse! id [x y z])`,
-  `(fbl.phys/set-gravity! [x y z])`
-- `(fbl.phys/raycast from to)` -> hit table
-  `{:body :pos :normal :dist}` or nil; runs between steps
+### `(fbl.phys/body-add! props)` → id
 
-Character controller (CharacterVirtual under the hood); the engine
-steps characters — scripts only set velocities:
+Set `:shape` to one of these maps.
 
-- `(fbl.phys/character-new! props)` -> id — props: `:origin`, `:pos`,
-  `:half-height`, `:radius`, `:max-slope-deg`, `:mass`,
-  `:max-strength`
-- `(fbl.phys/character-set-velocity! id [x y z])`
-- `(fbl.phys/character-velocity id)`,
-  `(fbl.phys/character-on-ground? id)`
-- `(fbl.phys/character-remove! id)`
+- `{:kind :box :size [hx hy hz]}`
+- `{:kind :sphere :size [r]}`
+- `{:kind :capsule :size [half-height r]}`
+- `{:kind :cylinder :size [half-height r]}`
+- `{:kind :mesh :mesh source}` requires `:motion :static`. Pass a
+  loaded mesh handle or a glTF geometry reference. The source includes
+  glTF node transforms. Body `:pos` and `:rot` apply on top.
 
-## fbl.nav/ — pathfinding (Recast/Detour)
+Other props include `:pos`, `:rot [x y z w]`, `:mass`, `:friction`,
+`:restitution`, and `:angular-damping`. Set `:motion` to `:dynamic`
+(the default), `:static`, or `:kinematic`.
 
-- `(fbl.nav/bake! meshes opts)` accepts a loaded mesh handle, a glTF
-  geometry reference, a soup table `{:verts [...] :tris [...]}`, or a
-  sequence of these. Soup uses flat XYZ coordinates with local triangle
-  indices. Walkable faces wind upward. The agent `:radius` drives cell
-  size. A successful bake replaces the active navmesh. Pass `nil` and
-  an empty options map to clear it during scene teardown.
-- `(fbl.nav/find-path from to)` -> array of `[x y z]` waypoints or nil;
-  unreachable goals yield a partial path when one exists
-- `(fbl.nav/random-point)` -> `[x y z]` on the navmesh or nil (kept
-  engine-side: the point must lie on the navmesh)
+### `(fbl.phys/body-remove! id)`
 
-## fbl.render/ — assets, lights, stats
+Remove a physics body.
 
-- Asset loading:
-  - `(fbl.render/load-gltf path)` -> gltf handle (glTF/GLB)
-  - `(fbl.render/gltf-nodes handle)` returns node tables in file order.
-    `:pos`, `:rot`, and `:scale` are local. `:parent` and `:children`
-    hold zero-based node indices. `:active` marks nodes in the default
-    scene. `:world-pos`, `:world-rot`, and `:world-scale` describe the
-    decomposed world transform. Use the column-major `:world-matrix`
-    when the transform includes shear.
-  - A node's `:mesh` is a geometry reference `{:mesh handle :node index}`.
-    Its `:bounds` are local `[min max]` coordinates when the asset
-    provides bounds. `:extras` carries custom properties and `:light`
-    carries the referenced `KHR_lights_punctual` definition.
-  - `(fbl.render/anim-count handle)` -> n — skinned animations on the
-    asset (0 when none); `(fbl.render/anim-frame! handle anim frame)`
-    — apply a pose per frame; `frame` is a script-owned counting value
-    that the host wraps modulo the animation's keyframe count.
-  - `(fbl.render/gen-mesh! spec color?)` -> mesh handle — a primitive
-    mesh from a spec map (`{:kind :cube :size [w h d]}`, `{:kind
-    :plane :size [w len res-x res-z]}`, `{:kind :sphere :size [radius
-    rings slices]}`, `{:kind :cylinder :size [radius height slices]}`).
-    Resolutions are whole numbers. Plane resolution starts at one.
-    Sphere and cylinder resolutions start at three. Tessellation
-    must fit in the renderer's 16-bit vertex index space.
-    The optional `color` is the material albedo tint, floats
-    0-1 (default white). The handle is the same type load-gltf
-    returns: attachable to `:mesh` entities, lit, shadow-casting.
-  - `(fbl.render/bake! instances)` -> mesh handle — static geometry
-    batching over mesh handles: `instances` is an array/tuple of
-    `{:mesh handle :node index :pos [x y z]}`. Optional `:node`
-    selects a glTF node. Optional `:pos` translates the source. The
-    result is one batched handle with one mesh per material (a level's
-    worth of repeated meshes in a handful of draw calls; groups split
-    at the u16 index space). Sources stay pinned (refcounted) until
-    the baked handle releases. Static-only by design: the bake is an
-    import-time data transform, not per-frame, and baked handles are
-    not bake sources.
-  - `(fbl.render/mesh-bounds handle)` -> `{:min [x y z] :max [x y z]}`
-    or nil — scene-space bounds (read-only; instance layouts,
-    camera framing).
-  - GPU resources free when the last entity referencing the mesh is
-    destroyed (engine-side refcount; shutdown releases stragglers) —
-    the implementable reading of the origin-teardown guarantee for
-    shared assets
-- Lights use one shadow map. The shader supports four point lights and
-  eight spotlights.
-  - `(fbl.render/light-add! props)` -> id — props: `:kind
-    :directional | :point | :spot`, `:cast-shadows` (default false),
-    `:enabled` (default true). The rig warns once when the scene exceeds
-    the default budget. It accepts lights up to the rig capacity.
-  - `(fbl.render/light-remove! id)`, `(fbl.render/light-set! id props)`
-- `(fbl.render/stats)` -> `{:fps n :draw-calls n :triangles n :meshes n}`
-- `(fbl.render/set-pixel-ratio ratio)` — explicit, never auto-halved
-- `(fbl.render/set-resolution! [w h])` — internal 3D render resolution,
-  separate from viewport size: the host renders the scene at the
-  requested resolution and scales the frame back onto the viewport
-  (aspect-fit; the height is adjusted to keep the viewport aspect, so
-  picking and overlay space stay aligned). `fbl.input`, `fbl.draw`, and
-  `fbl.camera` stay viewport pixels. Default: the viewport itself
-  (direct rendering, zero cost).
-- `(fbl.render/set-fps-cap! n)` sets the target frame rate. Use `0` to
-  remove the engine cap. Native builds use raylib's frame delay. Web
-  builds pace frames using `requestAnimationFrame` timestamps.
-- `(fbl.render/settings)` -> `{:viewport [w h] :resolution [w h] :fps-cap n}`
-  — read-only snapshot fed by the host (window size, render resolution,
-  FPS cap).
+### `(fbl.phys/body-pos id)` / `(fbl.phys/body-rot id)`
 
-## fbl.camera/ — cameras
+Read a body's position or rotation.
+
+### `(fbl.phys/set-pos! id [x y z])` / `(fbl.phys/set-velocity! id [x y z])`
+
+Set a body's position or velocity.
+
+### `(fbl.phys/apply-impulse! id [x y z])`
+
+Apply an impulse to a body.
+
+### `(fbl.phys/set-gravity! [x y z])`
+
+Set the physics world's gravity vector.
+
+### `(fbl.phys/raycast from to)`
+
+Query the physics world between steps. Returns a hit table with
+`:body`, `:pos`, `:normal`, and `:dist`, or `nil`.
+
+### `(fbl.phys/character-new! props)` → id
+
+Create a Jolt `CharacterVirtual` controller. Props include `:origin`,
+`:pos`, `:half-height`, `:radius`, `:max-slope-deg`, `:mass`, and
+`:max-strength`. The engine steps the controller.
+
+### `(fbl.phys/character-set-velocity! id [x y z])`
+
+Set the controller's velocity.
+
+### `(fbl.phys/character-velocity id)` / `(fbl.phys/character-on-ground? id)`
+
+Read the controller's velocity or check whether it is on the ground.
+
+### `(fbl.phys/character-remove! id)`
+
+Remove a character controller.
+
+## Recast and Detour pathfinding (`fbl.nav/`)
+
+### `(fbl.nav/bake! meshes opts)`
+
+Accepts a loaded mesh handle, a glTF geometry reference, a table
+`{:verts [...] :tris [...]}`, or a sequence of these. The table uses
+flat XYZ coordinates with local triangle indices. Walkable faces wind
+upward. The agent `:radius` controls cell size. A successful bake
+replaces the active navmesh. Pass `nil` and an empty options map to
+clear it during scene teardown.
+
+### `(fbl.nav/find-path from to)`
+
+Returns an array of `[x y z]` waypoints or `nil`. An unreachable goal
+can return a partial path when one exists.
+
+### `(fbl.nav/random-point)`
+
+Returns `[x y z]` on the navmesh or `nil`.
+
+## Render assets, lights, and stats (`fbl.render/`)
+
+### `(fbl.render/load-gltf path)` → handle
+
+Load a glTF or GLB asset. The engine frees GPU resources when the last
+entity referencing the mesh is destroyed. Any remaining resources are
+released on shutdown.
+
+### `(fbl.render/gltf-nodes handle)`
+
+Returns node tables in file order. `:pos`, `:rot`, and `:scale` are local.
+`:parent` and `:children` hold zero-based node indices. `:active` marks
+nodes in the default scene. `:world-pos`, `:world-rot`, and `:world-scale`
+describe the decomposed world transform. Use the column-major
+`:world-matrix` when the transform includes shear.
+
+A node's `:mesh` is a geometry reference `{:mesh handle :node index}`.
+Its `:bounds` are local `[min max]` coordinates when the asset provides
+bounds. `:extras` carries custom properties. `:light` carries the
+referenced `KHR_lights_punctual` definition.
+
+### `(fbl.render/anim-count handle)`
+
+Returns the number of skinned animations on the asset, or `0` when it
+has none.
+
+### `(fbl.render/anim-frame! handle anim frame)`
+
+Apply an animation pose each frame. The script updates `frame`, and the
+host wraps it at the animation's keyframe count.
+
+### `(fbl.render/gen-mesh! spec color?)` → mesh handle
+
+Generate a primitive mesh from a spec map.
+
+- `{:kind :cube :size [w h d]}`
+- `{:kind :plane :size [w len res-x res-z]}`
+- `{:kind :sphere :size [radius rings slices]}`
+- `{:kind :cylinder :size [radius height slices]}`
+
+Resolutions are whole numbers. Plane resolution starts at one. Sphere
+and cylinder resolutions start at three. Tessellation must fit in the
+renderer’s 16-bit vertex index space. The optional `color` is an albedo
+tint with values from 0 to 1 and defaults to white. The returned handle
+works as an entity's `:mesh` and supports lighting and shadows.
+
+### `(fbl.render/bake! instances)` → mesh handle
+
+Batch static geometry at import time. Pass an array or tuple of
+`{:mesh handle :node index :pos [x y z]}` entries. The optional `:node`
+selects a glTF node. The optional `:pos` translates the source. Pass
+loaded or generated meshes as sources.
+
+The result contains one mesh per material, with groups split at the
+16-bit vertex index limit. Source meshes stay referenced until the
+baked handle is released.
+
+### `(fbl.render/mesh-bounds handle)`
+
+Returns `{:min [x y z] :max [x y z]}` in scene space, or `nil`. Use the
+bounds for instance layouts or camera framing.
+
+### `(fbl.render/light-add! props)` → id
+
+Set `:kind` to `:directional`, `:point`, or `:spot`. `:cast-shadows`
+defaults to `false` and `:enabled` defaults to `true`.
+
+The shader supports one shadow map, four point lights, and eight
+spotlights. The light rig accepts lights up to its capacity and warns
+once when a scene exceeds the default budget.
+
+### `(fbl.render/light-remove! id)` / `(fbl.render/light-set! id props)`
+
+Remove a light or update its properties.
+
+### `(fbl.render/stats)`
+
+Returns `{:fps n :draw-calls n :triangles n :meshes n}`.
+
+### `(fbl.render/set-pixel-ratio ratio)`
+
+Reserved for an explicit pixel ratio setting.
+
+### `(fbl.render/set-resolution! [w h])`
+
+Set the internal 3D render resolution. The host adjusts the height to
+match the viewport's aspect ratio and scales the image to fit the
+viewport. Input, drawing, and camera coordinates stay in viewport
+pixels. By default the engine renders directly at viewport size.
+
+### `(fbl.render/set-fps-cap! n)`
+
+Set the target frame rate. Use `0` to remove the engine cap. Native
+builds use raylib's frame delay. Web builds pace frames using
+`requestAnimationFrame` timestamps.
+
+### `(fbl.render/settings)`
+
+Returns a read-only snapshot of the current viewport, render
+resolution, and frame rate cap as
+`{:viewport [w h] :resolution [w h] :fps-cap n}`.
+
+## Cameras (`fbl.camera/`)
 
 Several engine-implemented modes; scripts pick one and drive it. The
 published pose (`pos`/`target`) feeds the harness rl.Camera, so mode
 switches move the actual view.
 
-- `(fbl.camera/set-mode! mode props)` — `:orbit` (props: `:center`,
-  `:distance`), `:follow` (props: `:target` entity id, `:offset`,
-  `:lerp` — pos = target + offset, the followed point damps toward the
-  entity at `:lerp` per second), `:first-person` (props: `:pos`, `:yaw`,
-  `:pitch`, yaw 0 faces +z)
-- `(fbl.camera/update! props)` — mode-specific knobs (same prop keys;
-  e.g. an orbit camera's `:center` per frame for scripted follow)
-- `(fbl.camera/orbit-rotate! dx dy)`, `(fbl.camera/orbit-zoom! d)` —
-  orbit-state wiring for scripted pointer driving (the harness also
-  feeds drag deltas/wheel)
-- `(fbl.camera/pos)` -> `[x y z]`, `(fbl.camera/target)` -> `[x y z]`
-- `(fbl.camera/screen-ray)` / `(fbl.camera/screen-ray x y)` ->
-  `{:pos [x y z] :dir [x y z]}` — ray through a screen pixel (default:
-  the current pointer position), matching raylib's perspective
-  GetScreenToWorldRay at the harness fovy/viewport. Picking is script
-  math from here (intersect your ground plane and route the hit).
+### `(fbl.camera/set-mode! mode props)`
 
-## fbl.draw/ — script-owned visuals
+- `:orbit` takes `:center` and `:distance`.
+- `:follow` takes a `:target` entity ID, `:offset`, and `:lerp`. The
+  camera sits at the followed point plus `:offset`. The followed point
+  moves toward the entity at `:lerp` per second.
+- `:first-person` takes `:pos`, `:yaw`, and `:pitch`. A yaw of `0` faces
+  positive Z.
 
-Immediate-mode primitives queued from Janet and flushed by the host
-harness at present (batch is per-frame; cleared automatically — call
-from `:update`/`:create` freely). Colors are `[r g b]` 0–255 tuples or
-`[r g b a]`.
+### `(fbl.camera/update! props)`
 
-- `(fbl.draw/cube! pos he color)` / `(fbl.draw/cube! pos he color rot)`,
-  `(fbl.draw/cube-wires! ...)` — optional `rot` quaternion `[x y z w]`
-  (session-5 rotation knob; physics-synced props tumble correctly)
-- `(fbl.draw/sphere! pos radius color)`,
-  `(fbl.draw/sphere-wires! pos radius color)`
-- `(fbl.draw/capsule! pos half-height radius color)`
-- `(fbl.draw/cylinder! pos half-height radius color)`
-- `(fbl.draw/line! from to color)` — 3D segment (path polylines,
-  debug traces)
-- `(fbl.draw/plane! pos [hx hz] color)`, `(fbl.draw/grid! rows spacing)`
-- `(fbl.draw/text! string x y size color)`
-- `(fbl.draw/circle-wires! [x y] radius color)` — 2D circle outline
-  in viewport pixels. The radius must be positive.
-- Draws from scripts are the ONLY non-Zig path to primitives; engine
-  auto-draws entities with a `:mesh`; the two do not conflict (draws
-  are an overlay batch ordered by call sequence).
+Update properties for the active mode. Uses the same keys as
+`set-mode!`. For example, set an orbit camera's `:center` each frame to
+follow a moving point.
 
-## fbl.game/ — loop and lifecycle
+### `(fbl.camera/orbit-rotate! dx dy)` / `(fbl.camera/orbit-zoom! d)`
 
-- `(fbl.game/quit)`
-- `(fbl.game/set-update! fn)` — fn runs every frame with
-  `{:frame n :delta dt}` (`dt` = raw frame delta; scene delta factors
-  do not apply to this hook)
-- `(fbl.game/frame)` -> current frame counter
-- `(fbl.game/reload!)` — re-evaluate the engine-loaded scripts
-  (hot-reload); the environment survives
-- The engine owns the fixed-timestep loop (accumulator, catch-up cap,
-  skip-while-hidden); scripts never step physics themselves
-- Hot-reload applies at the start of the next frame (never re-enters
-  mid-frame): the game script modules under the scripts root drop
-  from Janet's module cache, active scenes run :destroy and the
-  registration graph clears, then the engine-loaded main
-  re-evaluates in the same env (re-definitions replace; the fresh
-  register! rebinds the new closures). The main script must install
-  its game update hook again after reload. Entities come back through
-  the re-created scenes. Top-level defs from other sources, dynamic
-  bindings, and engine state survive.
-- The mtime watch (native: netrepl-enabled builds only; web dev
-  bundles: the shell poller mirrors saved scripts into the virtual
-  FS so the same watch fires — the reload! cfun stays everywhere)
-  polls the engine-loaded scripts
-  (main + module-cache entries under the scripts root) and reloads
-  on change. A broken edit fails that frame's reload (error logged,
-  sticky `hot-reload failed: <message>` line on the window until the
-  next successful reload; the window keeps running); fixing the file
-  reloads cleanly. Applied reloads log `fabula: hot reload applied`.
+Rotate or zoom an orbit camera from a script. The host also sends drag
+and wheel input to the orbit camera.
+
+### `(fbl.camera/pos)` / `(fbl.camera/target)`
+
+Returns the camera's position or target as `[x y z]`.
+
+### `(fbl.camera/screen-ray)` / `(fbl.camera/screen-ray x y)`
+
+Returns `{:pos [x y z] :dir [x y z]}` for a ray through a viewport pixel.
+With no coordinates, it uses the current pointer position. The ray
+matches raylib's `GetScreenToWorldRay` for the host's field of view and
+viewport. Scripts can intersect it with a ground plane for picking.
+
+## Drawing from scripts (`fbl.draw/`)
+
+Janet draw calls queue primitives for the current frame. Call them
+from `:update` or `:create`. The host draws the overlay in call order
+alongside entities with a `:mesh`. Colors are `[r g b]` or `[r g b a]`
+with values from 0 to 255.
+
+### `(fbl.draw/cube! pos he color)` / `(fbl.draw/cube! pos he color rot)`
+
+Draw a solid cube. The optional `rot` is a quaternion `[x y z w]`.
+
+### `(fbl.draw/cube-wires! pos he color rot?)`
+
+Draw a cube outline. It also accepts an optional rotation quaternion.
+
+### `(fbl.draw/sphere! pos radius color)` / `(fbl.draw/sphere-wires! pos radius color)`
+
+Draw a solid sphere or a wireframe sphere.
+
+### `(fbl.draw/capsule! pos half-height radius color)`
+
+Draw a capsule.
+
+### `(fbl.draw/cylinder! pos half-height radius color)`
+
+Draw a cylinder.
+
+### `(fbl.draw/line! from to color)`
+
+Draw a 3D line segment, for example to show a path.
+
+### `(fbl.draw/plane! pos [hx hz] color)` / `(fbl.draw/grid! rows spacing)`
+
+Draw a plane or a debug grid.
+
+### `(fbl.draw/text! string x y size color)`
+
+Draw text in viewport coordinates.
+
+### `(fbl.draw/circle-wires! [x y] radius color)`
+
+Draw a 2D circle outline in viewport pixels. The radius must be positive.
+
+## Game loop and lifecycle (`fbl.game/`)
+
+The engine steps physics at a fixed rate. It accumulates time between
+frames, caps catch-up steps, and skips stepping while hidden.
+
+### `(fbl.game/quit)`
+
+Request that the game stop.
+
+### `(fbl.game/set-update! fn)`
+
+Register a callback that runs every frame with `{:frame n :delta dt}`.
+The callback gets the raw frame delta before any scene-specific scaling.
+
+### `(fbl.game/frame)`
+
+Returns the current frame counter.
+
+### `(fbl.game/reload!)`
+
+Schedule a script reload for the start of the next frame. The engine
+drops cached game modules under the scripts root, runs `:destroy` on
+active scenes, and clears scene registrations and the game update hook.
+It then evaluates the entry script again in the same Janet environment.
+The entry script registers the new scene functions and reinstalls the
+game update hook if it uses one. Recreated scenes can spawn their
+entities again. Top-level definitions from other sources, dynamic
+bindings, and engine state survive.
+
+Native builds with netrepl enabled watch the entry script and imported
+modules under the game's scripts root. Web development builds mirror
+saved files into the virtual file system. A successful reload logs
+`fabula: hot reload applied`. A failed reload keeps the window open and
+shows the error until a reload succeeds. See the [hot reload guide](scripting.md#hot-reload).
 
 ## glTF scene pipeline
 

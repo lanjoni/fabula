@@ -46,7 +46,7 @@ guide() {
                     sub(/^#+ /, "", slug)
                     gsub(/[^[:alnum:]_ -]/, "", slug)
                     gsub(/ /, "-", slug)
-                    printf "<a id=\"%s\"></a>\n\n", slug
+                    $0 = $0 " <a id=\"" slug "\"></a>"
                 }
                 { print }
             '
