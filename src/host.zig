@@ -72,9 +72,12 @@ const SettingsHost = struct {
     rt: ?rl.RenderTexture = null,
     // Web pacing: the rAF loop runs display-paced and the harness skips
     // frames until the cap period elapses (browser-rate-independent;
-    // emscripten loop-driver changes freeze or throttle the page).
+    // emscripten loop-driver changes freeze or throttle the page). The
+    // accumulator banks the rAF-phase remainder so the run cadence stays
+    // pinned to the cap instead of drifting low on off-rate displays.
     web_cap: i32 = 0,
-    web_last_run: ?f64 = null,
+    web_last: ?f64 = null,
+    web_bank: f64 = 0,
 
     fn setResolution(ctx: *anyopaque, w: u32, h: u32) ?[2]u32 {
         const self: *SettingsHost = @ptrCast(@alignCast(ctx));
@@ -715,13 +718,19 @@ fn frameOnce(h: *Harness) void {
         const now = rl.GetTime() * 1000.0;
         if (h.sctl.web_cap > 0) {
             const period = 1000.0 / @as(f64, @floatFromInt(h.sctl.web_cap));
-            if (h.sctl.web_last_run) |last| {
-                if (now - last < period - 0.5) return;
-                dt = @min((now - last) / 1000.0, 0.25);
+            if (h.sctl.web_last) |last| {
+                h.sctl.web_bank += @max(0.0, now - last);
             }
-            h.sctl.web_last_run = now;
+            h.sctl.web_last = now;
+            if (h.sctl.web_bank < period) return; // skip this rAF frame
+            // Run: dt spans the real gap since the last run frame.
+            dt = @min(h.sctl.web_bank / 1000.0, 0.25);
+            h.sctl.web_bank = @max(0.0, h.sctl.web_bank - period);
+            // Keep the bank bounded when rAF stalls (hidden tab).
+            h.sctl.web_bank = @min(h.sctl.web_bank, 2 * period);
         } else {
-            h.sctl.web_last_run = null;
+            h.sctl.web_last = null;
+            h.sctl.web_bank = 0;
         }
     }
     // Camera pose publish: the mode state owns it (orbit/follow/
