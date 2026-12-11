@@ -17,12 +17,12 @@ const render_assets = eng.render_assets;
 const render_batch = eng.render_batch;
 
 extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
-// Web main loop: one frame per rAF callback (never returns), so the
+// Web main loop: frames run from rAF callbacks, so the
 // harness does not pay WindowShouldClose's emscripten_sleep or ASYNCIFY
 // stack rewinds per frame.
 const is_web = @import("builtin").cpu.arch.isWasm();
-extern fn emscripten_set_main_loop(cb: *const fn () callconv(.c) void, fps: c_int, simulate_infinite_loop: c_int) void;
-extern fn emscripten_cancel_main_loop() void;
+extern fn emscripten_request_animation_frame_loop(cb: *const fn (f64, *Harness) callconv(.c) bool, ctx: *Harness) void;
+extern fn emscripten_exit_with_live_runtime() noreturn;
 // raylib holds the 2D batch until EndDrawing flushes; the FABULA_SHOT
 // gate needs the pixels on screen already.
 extern fn rlDrawRenderBatchActive() void;
@@ -33,9 +33,6 @@ extern fn rlPushMatrix() void;
 extern fn rlPopMatrix() void;
 extern fn rlMultMatrixf(matf: *const f32) void;
 
-// Web frame pacing knobs (same driver as the rAF main loop):
-// sub-display FPS caps re-register the loop with an emulated rate; the
-// frame path itself stays one callback per frame (no asyncify).
 pub const Opts = struct {
     title: [:0]const u8,
     // Game script root: the game decides where its scripts live. Imports
@@ -70,26 +67,13 @@ pub const Opts = struct {
 // align with the blit (the height is adjusted, the width is the request).
 const SettingsHost = struct {
     rt: ?rl.RenderTexture = null,
-    // Web pacing: the rAF loop runs display-paced and the harness skips
-    // frames until the cap period elapses (browser-rate-independent;
-    // emscripten loop-driver changes freeze or throttle the page). The
-    // accumulator banks the rAF-phase remainder so the run cadence stays
-    // pinned to the cap instead of drifting low on off-rate displays.
     web_cap: i32 = 0,
-    web_last: ?f64 = null,
+    web_last_tick: ?f64 = null,
+    web_last_frame: f64 = 0,
     web_bank: f64 = 0,
-    // Run-count rolling window: the label/stats number for paced web
-    // runs (raylib's instantaneous GetFPS flickers under 3-2-3 rAF
-    // cadences; the rolling window reads the honest achieved rate).
     web_run_count: u32 = 0,
     web_window_start: f64 = 0,
     web_fps: i32 = 0,
-    // Display (rAF callback) rate, measured per second: a cap at or
-    // above it degrades into display-paced real-time runs (the
-    // uncapped loop's behavior) instead of constant-period dt.
-    web_tick_count: u32 = 0,
-    web_tick_start: f64 = 0,
-    web_display_fps: i32 = 0,
 
     fn setResolution(ctx: *anyopaque, w: u32, h: u32) ?[2]u32 {
         const self: *SettingsHost = @ptrCast(@alignCast(ctx));
@@ -112,10 +96,41 @@ const SettingsHost = struct {
     fn setFpsCap(ctx: *anyopaque, fps: i32) void {
         const self: *SettingsHost = @ptrCast(@alignCast(ctx));
         if (is_web) {
+            if (self.web_cap != fps) self.web_bank = 0;
             self.web_cap = fps;
         } else {
             rl.SetTargetFPS(fps);
         }
+    }
+
+    fn webFrameDelta(self: *SettingsHost, now: f64) ?f64 {
+        const previous_tick = self.web_last_tick;
+        self.web_last_tick = now;
+        const last_tick = previous_tick orelse {
+            self.web_last_frame = now;
+            self.web_window_start = now;
+            return 0;
+        };
+        if (self.web_cap > 0) {
+            const period = 1.0 / @as(f64, @floatFromInt(self.web_cap));
+            self.web_bank += now - last_tick;
+            // Browser timestamp rounding can put a refresh just before the cap boundary.
+            if (self.web_bank < period - 0.0005) return null;
+            // Keep the phase across refreshes and bound carry-over after a stall.
+            self.web_bank = @min(self.web_bank - period, period);
+        }
+
+        self.web_run_count += 1;
+        const window = now - self.web_window_start;
+        if (window >= 1.0) {
+            self.web_fps = @intFromFloat(@round(@as(f64, @floatFromInt(self.web_run_count)) / window));
+            self.web_run_count = 0;
+            self.web_window_start = now;
+        }
+
+        const dt = now - self.web_last_frame;
+        self.web_last_frame = now;
+        return @min(dt, 0.25);
     }
 };
 
@@ -647,21 +662,15 @@ pub const Harness = struct {
     axes: [16]f32 = .{0} ** 16,
 };
 
-// On web the rAF callback runs with the harness on the heap forever.
-var h_ptr: ?*Harness = null;
-
-fn webFrame() callconv(.c) void {
-    const h = h_ptr.?;
-    frameOnce(h);
-    if (h.e.shouldQuit()) {
-        emscripten_cancel_main_loop();
-        h_ptr = null;
-        shutdown(h.e, h.store, h.lit, h, h.sctl);
-    }
+fn webFrame(timestamp_ms: f64, h: *Harness) callconv(.c) bool {
+    frameOnce(h, timestamp_ms / 1000.0);
+    if (!h.e.shouldQuit()) return true;
+    shutdown(h.e, h.store, h.lit, h, h.sctl);
+    return false;
 }
 
 // One frame: device feed -> engine loop -> shadow pass -> present.
-fn frameOnce(h: *Harness) void {
+fn frameOnce(h: *Harness, web_now: f64) void {
     const e = &h.e;
     const opts = h.opts;
     const lit = h.lit;
@@ -722,64 +731,8 @@ fn frameOnce(h: *Harness) void {
         @floatFromInt(rl.GetScreenHeight()),
     };
 
-    // Web fps cap: skip rAF frames until the period elapses; the dt of
-    // a run frame spans the whole gap (pacing stays honest at caps
-    // below the display rate; caps above it are display-paced).
-    var dt: f64 = if (rl.IsWindowHidden()) 0 else @floatCast(rl.GetFrameTime());
-    if (is_web) {
-        const now = rl.GetTime() * 1000.0;
-        // Display-rate measure runs on every callback, skipped or not.
-        h.sctl.web_tick_count += 1;
-        if (now - h.sctl.web_tick_start >= 1000.0) {
-            h.sctl.web_display_fps = @intCast(h.sctl.web_tick_count);
-            h.sctl.web_tick_count = 0;
-            h.sctl.web_tick_start = now;
-        }
-        if (h.sctl.web_cap > 0) {
-            const period = 1000.0 / @as(f64, @floatFromInt(h.sctl.web_cap));
-            if (h.sctl.web_last) |last| {
-                h.sctl.web_bank += @max(0.0, now - last);
-            }
-            h.sctl.web_last = now;
-            // Cap at or above the display rate: display-paced real time
-            // (the uncapped loop's behavior, no time distortion).
-            if (h.sctl.web_display_fps > 0 and
-                h.sctl.web_cap >= h.sctl.web_display_fps)
-            {
-                if (h.sctl.web_last) |last| {
-                    dt = @min((now - last) / 1000.0, 0.25);
-                }
-                h.sctl.web_last = now;
-                h.sctl.web_run_count += 1;
-                if (now - h.sctl.web_window_start >= 1000.0) {
-                    h.sctl.web_fps = @intCast(h.sctl.web_run_count);
-                    h.sctl.web_run_count = 0;
-                    h.sctl.web_window_start = now;
-                }
-            }
-            if (h.sctl.web_bank < period) return; // skip this rAF frame
-            // Constant dt while pacing healthy: run frames advance game
-            // time by the cap period, so motion steps uniformly across
-            // the 3-2-3 rAF cadence (60 runs still cover exactly one
-            // second). A starved machine (gap well past the period)
-            // falls back to the real gap: slower fps, no slow motion.
-            const gap_s = @min(h.sctl.web_bank / 1000.0, 0.25);
-            const period_s = period / 1000.0;
-            dt = if (gap_s > period_s * 1.5) gap_s else period_s;
-            h.sctl.web_bank = @max(0.0, h.sctl.web_bank - period);
-            // Keep the bank bounded when rAF stalls (hidden tab).
-            h.sctl.web_bank = @min(h.sctl.web_bank, 2 * period);
-            h.sctl.web_run_count += 1;
-            if (now - h.sctl.web_window_start >= 1000.0) {
-                h.sctl.web_fps = @intCast(h.sctl.web_run_count);
-                h.sctl.web_run_count = 0;
-                h.sctl.web_window_start = now;
-            }
-        } else {
-            h.sctl.web_last = null;
-            h.sctl.web_bank = 0;
-        }
-    }
+    const elapsed = if (is_web) h.sctl.webFrameDelta(web_now) orelse return else @as(f64, rl.GetFrameTime());
+    const dt = if (rl.IsWindowHidden()) 0 else elapsed;
     // Camera pose publish: the mode state owns it (orbit/follow/
     // first-person); follow damp needs the frame dt.
     e.cam.tick(@floatCast(dt));
@@ -1023,8 +976,6 @@ fn frameOnce(h: *Harness) void {
         }
     }
 
-    // The label/stats number on web comes from the rolling run-count
-    // window (see the accumulator above).
     const measured_fps: i32 = if (is_web and h.sctl.web_fps > 0) h.sctl.web_fps else @intCast(@max(0, rl.GetFPS()));
     if (opts.show_fps or fpsDebugEnabled()) {
         var fps_buf: [16]u8 = undefined;
@@ -1077,11 +1028,7 @@ pub fn run(opts: Opts) !void {
     var owned_sctl: ?*SettingsHost = null;
     defer shutdown(e, owned_store, owned_shader, owned_harness, owned_sctl);
     if (!rl.IsWindowReady()) return error.WindowInitFailed;
-    // Web runs display-paced (rAF): raylib's EndDrawing wait fights the
-    // skip accumulator, so the pacing is engine-side only there.
-    // Web runs display-paced (rAF) with the default cap applied by the
-    // skip accumulator once the harness hooks exist (below); native
-    // paces through raylib.
+    // Web uses the rAF loop for pacing, so disable raylib's frame delay.
     const boot_cap = targetFps();
     if (is_web) {
         rl.SetTargetFPS(0);
@@ -1148,16 +1095,12 @@ pub fn run(opts: Opts) !void {
     lit_shader.setShadow(lit, h.shadow_locs, ident_mat, 0.0, !h.shadow_on);
 
     if (is_web) {
-        // One frame per rAF callback, never returning: WindowShouldClose's
-        // emscripten_sleep and the ASYNCIFY stack rewind are not paid per
-        // frame; this shape keeps the Jolt hot loops at speed on wasm.
-        h_ptr = h;
-        emscripten_set_main_loop(&webFrame, 0, 1);
-        return;
+        emscripten_request_animation_frame_loop(&webFrame, h);
+        emscripten_exit_with_live_runtime();
     }
 
     while (!rl.WindowShouldClose() and !e.shouldQuit()) {
-        frameOnce(h);
+        frameOnce(h, 0);
         if (h.shot) |s| {
             if (h.frames >= s.frames) {
                 rlDrawRenderBatchActive();

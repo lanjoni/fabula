@@ -3002,3 +3002,20 @@ Agents read this first; the latest entry is the current truth.
   (silently empty list), the -M module key must match the --dep import
   name (zphysics_options), and the options files must exist before
   webb_zig_obj (archives write them first now).
+
+- 2026-12-10 — Fixed the WASM speedup at high FPS caps. The pacing
+  accumulator decides when to run a frame. Scripts and physics advance
+  by the time since the last frame that ran, capped at 250 ms after a
+  stall. The web FPS readout counts each frame once over elapsed time.
+  In Chromium with simulated 60, 144, and 240 Hz callbacks, a 240 FPS
+  cap produced one second of game time per second at each rate.
+  Robot Arena accepted live cap changes and movement in Chromium.
+  The native 240 FPS smoke test and `scripts/check` passed.
+
+- 2026-12-10 — Fixed uneven WASM frame spacing after an FPS cap change.
+  The host paces frames from the browser's rAF timestamp. A delayed
+  callback no longer shifts the pacing schedule. Chromium tests with
+  simulated 60, 120, and 240 Hz refreshes kept the same cadence after
+  switching from 60 to 30, 120, or 240 FPS and back. Game time still
+  matched elapsed time. Robot Arena's settings round trip, the native
+  smoke test, and `scripts/check` passed.
