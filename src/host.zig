@@ -1020,8 +1020,15 @@ pub fn run(opts: Opts) !void {
     if (!rl.IsWindowReady()) return error.WindowInitFailed;
     // Web runs display-paced (rAF): raylib's EndDrawing wait fights the
     // skip accumulator, so the pacing is engine-side only there.
-    const boot_cap: i32 = if (is_web) 0 else targetFps();
-    rl.SetTargetFPS(boot_cap);
+    // Web runs display-paced (rAF) with the default cap applied by the
+    // skip accumulator once the harness hooks exist (below); native
+    // paces through raylib.
+    const boot_cap = targetFps();
+    if (is_web) {
+        rl.SetTargetFPS(0);
+    } else {
+        rl.SetTargetFPS(boot_cap);
+    }
     e.settings.setFpsCap(boot_cap); // hook not installed yet: records only
     e.settings.setViewport(@intCast(rl.GetScreenWidth()), @intCast(rl.GetScreenHeight()));
 
@@ -1033,6 +1040,10 @@ pub fn run(opts: Opts) !void {
         .setResolution = SettingsHost.setResolution,
         .setFpsCap = SettingsHost.setFpsCap,
     });
+    // The engine recorded the boot cap earlier; with the hook live,
+    // re-state it so the web skip accumulator engages at boot (same
+    // default as the native binary).
+    e.settings.setFpsCap(boot_cap);
 
     const lit = lit_shader.load();
     if (lit.id == 0) return error.ShaderLoadFailed;
