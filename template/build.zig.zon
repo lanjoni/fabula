@@ -5,8 +5,8 @@
     .minimum_zig_version = "0.16.0",
     .dependencies = .{
         .fabula = .{
-            .url = "git+https://github.com/rafaeldelboni/fabula.git#bae4e5d656bbaa5220ea30c1d3dfa82cf4a19249",
-            .hash = "fabula-0.0.1-p4fVTRNM6AHtDq05vBQpFEirgQDe7sVu-SZjoJB99qET",
+            .url = "git+https://github.com/rafaeldelboni/fabula.git#587096e4a840197a45b8720bc27da082ccc2f110",
+            .hash = "fabula-0.0.1-p4fVTeNR6AEfn-KNHbnuMKB6OuMI3QPUBSFf-iRU2UBj",
         },
     },
     .paths = .{

@@ -32,3 +32,6 @@ Use `-Dnetrepl=false` to disable hot reload and the native REPL.
 zig build -Doptimize=ReleaseSafe -Dnetrepl=false
 zig build -Dnetrepl=false wasm
 ```
+
+Web builds default to `ReleaseSafe`. Use
+`zig build -Doptimize=ReleaseSmall -Dnetrepl=false wasm` for a smaller bundle.

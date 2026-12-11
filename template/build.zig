@@ -25,6 +25,10 @@ fn resolveTarget(b: *std.Build) std.Build.ResolvedTarget {
 pub fn build(b: *std.Build) void {
     const target = resolveTarget(b);
     const optimize = b.standardOptimizeOption(.{});
+    const wasm_optimize = if (optimize == .Debug and !b.user_input_options.contains("optimize"))
+        .ReleaseSafe
+    else
+        optimize;
 
     // The netrepl server (+ the native hot-reload watcher) is dev
     // tooling: releases build with -Dnetrepl=false and compile zero
@@ -68,7 +72,7 @@ pub fn build(b: *std.Build) void {
     const wasm_step = b.step("wasm", "Build the wasm bundle (game + contracts)");
     const wasm_cmd = b.addSystemCommand(&.{"bash"});
     wasm_cmd.addFileArg(fabula.path("scripts/wasm-build"));
-    wasm_cmd.addArgs(&.{ "--name", "my-game" });
+    wasm_cmd.addArgs(&.{ "--name", "my-game", "--optimize", @tagName(wasm_optimize) });
     // Remove unused features here to reduce the WASM bundle size.
     wasm_cmd.addArgs(&.{ "--features", "phys,nav" });
     if (!netrepl) {

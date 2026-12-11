@@ -3040,3 +3040,10 @@ Agents read this first; the latest entry is the current truth.
   compiling Zig with ReleaseSmall instead of ReleaseSafe reduced the
   raw WASM from 3,100,242 to 2,884,009 bytes. The builder continues to
   use ReleaseSafe. The native smoke test and `scripts/check` passed.
+
+- 2026-12-10 — The starter forwards Zig's optimization mode to the
+  WASM builder. Web builds still default to ReleaseSafe. With the
+  pinned engine dependency, the default and explicit ReleaseSmall
+  builds produced 3,100,242 and 2,884,009 bytes of WASM respectively.
+  Both ran in Chromium. The native smoke test and `scripts/check`
+  passed.
