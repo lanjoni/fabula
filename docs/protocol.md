@@ -187,7 +187,6 @@ steps characters — scripts only set velocities:
     asset (0 when none); `(fbl.render/anim-frame! handle anim frame)`
     — apply a pose per frame; `frame` is a script-owned counting value
     that the host wraps modulo the animation's keyframe count.
-    Pending maintainer review.
   - `(fbl.render/gen-mesh! spec color?)` -> mesh handle — a primitive
     mesh from a spec map (`{:kind :cube :size [w h d]}`, `{:kind
     :plane :size [w len res-x res-z]}`, `{:kind :sphere :size [radius
@@ -198,7 +197,6 @@ steps characters — scripts only set velocities:
     The optional `color` is the material albedo tint, floats
     0-1 (default white). The handle is the same type load-gltf
     returns: attachable to `:mesh` entities, lit, shadow-casting.
-    Pending maintainer review.
   - `(fbl.render/bake! instances)` -> mesh handle — static geometry
     batching over mesh handles: `instances` is an array/tuple of
     `{:mesh handle :node index :pos [x y z]}`. Optional `:node`
@@ -208,10 +206,10 @@ steps characters — scripts only set velocities:
     at the u16 index space). Sources stay pinned (refcounted) until
     the baked handle releases. Static-only by design: the bake is an
     import-time data transform, not per-frame, and baked handles are
-    not bake sources. Pending maintainer review.
+    not bake sources.
   - `(fbl.render/mesh-bounds handle)` -> `{:min [x y z] :max [x y z]}`
     or nil — scene-space bounds (read-only; instance layouts,
-    camera framing). Pending maintainer review.
+    camera framing).
   - GPU resources free when the last entity referencing the mesh is
     destroyed (engine-side refcount; shutdown releases stragglers) —
     the implementable reading of the origin-teardown guarantee for
@@ -231,14 +229,13 @@ steps characters — scripts only set velocities:
   (aspect-fit; the height is adjusted to keep the viewport aspect, so
   picking and overlay space stay aligned). `fbl.input`, `fbl.draw`, and
   `fbl.camera` stay viewport pixels. Default: the viewport itself
-  (direct rendering, zero cost). Pending maintainer review.
+  (direct rendering, zero cost).
 - `(fbl.render/set-fps-cap! n)` sets the target frame rate. Use `0` to
   remove the engine cap. Native builds use raylib's frame delay. Web
   builds pace frames using `requestAnimationFrame` timestamps.
-  Pending maintainer review.
 - `(fbl.render/settings)` -> `{:viewport [w h] :resolution [w h] :fps-cap n}`
   — read-only snapshot fed by the host (window size, render resolution,
-  FPS cap). Pending maintainer review.
+  FPS cap).
 
 ## fbl.camera/ — cameras
 
@@ -306,7 +303,7 @@ from `:update`/`:create` freely). Colors are `[r g b]` 0–255 tuples or
   register! rebinds the new closures). The main script must install
   its game update hook again after reload. Entities come back through
   the re-created scenes. Top-level defs from other sources, dynamic
-  bindings, and engine state survive. Pending maintainer review.
+  bindings, and engine state survive.
 - The mtime watch (native: netrepl-enabled builds only; web dev
   bundles: the shell poller mirrors saved scripts into the virtual
   FS so the same watch fires — the reload! cfun stays everywhere)
