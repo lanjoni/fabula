@@ -1,18 +1,18 @@
-# Fabula — Architecture
+# Fabula architecture
 
-Fabula is a 3D game engine written in Zig with a Janet scripting layer.
-The engine is built by an AI agent in small supervised sessions; the human
-writes games on top of it and lives in the Janet REPL.
+Fabula is a 3D game engine written in Zig. Game code runs in Janet, so
+developers can edit scripts and evaluate code against a running game.
+See the [scripting guide](scripting.md) for that workflow.
 
 ## Stack
 
 | Layer | Choice | Notes |
 |---|---|---|
 | Language | Zig 0.16.0 | pinned; see `tools/install.sh` |
-| Renderer | raylib 6.2 | OpenGL 3.3 native, WebGL2 web via Emscripten 7; see "Renderer decision" |
+| Renderer | raylib 6.2 | OpenGL 3.3 native, WebGL2 via Emscripten 7 |
 | Physics | Jolt 5.3.1 via vendored `zjolt` (zig-gamedev/zphysics + JoltPhysicsC) | single-threaded config; SharedArrayBuffer policy deferred |
 | Pathfinding | Recast/Detour via vendored `zrecast` v0.1.1 | upstream is stable, low drift risk |
-| Scripting | Janet (amalgamated build, vendored) | netrepl server inside the engine |
+| Scripting | Janet (vendored single-file build) | Native development builds include a network REPL |
 
 ## Principles
 
@@ -35,16 +35,12 @@ writes games on top of it and lives in the Janet REPL.
 6. **No filesystem assumptions.** Assets load through an asset-manager
    abstraction from day one so the wasm virtual-FS build stays trivial.
 
-## Renderer decision (Phase 0 gate, closed)
+## Renderer
 
-The first renderer spike rendered a triangle natively, but it had no
-compile path for web, and wasm is a first-class target — so the
-pre-authorized pivot fired: the renderer is **raylib 6.2 + Emscripten**
-(OpenGL 3.3 native; WebGL2 in the browser). Both gates passed: a native
-triangle (raylib/GLFW/X11) and the same app running in a browser tab
-(raylib PLATFORM_WEB, asm.js-free wasm). Spike details are recorded in
-docs/journal.md. Game code must stay behind the engine's renderer seam
-so a future renderer swap stays contained.
+Fabula uses **raylib 6.2** for OpenGL 3.3 on Linux and links it with
+**Emscripten** for WebGL2 in the browser. Janet game code uses the Fabula
+rendering API, which keeps raylib calls inside the engine. The
+[triangle example](../examples/triangle/) verifies both targets.
 
 ## Platforms
 
@@ -54,21 +50,17 @@ so a future renderer swap stays contained.
   SharedArrayBuffer/threads ever adopted. Web renderer is WebGL2
   (Emscripten), no WebGPU dependency.
 - Native (dev loop): builds and runs on Linux today. The roadmap
-  carries the platform guarantees: mac next, then windows (see
-  roadmap.md Later). The pinned toolchain bootstrap grows a platform
-  branch when the first of those lands.
-- Web frame path and bundle contracts are not per-example knowledge:
-  the harness (src/host.zig) owns the rAF main loop, and `scripts/wasm`
-  enforces the bundle contracts (asyncify, jolt/recast-free script-only
-  bundles, binary budget) via `scripts/web-guard` at the end of every
-  build. New game bundles are no-asyncify by default (the frame path
-  must not cross a JS boundary); opting into ASYNCIFY is an edit to the
-  contract list in scripts/web-guard, not a build flag flip.
+  lists macOS as the next target and Windows as a possible later target.
+- The shared host in `src/host.zig` runs the browser loop with
+  `requestAnimationFrame`. The [example builder](../scripts/wasm-compile-examples)
+  and [game builder](../scripts/wasm-build) both run `scripts/web-guard`
+  to check bundle size, expected physics and navigation libraries, and
+  Asyncify settings.
 
-## Distribution (landed, Phase 6)
+## Distribution
 
-Fabula ships as a lib + boilerplate template for downstream game repos.
-Landed shape:
+Fabula ships as a Zig library and provides a starter template for games.
+See the [template guide](../template/README.md) for build commands.
 
 - **Engine lib**: the repo is the `build.zig.zon` dependency. Its build
   publishes the engine and host modules under fixed names
@@ -112,18 +104,33 @@ path dependency turned into `../fabula` runs the native build green
 and boots its starter scene, and `zig build wasm` produces the bundle
 under the contracts.
 
+## Publishing
+
+GitHub Actions checks pull requests and attaches a site preview artifact.
+A push of a `v*` tag builds the WASM examples, renders the guides with
+Stabilis, and deploys the site.
+In GitHub Settings → Pages, set the source to **GitHub Actions**.
+If the `github-pages` environment restricts deployments, allow tags
+matching `v*` there.
+
+Add or edit examples in `scripts/web-bundles`. The compiler, bundle
+checks, and site index read that catalog. Regenerate the GitHub guide
+with `scripts/example-index readme > examples/README.md`.
+
+To preview the release site, run `scripts/wasm-compile-examples --release`,
+then run `scripts/build-pages` with Stabilis 0.1.19 on `PATH` or set
+`STABILIS` to its executable. Serve the result from `zig-out/pages`.
+
 ## Binary budget (CI-enforced)
 
 Wasm release build stays under an agreed ceiling (start at ~20 MB).
 Regressions fail CI. Bloat risk is engine code plus vendored C (Janet,
 JoltC, Recast); raylib contributes a known, trimmable core. Tracked here.
 
-## Rendering performance policy (adopted from feles-tales post-mortem)
+## Rendering performance
 
-feles-tales lost framerate to draw call explosion, shadow-casting point
-lights, and PBR under many lights — measured fingerprints: pixel ratio
-halved (`pixel-ratio * 0.5`) and 192px shadow maps. Fabula hard-codes the
-lessons so Phase 1 builds them in:
+In Feles Tales, high draw counts and many lights reduced the frame rate.
+Fabula uses the following defaults and tools to manage those costs.
 
 - **Static geometry batching.** Level imports (Blender GLB and other
   glTF exporters) merge meshes into one per material/atlas before
@@ -134,8 +141,8 @@ lessons so Phase 1 builds them in:
   a script explicitly flags them. The default budget warns when a scene
   uses more than four point and spot lights.
 - **Instancing** for repeated objects (enemies, pickups, props).
-- **Live stats.** `render/stats` returns fps, draw calls, triangles,
-  GPU-visible mesh count — inspectable from the netrepl while tuning.
+- **Live stats.** `fbl.render/stats` returns FPS, draw calls, triangles,
+  and the GPU-visible mesh count. Inspect them in the netrepl while tuning.
 
 These rules are **floors, not ceilings**. Batching is an import-time data
 transform with zero runtime cost; the light budget is a default with
@@ -175,11 +182,10 @@ tested. On web, some systems start async; the graph handles that.
 
 ## Entity lifecycle and teardown
 
-Every entity is spawned with an **origin** (e.g. `:level-1`, `:player`,
-`:editor`). Bulk cleanup is `ent/remove-by-origin` — this is what makes
-level changes safe: loading a new level removes everything from the old
-one. Destroying renderable entities also frees GPU resources (meshes,
-materials) explicitly, never relying on the GC.
+Every entity is spawned with an **origin** such as `:level-1`, `:player`,
+or `:editor`. Use `fbl.ent/remove-by-origin!` to remove the old level's
+entities when loading a new one. Destroying renderable entities frees
+their GPU resources through explicit teardown.
 
 - Janet is compiled into the binary (amalgamated `janet.c`).
 - The engine boots a Janet environment with the protocol cfuns registered.
@@ -191,9 +197,10 @@ materials) explicitly, never relying on the GC.
   defaults to that). Live evaluation against a running game is a core
   feature of the dev loop.
 - `os/` and `net/` modules are stubbed or disabled on the wasm target.
-- On wasm, Zig code is compiled to objects (`wasm32-freestanding` via the
-  pinned zig) and linked by emcc; the web entry point is exported as
-  `__main_argc_argv` (see `src/triangle/main.zig`, `scripts/wasm`).
+- For WASM, the pinned Zig compiler builds `wasm32-freestanding` objects,
+  and Emscripten links them. The web entry point is `__main_argc_argv`.
+  See the [example entry point](../examples/triangle/main.zig) and
+  [shared web build](../scripts/web-build).
 
 ## Inputs
 
@@ -203,14 +210,16 @@ actions only (`pressed?`, `just-pressed?`). Gamepad is optional; the
 config validator rejects half-configured gamepad mappings. Raw key/state
 access exists for the editor and debugging only.
 
-## Repository layout (planned)
+## Repository layout
 
 ```
 fabula/
 ├── build.zig / build.zig.zon
 ├── src/            engine (Zig)
 ├── vendor/         janet.c, recastnavigation, zjolt shim, etc.
-├── scripts/        Janet game scripts (the actual games)
-├── assets/
-└── docs/           this folder
+├── examples/       example games and demos
+├── scripts/        build tools and Janet libraries
+├── template/       starter for new games
+├── assets/         shared example and test assets
+└── docs/           guides, API reference, and development notes
 ```

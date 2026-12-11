@@ -1,7 +1,7 @@
 name: PR
 
 on:
-  push:
+  pull_request:
 
   workflow_dispatch:
 
@@ -24,6 +24,8 @@ jobs:
       - run: tools/install.sh zig
 
       - run: tools/zig/zig fmt build.zig src/ --check
+
+      - run: diff -u examples/README.md <(scripts/example-index readme)
 
   test:
     runs-on: ubuntu-latest
@@ -134,7 +136,7 @@ jobs:
           path: zig-out/web/tmp
           key: wasm-cc-${{ hashFiles('scripts/wasm-compile-examples', 'scripts/web-build', 'vendor/**/*.c', 'vendor/**/*.cpp', 'vendor/**/*.h') }}
 
-      - run: ./scripts/wasm-compile-examples
+      - run: ./scripts/wasm-compile-examples --release
 
       # Binary budget floor from docs/architecture.md (ci-enforced).
       - name: Check wasm binary budget
@@ -146,8 +148,13 @@ jobs:
             test "$size" -lt 20971520
           done
 
-      - name: Upload web bundles
+      - name: Generate Pages preview
+        run: |
+          STABILIS=$(scripts/install-stabilis "$RUNNER_TEMP")
+          STABILIS="$STABILIS" scripts/build-pages
+
+      - name: Upload Pages preview
         uses: actions/upload-artifact@v7
         with:
-          name: web-bundles
-          path: zig-out/web/
+          name: pages-preview
+          path: zig-out/pages

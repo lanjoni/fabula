@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -e
+cd "$(dirname "$0")/.."
+
+bundles=${WEBB_OUT:-zig-out/web}
+output=zig-out/pages
+repo=https://github.com/rafaeldelboni/fabula
+revision=${GITHUB_SHA:-main}
+names=$(scripts/example-index names)
+files=()
+for name in $names; do
+    for extension in html js wasm; do
+        file="$bundles/fabula-$name.$extension"
+        if [ ! -s "$file" ]; then
+            echo "Missing $file. Run scripts/wasm-compile-examples --release first." >&2
+            exit 1
+        fi
+        files+=("$file")
+    done
+    data="$bundles/fabula-$name.data"
+    if [ -f "$data" ]; then files+=("$data"); fi
+    if grep -q FABULA_HOTRELOAD_FILES "$bundles/fabula-$name.js"; then
+        echo "$name has hot reload enabled. Build the examples with --release." >&2
+        exit 1
+    fi
+done
+
+stage=$(mktemp -d)
+trap 'rm -rf -- "$stage"' EXIT
+cp -R site/. "$stage/"
+mkdir "$stage/content"
+
+guide() {
+    local name=$1 title=$2
+    {
+        printf -- '---\ntitle: %s\nslug: %s\n---\n\n' "$title" "$name"
+        sed -E -e '1d' \
+            -e "s@\]\(\.\./([^)]*/)\)@]($repo/tree/$revision/\1)@g" \
+            -e "s@\]\(\.\./([^)]*)\)@]($repo/blob/$revision/\1)@g" \
+            -e 's@\]\((architecture|protocol|scripting)\.md(#[^)]*)?\)@](../\1/\2)@g' \
+            "docs/$name.md" |
+            awk '
+                /^```/ { fenced = !fenced }
+                !fenced && /^##+ / {
+                    slug = tolower($0)
+                    sub(/^#+ /, "", slug)
+                    gsub(/[^[:alnum:]_ -]/, "", slug)
+                    gsub(/ /, "-", slug)
+                    $0 = $0 " <a id=\"" slug "\"></a>"
+                }
+                { print }
+            '
+    } > "$stage/content/$name.md"
+    printf -- '- [%s](%s/)\n' "$title" "$name"
+}
+
+{
+    printf -- '---\ntitle: Fabula\n---\n\n'
+    sed -n '3,/^$/p' README.md
+    printf '## Examples\n\n'
+    scripts/example-index pages
+    printf '\n## Documentation\n\n'
+    guide scripting "Scripting guide"
+    guide protocol "Janet API reference"
+    guide architecture "Architecture guide"
+} > "$stage/content/_index.md"
+
+"${STABILIS:-stabilis}" build -S "$stage" -d "$output" -c -u "${PAGES_URL:-http://localhost:8000}"
+mkdir "$output/examples"
+cp "${files[@]}" "$output/examples/"

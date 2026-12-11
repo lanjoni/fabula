@@ -1,4 +1,18 @@
-WEB_ASYNC="triangle gltf-view hello-main input-demo"
-WEB_NO_ASYNC="batch-view shadow-boxes shadowmap physics-shapes nav-agents nav-physics robot-arena feles-level"
-WEB_SCRIPT_ONLY="hello-main input-demo gltf-view shadow-boxes shadowmap batch-view"
-WEB_BUNDLES="$WEB_ASYNC $WEB_NO_ASYNC"
+# name, title, description, Asyncify, build profile, extra emcc arguments
+example triangle "Triangle" "A raylib triangle using OpenGL 3.3 on Linux and WebGL2 on the web" 1 triangle
+example hello-main "Hello Main" "Starting Janet, calling the engine through the fbl modules, and handling script errors" 1 script
+example input-demo "Input Demo" "Action-based input with WASD to move and click to fire" 1 script
+example gltf-view "glTF Viewer" "Loading and framing a glTF scene with lighting and shadows" 1 script \
+    --preload-file assets/test/gltf/waterfallGuide18.gltf@/waterfallGuide18.gltf -sSTACK_SIZE=8388608
+example batch-view "Batch Viewer" "Static geometry batching reduces 528 objects to two draw calls per frame" 0 script \
+    --preload-file assets/test/gltf/waterfallGuide18.gltf@/waterfallGuide18.gltf -sSTACK_SIZE=8388608
+example shadowmap "Shadowmap" "Directional shadows with a moving light and an animated robot" 0 script \
+    --preload-file assets/examples/robot.glb@/robot.glb -sSTACK_SIZE=8388608
+example shadow-boxes "Shadow Boxes" "A spotlight casts shadows in a room lit from Janet" 0 script -sSTACK_SIZE=8388608
+example physics-shapes "Physics Shapes" "Jolt physics with boxes, capsules, and spheres you can launch" 0 phys -sSTACK_SIZE=8388608
+example nav-agents "Navigation Agents" "Agents use a Recast navigation mesh to find paths around a wall" 0 nav -sSTACK_SIZE=8388608
+example nav-physics "Navigation and Physics" "Agents navigate a level with static colliders and pushable crates" 0 phys-nav -sSTACK_SIZE=8388608
+example robot-arena "Robot Arena" "A Janet game with combat, knockback, scoring, and a debug overlay" 0 phys-nav \
+    --preload-file assets/examples/robot.glb@/assets/examples/robot.glb -sSTACK_SIZE=8388608
+example feles-level "Feles Tales Level" "A glTF level with colliders, navigation, lights, enemies, pickups, and an exit" 0 phys-nav \
+    --preload-file examples/feles-level/assets@/examples/feles-level/assets -sSTACK_SIZE=8388608
