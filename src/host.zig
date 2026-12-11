@@ -32,6 +32,7 @@ extern fn rlEnableBackfaceCulling() void;
 extern fn rlPushMatrix() void;
 extern fn rlPopMatrix() void;
 extern fn rlMultMatrixf(matf: *const f32) void;
+extern fn rlFramebufferComplete(id: c_uint) bool;
 
 pub const Opts = struct {
     title: [:0]const u8,
@@ -79,18 +80,22 @@ const SettingsHost = struct {
         const self: *SettingsHost = @ptrCast(@alignCast(ctx));
         const vw = rl.GetScreenWidth();
         const vh = rl.GetScreenHeight();
-        var height: u32 = h;
+        const width = std.math.cast(c_int, w) orelse return null;
+        var height = std.math.cast(c_int, h) orelse return null;
         if (vw > 0 and vh > 0) {
-            height = @max(1, @as(u32, @intFromFloat(@round(
-                @as(f32, @floatFromInt(w)) * @as(f32, @floatFromInt(vh)) /
-                    @as(f32, @floatFromInt(vw)),
-            ))));
+            const adjusted = @round(@as(f64, @floatFromInt(w)) * @as(f64, @floatFromInt(vh)) /
+                @as(f64, @floatFromInt(vw)));
+            if (adjusted > std.math.maxInt(c_int)) return null;
+            height = @intFromFloat(@max(1, adjusted));
         }
-        const next = rl.LoadRenderTexture(@intCast(w), @intCast(height));
-        if (!rl.IsRenderTextureValid(next)) return null;
+        const next = rl.LoadRenderTexture(width, height);
+        if (!rl.IsRenderTextureValid(next) or !rlFramebufferComplete(next.id)) {
+            rl.UnloadRenderTexture(next);
+            return null;
+        }
         if (self.rt) |old| rl.UnloadRenderTexture(old);
         self.rt = next;
-        return .{ w, height };
+        return .{ w, @intCast(height) };
     }
 
     fn setFpsCap(ctx: *anyopaque, fps: i32) void {
@@ -714,6 +719,9 @@ fn frameOnce(h: *Harness, web_now: f64) void {
         .pointer_pos = if (rl.IsCursorOnScreen()) mouse_pos else null,
     });
 
+    const elapsed = if (is_web) h.sctl.webFrameDelta(web_now) orelse return else @as(f64, rl.GetFrameTime());
+    const dt = if (rl.IsWindowHidden()) 0 else elapsed;
+
     // Pointer deltas feed fbl.camera's orbit state when the mode is
     // orbit (scripts drive fp/follow pointers via the mode surface).
     // Wheel zoom is the same story.
@@ -731,8 +739,6 @@ fn frameOnce(h: *Harness, web_now: f64) void {
         @floatFromInt(rl.GetScreenHeight()),
     };
 
-    const elapsed = if (is_web) h.sctl.webFrameDelta(web_now) orelse return else @as(f64, rl.GetFrameTime());
-    const dt = if (rl.IsWindowHidden()) 0 else elapsed;
     // Camera pose publish: the mode state owns it (orbit/follow/
     // first-person); follow damp needs the frame dt.
     e.cam.tick(@floatCast(dt));

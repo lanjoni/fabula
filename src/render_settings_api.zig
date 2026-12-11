@@ -2,6 +2,7 @@
 // render resolution and FPS cap, applied through the host hook
 // (render_settings pattern). Input/overlay/picking stay viewport pixels;
 // only the 3D scene render target moves.
+const std = @import("std");
 const fbl = @import("fbl.zig");
 const j = @import("janet_h.zig");
 const render_settings = @import("render_settings.zig");
@@ -68,7 +69,7 @@ fn cfunSetFpsCap(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     if (j.janet_checktype(argv[0], j.JANET_NUMBER) == 0)
         fbl.panicFmt(&msg_buf, "fbl.render/set-fps-cap!: cap must be a number (0 uncaps)", .{});
     const n = j.janet_unwrap_number(argv[0]);
-    if (n < 0 or n > 1000)
+    if (!std.math.isFinite(n) or n < 0 or n > 1000)
         fbl.panicFmt(&msg_buf, "fbl.render/set-fps-cap!: cap must be in 0..1000", .{});
     const st = registered orelse j.janet_panic("render state not initialized");
     st.setFpsCap(@intFromFloat(n));

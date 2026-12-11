@@ -530,6 +530,9 @@ test "render settings cfuns read back through settings" {
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/set-resolution! :big)"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/set-fps-cap! -5)"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/set-fps-cap! 2000)"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("((fn [x] (fbl.render/set-fps-cap! (/ x x))) 0)"));
+    try std.testing.expectEqual(@as(i32, 30), hook_ctx.fps_cap);
+    try std.testing.expectEqual(@as(i32, 30), engine.settings.snapshot().fps_cap);
 }
 
 test "render cfun returns the last published frame snapshot" {
