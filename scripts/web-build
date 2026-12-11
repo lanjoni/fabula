@@ -60,6 +60,7 @@ EOF
 # linked by the caller then, see webb_jolt_archive/webb_recast_archive).
 webb_zig_obj() {
     local bundle=$1 main=$2 features=$3 phys=$4 nav=$5
+    local optimize=${6:-ReleaseSafe}
     local host_deps=(--dep engine --dep raylib_h --dep raymath --dep features)
     local engine_deps=(--dep raylib_h --dep raymath --dep features)
     local archive_args=() includes=()
@@ -85,7 +86,7 @@ webb_zig_obj() {
     if [ "$phys" = 1 ]; then
         includes+=(-I"$EMSDK/upstream/emscripten/cache/sysroot/include")
     fi
-    "$WEBB_ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
+    "$WEBB_ZIG" build-obj "-O$optimize" -target wasm32-freestanding \
         --dep host --dep engine \
         -Mroot="$main" \
         "${host_deps[@]}" \
