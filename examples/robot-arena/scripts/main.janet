@@ -13,10 +13,12 @@
 (var debug-active false)
 (var settings-active false)
 
+# Key map uses raw raylib key codes: 87/65/83/68 WASD, 32 Space,
+# 82 R, 66 B, 71 G, digits 48-52 for the settings menu.
 (fbl.input/configure!
   {:key->action {87 :forward 65 :left 83 :back 68 :right 32 :jump 82 :restart 66 :debug 71 :settings
-                 49 :res-25 50 :res-50 51 :res-75 52 :res-100
-                 48 :fps-uncap 45 :fps-down 61 :fps-up}
+                 49 :res-25 50 :res-50 51 :res-100 52 :res-200
+                 45 :fps-down 61 :fps-up}
    :button->action {0 :punch}})
 (fbl.scene/register!
   {:arena {:create (fn [] (set arena-light (arena/create! enemy/radius)))
@@ -42,3 +44,6 @@
            :update (fn [_] (debug/draw! round-state tuning))
            :destroy (fn [] (set debug-active false))}}
   {:start-only [:arena :round :hud]})
+
+
+

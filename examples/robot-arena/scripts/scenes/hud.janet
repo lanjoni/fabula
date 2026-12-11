@@ -12,7 +12,7 @@
   (let [health ((fbl.ent/data (state :player)) :health)]
     (fbl.draw/text! (string "Health  " health "/" player/max-health) 20 18 24 hud-color)
     (fbl.draw/text! (string "Score  " (state :score) "/" (length arena/spawns)) 20 49 24 hud-color)
-    (fbl.draw/text! "WASD Move   Space Jump   Mouse Aim   Left click Punch   R Restart   B Debug"
+    (fbl.draw/text! "WASD Move   Space Jump   Left click Punch   R Restart   B Debug   G Graphics"
                     20 88 17 hud-color)
     (case (state :result)
       :won (fbl.draw/text! "Arena cleared. Press R to play again." 20 122 24 [147 241 183])

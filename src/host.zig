@@ -36,10 +36,6 @@ extern fn rlMultMatrixf(matf: *const f32) void;
 // Web frame pacing knobs (same driver as the rAF main loop):
 // sub-display FPS caps re-register the loop with an emulated rate; the
 // frame path itself stays one callback per frame (no asyncify).
-extern fn emscripten_set_main_loop_timing(mode: c_int, value: c_int) c_int;
-const EM_TIMING_RAF = 0;
-const EM_TIMING_SETTIMEOUT = 1;
-
 pub const Opts = struct {
     title: [:0]const u8,
     // Game script root: the game decides where its scripts live. Imports
@@ -74,6 +70,11 @@ pub const Opts = struct {
 // align with the blit (the height is adjusted, the width is the request).
 const SettingsHost = struct {
     rt: ?rl.RenderTexture = null,
+    // Web pacing: the rAF loop runs display-paced and the harness skips
+    // frames until the cap period elapses (browser-rate-independent;
+    // emscripten loop-driver changes freeze or throttle the page).
+    web_cap: i32 = 0,
+    web_last_run: ?f64 = null,
 
     fn setResolution(ctx: *anyopaque, w: u32, h: u32) ?[2]u32 {
         const self: *SettingsHost = @ptrCast(@alignCast(ctx));
@@ -94,12 +95,9 @@ const SettingsHost = struct {
     }
 
     fn setFpsCap(ctx: *anyopaque, fps: i32) void {
-        _ = ctx;
+        const self: *SettingsHost = @ptrCast(@alignCast(ctx));
         if (is_web) {
-            // raylib's EndDrawing wait cannot pace a no-asyncify wasm
-            // frame; re-registering the loop emulates the rate without
-            // crossing a JS boundary inside the frame.
-            _ = emscripten_set_main_loop(&webFrame, fps, 0);
+            self.web_cap = fps;
         } else {
             rl.SetTargetFPS(fps);
         }
@@ -709,13 +707,23 @@ fn frameOnce(h: *Harness) void {
         @floatFromInt(rl.GetScreenHeight()),
     };
 
-    // Engine loop: game hook -> scene updates + deferred
-    // transitions -> physics fixed-timestep steps. While the window
-    // is hidden the engine policy skips stepping (architecture.md):
-    // feed dt 0, so scenes tick unchanged and the physics
-    // accumulator gains nothing. Script errors fail the frame, not
-    // the engine.
-    const dt: f64 = if (rl.IsWindowHidden()) 0 else @floatCast(rl.GetFrameTime());
+    // Web fps cap: skip rAF frames until the period elapses; the dt of
+    // a run frame spans the whole gap (pacing stays honest at caps
+    // below the display rate; caps above it are display-paced).
+    var dt: f64 = if (rl.IsWindowHidden()) 0 else @floatCast(rl.GetFrameTime());
+    if (is_web) {
+        const now = rl.GetTime() * 1000.0;
+        if (h.sctl.web_cap > 0) {
+            const period = 1000.0 / @as(f64, @floatFromInt(h.sctl.web_cap));
+            if (h.sctl.web_last_run) |last| {
+                if (now - last < period - 0.5) return;
+                dt = @min((now - last) / 1000.0, 0.25);
+            }
+            h.sctl.web_last_run = now;
+        } else {
+            h.sctl.web_last_run = null;
+        }
+    }
     // Camera pose publish: the mode state owns it (orbit/follow/
     // first-person); follow damp needs the frame dt.
     e.cam.tick(@floatCast(dt));
@@ -1010,7 +1018,9 @@ pub fn run(opts: Opts) !void {
     var owned_sctl: ?*SettingsHost = null;
     defer shutdown(e, owned_store, owned_shader, owned_harness, owned_sctl);
     if (!rl.IsWindowReady()) return error.WindowInitFailed;
-    const boot_cap = targetFps();
+    // Web runs display-paced (rAF): raylib's EndDrawing wait fights the
+    // skip accumulator, so the pacing is engine-side only there.
+    const boot_cap: i32 = if (is_web) 0 else targetFps();
     rl.SetTargetFPS(boot_cap);
     e.settings.setFpsCap(boot_cap); // hook not installed yet: records only
     e.settings.setViewport(@intCast(rl.GetScreenWidth()), @intCast(rl.GetScreenHeight()));

@@ -6,16 +6,13 @@
 (def- title-color [147 241 183])
 (def- hint-color [150 165 175])
 
-(def- res-scales [0.25 0.5 0.75 1.0])
-(def- res-names ["25%" "50%" "75%" "100%"])
-(def- fps-caps [0 30 60 120 240])
+(def- res-scales [0.25 0.5 1.0 2.0])
+(def- fps-caps [30 60 120 240])
 
-(var cap-index 2)
-
-(def- res-actions {:res-25 0 :res-50 1 :res-75 2 :res-100 3})
+(def- res-actions {:res-25 0 :res-50 1 :res-100 2 :res-200 3})
 
 (defn- cap-label [cap]
-  (if (zero? cap) "uncapped" (string cap " fps")))
+  (string cap " fps"))
 
 (defn- set-resolution-scale! [factor]
   (let [viewport ((fbl.render/settings) :viewport)
@@ -23,20 +20,26 @@
         h (max 1 (math/round (* factor (viewport 1))))]
     (fbl.render/set-resolution! [w h])))
 
-(defn- set-cap-index! [index]
-  (set cap-index (mod (+ index (length fps-caps)) (length fps-caps)))
-  (fbl.render/set-fps-cap! (fps-caps cap-index)))
+# Step relative to the engine's live cap (boot may set it via env), so
+# the +/- keys and the readback label can never drift apart.
+(defn- step-cap! [dir]
+  (let [cap ((fbl.render/settings) :fps-cap)]
+    (var index 0)
+    (var best-diff 1000000)
+    (for i 0 (length fps-caps)
+      (let [d (math/abs (- (fps-caps i) cap))]
+        (when (< d best-diff)
+          (set best-diff d)
+          (set index i))))
+    (set index (min (max (+ index dir) 0) (dec (length fps-caps))))
+    (fbl.render/set-fps-cap! (fps-caps index))))
 
 (defn input! []
   (eachp [action index] res-actions
     (when (fbl.input/just-pressed? action)
       (set-resolution-scale! (res-scales index))))
-  (when (fbl.input/just-pressed? :fps-up)
-    (set-cap-index! (+ cap-index 1)))
-  (when (fbl.input/just-pressed? :fps-down)
-    (set-cap-index! (- cap-index 1)))
-  (when (fbl.input/just-pressed? :fps-uncap)
-    (set-cap-index! 0)))
+  (when (fbl.input/just-pressed? :fps-up) (step-cap! 1))
+  (when (fbl.input/just-pressed? :fps-down) (step-cap! -1)))
 
 (defn draw!
   "Draw the settings panel (viewport pixels; the 3D frame beneath may be
@@ -45,11 +48,11 @@
   (let [rig (fbl.render/settings)
         viewport (rig :viewport)
         resolution (rig :resolution)]
-    (fbl.draw/text! "Graphics settings   G closes" 20 130 24 title-color)
+    (fbl.draw/text! "Graphics settings   G closes" 20 160 24 title-color)
     (fbl.draw/text!
       (string "Viewport " (viewport 0) "x" (viewport 1)
               "   Render " (resolution 0) "x" (resolution 1)
               "   FPS cap " (cap-label (rig :fps-cap)))
-      20 170 20 panel-color)
-    (fbl.draw/text! "1 25%   2 50%   3 75%   4 100%   -/+ FPS   0 uncapped"
-                    20 202 18 hint-color)))
+      20 200 20 panel-color)
+    (fbl.draw/text! "1 25%   2 50%   3 100%   4 200%   -/+ FPS: 30 60 120 240"
+                    20 232 18 hint-color)))
