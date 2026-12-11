@@ -1,33 +1,31 @@
 # Examples
 
-One folder per example: `main.zig` is the Zig side (one `host.run`
-call) and `scripts/` carries the Janet game. Run any of them natively
-(dev build: netrepl :9365 and hot reload):
+Each example has a `main.zig` entry point and, when it uses Janet, a
+`scripts/` directory. After [setup](../README.md#setup), run an example
+from the repository root with the pinned compiler.
 
 ```sh
-zig build run-<example-name>
+tools/zig/zig build run-<example-name>
 ```
 
-| Example | Run step | What it proves |
+| Example | Run step | What it shows |
 |---|---|---|
-| triangle | `zig build run-triangle` | The renderer gate: a raylib triangle (OpenGL 3.3 native, WebGL2 web) |
-| hello-main | `zig build run-hello-main` | The harness gate: Janet boots, `fbl.*` bridge binds, script errors eval-fail cleanly |
-| input-demo | `zig build run-input-demo` | Action-based input: WASD move, click to fire, WASD+click wired through `fbl.input` |
-| gltf-view | `zig build run-gltf-view` | glTF loading: the fixture asset auto-framed under the lit shader and shadow rig |
-| batch-view | `zig build run-batch-view` | Static geometry batching: 528 objects bake into 2 draw calls per frame |
-| shadowmap | `zig build run-shadowmap` | Directional shadow maps with a script-owned moving light and a skinned robot |
-| shadow-boxes | `zig build run-shadow-boxes` | A spot shadow caster over a dark room of boxes, script-lit via `fbl.render` |
-| physics-shapes | `zig build run-physics-shapes` | Jolt physics: spawn boxes/capsules/spheres with bodies and impulses, click to launch |
-| nav-agents | `zig build run-nav-agents` | Recast navmesh: agents find paths around a wall and wander to random goals |
-| nav-physics | `zig build run-nav-physics` | Navmesh + physics together: agents push pushable crates, statics are baked colliders |
-| robot-arena | `zig build run-robot-arena` | A complete Janet game: combat (raycast punches), knockback, score, HUD, debug overlay |
-| feles-level | `zig build run-feles-level` | A full glTF level import: colliders, navmesh, lights, enemies, pickups and an exit |
+| triangle | `run-triangle` | A raylib triangle using OpenGL 3.3 on Linux and WebGL2 on the web |
+| hello-main | `run-hello-main` | Starting Janet, calling the engine through `fbl.*`, and handling script errors |
+| input-demo | `run-input-demo` | Action-based input with WASD to move and click to fire |
+| gltf-view | `run-gltf-view` | Loading and framing a glTF scene with lighting and shadows |
+| batch-view | `run-batch-view` | Static geometry batching reduces 528 objects to two draw calls per frame |
+| shadowmap | `run-shadowmap` | Directional shadows with a moving light and an animated robot |
+| shadow-boxes | `run-shadow-boxes` | A spotlight casts shadows in a room lit from Janet |
+| physics-shapes | `run-physics-shapes` | Jolt physics with boxes, capsules, and spheres you can launch |
+| nav-agents | `run-nav-agents` | Agents use a Recast navigation mesh to find paths around a wall |
+| nav-physics | `run-nav-physics` | Agents navigate a level with static colliders and pushable crates |
+| robot-arena | `run-robot-arena` | A Janet game with combat, knockback, scoring, and a debug overlay |
+| feles-level | `run-feles-level` | A glTF level with colliders, navigation, lights, enemies, pickups, and an exit |
 
-The wasm bundles build with `scripts/wasm-compile-examples` into `zig-out/web` (serve
-with `npx http-server zig-out/web`). Each example also runs there as
-`fabula-<example-name>.html` with script hot reload (triangle is the
-pre-Janet renderer gate: no engine, no scripts).
+Run `scripts/wasm-compile-examples` to build the web examples into
+`zig-out/web`. Serve that directory with `npx http-server zig-out/web`
+and open `fabula-<example-name>.html`. The examples that use Janet
+support script hot reload.
 
-Each demo's input map sits at the top of its `scripts/main.janet`.
-Tuning knobs are `FABULA_*` runtime env vars (see
-docs/architecture.md), e.g. `FABULA_PROBE=1` pins nav-physics' scripted lane.
+Look in each example's `scripts/main.janet` for its input settings.

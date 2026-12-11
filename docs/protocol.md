@@ -1,9 +1,8 @@
 # Fabula — Janet Protocol
 
-This is the contract between the engine and everything that scripts it:
-game scripts, the editor, and the live REPL. The human maintains this
-document. Engine code implements it; it does not extend it without
-sign-off.
+This is the API reference for Janet game scripts, editor tools, and
+the live REPL. Changes to this contract require maintainer approval.
+See the [scripting guide](scripting.md) for ways to use the API in a game.
 
 Design rules:
 
@@ -38,25 +37,22 @@ Janet resolves `fbl.scene/register!` as module `fbl.scene`, member
 `register!` — one level (verified: Janet module refs are one member
 deep; nested paths like `fbl.scene.game/...` do not resolve).
 
-## Host harness — the only Zig a game writes
+## Starting a game from Zig
 
-There is ONE shared host harness (Zig, reused by every example and by
-the real games). It owns everything that was repeated across the
-attempt's examples so far: window + present, device feeds (keys/
-buttons/axes -> fbl.input, pointer deltas -> fbl.camera), wall-clock dt,
-the engine runFrame call, drawing entities that carry a `:mesh`, and
-the `FABULA_*` harness (shot/stats/fps cap/repl gate) plus the
-native/wasm entry shim. A game's entire Zig side is the harness call:
+The shared Zig host opens the window, reads input, advances the engine,
+and draws entities with a `:mesh`. A game can start it with one call.
 
 ```zig
-pub fn main() void {
-    host.run(.{ .title = "my game", .scripts = "my-game/scripts" });
+const host = @import("host");
+
+pub fn main() !void {
+    try host.run(.{ .title = "My Game", .scripts = "scripts" });
 }
 ```
 
-The script root is host opts data — no magic paths: game imports
-resolve under `.scripts` (module path template `<scripts>/:all:.janet`)
-and the main script defaults to `<scripts>/main.janet`.
+The `.scripts` option sets the directory for game imports and the
+default entry script, `main.janet`. The [game template](../template/)
+includes the entry point used by the web build.
 
 Most of a game's code is Janet: the main script (and the scenes it
 loads) register scenes, drive behavior in `:update`, and draw their
@@ -64,15 +60,6 @@ visuals through `fbl.draw/*`. The engine auto-draws entities that
 carry a `:mesh`; everything else is script-drawn. Nothing example-
 specific lives in Zig unless it genuinely cannot (new device kinds,
 new engine systems).
-
-Decisions recorded 2026-12-03 (protocol tuning day + the reset
-follow-up):
-
-- `fbl.<ns>/fn` namespacing (above), verified against Janet 1.43.
-- `fbl.scene/register!` takes scene definitions as one map (no key/def arity).
-- Thin-main contract (above).
-
-Planned namespaces (to be filled in as phases land):
 
 ## fbl.scene/ — lifecycle
 
@@ -199,8 +186,8 @@ steps characters — scripts only set velocities:
   - `(fbl.render/anim-count handle)` -> n — skinned animations on the
     asset (0 when none); `(fbl.render/anim-frame! handle anim frame)`
     — apply a pose per frame; `frame` is a script-owned counting value
-    that the host wraps modulo the animation's keyframe count. Agent
-    fill flagged for veto (the shadowmap port's dancing robot).
+    that the host wraps modulo the animation's keyframe count.
+    Pending maintainer review.
   - `(fbl.render/gen-mesh! spec color?)` -> mesh handle — a primitive
     mesh from a spec map (`{:kind :cube :size [w h d]}`, `{:kind
     :plane :size [w len res-x res-z]}`, `{:kind :sphere :size [radius
@@ -211,8 +198,7 @@ steps characters — scripts only set velocities:
     The optional `color` is the material albedo tint, floats
     0-1 (default white). The handle is the same type load-gltf
     returns: attachable to `:mesh` entities, lit, shadow-casting.
-    Agent fill flagged for veto (replaces the cube-GLB stopgaps the
-    shadowports shipped in the first item-6 pass).
+    Pending maintainer review.
   - `(fbl.render/bake! instances)` -> mesh handle — static geometry
     batching over mesh handles: `instances` is an array/tuple of
     `{:mesh handle :node index :pos [x y z]}`. Optional `:node`
@@ -222,13 +208,10 @@ steps characters — scripts only set velocities:
     at the u16 index space). Sources stay pinned (refcounted) until
     the baked handle releases. Static-only by design: the bake is an
     import-time data transform, not per-frame, and baked handles are
-    not bake sources. Agent fill flagged for veto (the batch-view
-    port's protocol question: scripts cannot read mesh vertex/index
-    data, so batching ships as this high-level call, not raw vertex
-    plumbing).
+    not bake sources. Pending maintainer review.
   - `(fbl.render/mesh-bounds handle)` -> `{:min [x y z] :max [x y z]}`
     or nil — scene-space bounds (read-only; instance layouts,
-    camera framing). Agent fill flagged for veto.
+    camera framing). Pending maintainer review.
   - GPU resources free when the last entity referencing the mesh is
     destroyed (engine-side refcount; shutdown releases stragglers) —
     the implementable reading of the origin-teardown guarantee for
@@ -248,15 +231,14 @@ steps characters — scripts only set velocities:
   (aspect-fit; the height is adjusted to keep the viewport aspect, so
   picking and overlay space stay aligned). `fbl.input`, `fbl.draw`, and
   `fbl.camera` stay viewport pixels. Default: the viewport itself
-  (direct rendering, zero cost). [Agent fill flagged for veto (the
-  Phase 6 graphics-settings item).]
-- `(fbl.render/set-fps-cap! n)` — target FPS cap; 0 uncaps. Native paces
-  through raylib's frame delay; web re-registers the rAF loop with an
-  emulated rate (no asyncify; the frame path stays one callback per
-  frame). [Agent fill flagged for veto (same item).]
+  (direct rendering, zero cost). Pending maintainer review.
+- `(fbl.render/set-fps-cap! n)` sets the target frame rate. Use `0` to
+  remove the engine cap. Native builds use raylib's frame delay. Web
+  builds pace frames using `requestAnimationFrame` timestamps.
+  Pending maintainer review.
 - `(fbl.render/settings)` -> `{:viewport [w h] :resolution [w h] :fps-cap n}`
   — read-only snapshot fed by the host (window size, render resolution,
-  FPS cap). [Agent fill flagged for veto (same item).]
+  FPS cap). Pending maintainer review.
 
 ## fbl.camera/ — cameras
 
@@ -323,9 +305,8 @@ from `:update`/`:create` freely). Colors are `[r g b]` 0–255 tuples or
   re-evaluates in the same env (re-definitions replace; the fresh
   register! rebinds the new closures). The main script must install
   its game update hook again after reload. Entities come back through
-  the re-created scenes. Top-level defs from other sources, dyn
-  bindings and engine states survive — agent fill flagged for veto,
-  amended right along with the code
+  the re-created scenes. Top-level defs from other sources, dynamic
+  bindings, and engine state survive. Pending maintainer review.
 - The mtime watch (native: netrepl-enabled builds only; web dev
   bundles: the shell poller mirrors saved scripts into the virtual
   FS so the same watch fires — the reload! cfun stays everywhere)
@@ -348,28 +329,3 @@ They choose the geometry to batch, bake for navigation, or use for
 static physics. Each game defines how custom properties become
 entities, lights, and triggers. The Feles Tales example keeps its
 mapping in `examples/feles-level/scripts/level.janet`.
-
-## editor/ — in-house editing (optional, later)
-
-No deliverable in the current roadmap. If it ever happens: selection,
-gizmos, grid/plane snap, tile stamping, undo/redo as fbl.editor/ cfuns.
-
-Status: session 1 landed the editor stubs (scripts/lib/fbl/), the
-shared host harness (`host.run`) and the fbl bridge with real cfuns for
-fbl.input and fbl.render/session; session 2 landed the engine loop
-(fbl.game hook + frame counter + quit), fbl.scene lifecycle, and the
-fbl.draw immediate-mode queue; session 3 landed fbl.ent and the
-fbl.render asset cfuns with harness auto-draw of :mesh entities and the
-gltf-view port; session 4 landed fbl.phys and fbl.nav with the
-physics-shapes and nav-agents ports; session 5 landed the full
-fbl.camera mode surface (set-mode!/update!, follow damp, first-person,
-screen-ray picking) and the fbl.render light cfuns (light-add!/
-remove!/set! over the budget rig; shader hookup lands with Phase 5),
-the fbl.draw rotation knob + line!, and the nav-physics port (wander,
-crate push, orbit-center camera follow). Item 6 landed the light-cfun
-shader hookup (directional + point + spot + the caster slot) and the
-shadowmap/shadow-boxes ports, then the primitive-mesh surface
-(gen-mesh!, bake!, mesh-bounds — agent fills flagged for veto) and the
-batch-view port. Debug harness flags (`FABULA_*`) stay out of the
-protocol — example-host concerns. Game host cfuns (e.g. batchview/lights,
-navphysics/probe) stay outside the fbl.* tree per the namespacing rule.

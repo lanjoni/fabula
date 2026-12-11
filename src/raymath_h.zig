@@ -4367,9 +4367,9 @@ pub const _MATH_H = "";
 pub const _FEATURES_H = "";
 pub const _BSD_SOURCE = @as(c_int, 1);
 pub const _XOPEN_SOURCE = @as(c_int, 700);
-pub const __restrict = @compileError("unable to translate C expr: unexpected token 'restrict'"); // /home/delboni/Workspaces/zig/fabula/tools/zig/lib/libc/include/generic-musl/features.h:20:9
-pub const __inline = @compileError("unable to translate C expr: unexpected token 'inline'"); // /home/delboni/Workspaces/zig/fabula/tools/zig/lib/libc/include/generic-musl/features.h:26:9
-pub const __REDIR = @compileError("unable to translate C expr: unexpected token '__typeof__'"); // /home/delboni/Workspaces/zig/fabula/tools/zig/lib/libc/include/generic-musl/features.h:38:9
+pub const __restrict = @compileError("unable to translate C expr: unexpected token 'restrict'"); // tools/zig/lib/libc/include/generic-musl/features.h:20:9
+pub const __inline = @compileError("unable to translate C expr: unexpected token 'inline'"); // tools/zig/lib/libc/include/generic-musl/features.h:26:9
+pub const __REDIR = @compileError("unable to translate C expr: unexpected token '__typeof__'"); // tools/zig/lib/libc/include/generic-musl/features.h:38:9
 pub const __NEED_float_t = "";
 pub const __NEED_double_t = "";
 pub const _REDIR_TIME64 = @as(c_int, 1);
@@ -4384,7 +4384,7 @@ pub const NAN = __builtin.nanf("");
 pub const INFINITY = __builtin.inff();
 pub const HUGE_VALF = INFINITY;
 pub const HUGE_VAL = __helpers.cast(f64, INFINITY);
-pub const HUGE_VALL = @compileError("unable to translate: TODO long double"); // /home/delboni/Workspaces/zig/fabula/tools/zig/lib/libc/include/generic-musl/math.h:24:9
+pub const HUGE_VALL = @compileError("unable to translate: TODO long double"); // tools/zig/lib/libc/include/generic-musl/math.h:24:9
 pub const MATH_ERRNO = @as(c_int, 1);
 pub const MATH_ERREXCEPT = @as(c_int, 2);
 pub const math_errhandling = @as(c_int, 2);
@@ -4430,8 +4430,8 @@ pub inline fn isunordered(x: anytype, y: anytype) @TypeOf(if (isnan(x)) blk_2: {
         break :blk_2 @as(c_int, 1);
     } else isnan(y);
 }
-pub const __ISREL_DEF = @compileError("unable to translate macro: undefined identifier `__is`"); // /home/delboni/Workspaces/zig/fabula/tools/zig/lib/libc/include/generic-musl/math.h:104:9
-pub const __tg_pred_2 = @compileError("unable to translate macro: undefined identifier `f`"); // /home/delboni/Workspaces/zig/fabula/tools/zig/lib/libc/include/generic-musl/math.h:124:9
+pub const __ISREL_DEF = @compileError("unable to translate macro: undefined identifier `__is`"); // tools/zig/lib/libc/include/generic-musl/math.h:104:9
+pub const __tg_pred_2 = @compileError("unable to translate macro: undefined identifier `f`"); // tools/zig/lib/libc/include/generic-musl/math.h:124:9
 pub inline fn isless(x: anytype, y: anytype) @TypeOf(__tg_pred_2(x, y, __isless)) {
     _ = &x;
     _ = &y;

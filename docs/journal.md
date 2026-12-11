@@ -1,5 +1,8 @@
 # Fabula — Decision Journal
 
+This log was written for AI agents working on Fabula. For guides to
+using and building the engine, start with the [README](../README.md#docs).
+
 Append-only. Each session that changes a decision adds one line here.
 Agents read this first; the latest entry is the current truth.
 
@@ -3047,3 +3050,10 @@ Agents read this first; the latest entry is the current truth.
   builds produced 3,100,242 and 2,884,009 bytes of WASM respectively.
   Both ran in Chromium. The native smoke test and `scripts/check`
   passed.
+
+- 2026-12-11 — Added the AI disclosure and credits to the README and
+  updated the public guides. Released Fabula's code under The Unlicense
+  and included the license in the Zig package. Added the upstream Jolt
+  license notice and made generated raymath source paths relative.
+  `scripts/check` passed with 278 tests and all 12 WASM examples.
+  Robot Arena ran natively.

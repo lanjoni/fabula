@@ -1,5 +1,8 @@
 # Fabula — Roadmap
 
+This working plan was written for the AI agents developing Fabula. For
+an introduction and setup instructions, start with the [README](../README.md).
+
 Method: short supervised agent sessions. One milestone per session. A session
 ends with native build + wasm build + tests green, and `journal.md` updated.
 Failed sessions are reverted, not debugged forward.

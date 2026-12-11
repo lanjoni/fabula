@@ -1,13 +1,13 @@
 # Fabula — Scripting conventions
 
-Patterns for Janet game scripts (`scripts/`). These are adapted from
-feles-tales (ClojureScript/Three.js), where they held up over a full game:
-the engine does not enforce them, but every Fabula example should follow
-them.
+This guide covers the conventions used by Fabula's Janet examples.
+Start a new game with the [template](../template/README.md) and write
+its entry script in `scripts/main.janet`. Look up engine functions in
+the [Janet API reference](protocol.md).
 
 ## Naming
 
-- Side-effecting functions end in `!` (`ent/spawn!`, `scene/switch!`).
+- Side-effecting functions end in `!` (`fbl.ent/new!`, `fbl.scene/switch!`).
   Everything else is pure and returns values.
 - Keep functions small and pure where possible: pure logic is unit-testable
   and REPL-tunable. Side effects live at the edges.
@@ -20,16 +20,16 @@ them.
   editor shows them on hover and the `fbl.` stubs already do this. Inside
   a small pure fn, well-named locals beat comments.
 
-## Dependency injection, not globals
+## Dependency injection
 
-Pass what a function needs (system handles, entity stores, audio ctx) as
-arguments or a `components` map — never reach globals. This is what makes
-scripts mockable and REPL-friendlier: you can call a behavior with fake
-components.
+Pass dependencies such as entity stores as arguments or in a
+`components` map. This lets you call the function with test data from
+the REPL or a unit test.
 
 ## FSM pattern
 
-Game entities with state (player, enemies, HUD flows) use a small FSM:
+Use a small finite-state machine (FSM) for entities with state, such as
+the player or enemies.
 
 - Each state declares `:enter-fn`, `:process-fn`, `:exit-fn`.
 - `next!` only records the pending state; the actual transition happens
@@ -38,29 +38,25 @@ Game entities with state (player, enemies, HUD flows) use a small FSM:
 - Keep FSM state in the entity data map, previous state included (useful
   for enter logic).
 
-A reference Janet implementation ships with the engine (`scripts/lib/fsm.janet`).
-
 ## Levels as data + markers
 
-- A level file is thin: paths, level key, load call. Geometry comes from
-  Blender (glTF/GLB with custom properties) or any glTF exporter;
-  behavior comes from the marker mapping table.
+- A level script holds its asset path, scene key, and load call. Import
+  geometry from glTF scenes with custom properties. Use the marker
+  mapping table to give those nodes behavior in your game.
 - Spawn everything from a level with one origin tag (e.g. `:level-2`);
   call `fbl.ent/remove-by-origin!` in the scene's destroy callback.
   The engine releases physics bodies and render assets with their
   entities. Remove script-owned lights and clear the navmesh there.
 - Read only active glTF nodes for the level. Use world transforms for
   spawn markers and pass each node's mesh reference to render, physics,
-  or navigation as needed. See the Feles Tales Level 1 adapter under
-  `examples/feles-level/scripts/`.
+  or navigation as needed. See the [Feles Tales level loader](../examples/feles-level/scripts/level.janet).
 
 ## Scenes
 
 - Game, HUD, menus, debug views are scenes. A scene holds localized state
   in its own table and cleans it in `:destroy` — nothing leaks across
   scene switches.
-- Time-scaling (slow-mo, pause) goes through `scene/set-delta-factor`,
-  not through ad-hoc delta math in scripts.
+- Use `fbl.scene/set-delta-factor!` for slow motion or pause in a scene.
 
 ## Input
 
@@ -69,12 +65,11 @@ find raw key codes in gameplay code, move them to the input config.
 
 ## Live tuning (netrepl)
 
-Values the game reads every frame can be retuned live from a
-connected netrepl client (the server speaks the spork netrepl
-protocol; engine dev builds start it inside the running game on
-127.0.0.1:9365, `FABULA_REPL_PORT` rebinds, `FABULA_REPL=0` or
-`-Dnetrepl=false` ships without it — netcat's line protocol works
-too). One Janet rule to respect:
+Native development builds start a network REPL at `127.0.0.1:9365`.
+Use a spork-compatible Janet client or connect with netcat for the
+line protocol. Set `FABULA_REPL_PORT` to change the port. Use
+`FABULA_REPL=0` to disable the REPL at runtime or build with
+`-Dnetrepl=false` to leave it out of a release.
 
 - Declare tunables as `(var speed 10)` in the script and retune with
   `(set speed 8)` — `set` mutates the cell already-compiled code reads.
@@ -89,12 +84,9 @@ too). One Janet rule to respect:
 
 ## Testing
 
-- Pure functions get tests (Janet test runner via `jpm`); scripts and
-  cfuns get exercised in the REPL against the running engine instead.
-- Injected dependencies make fake components trivial — the feles-tales
-  mock strategy (module aliases) has no Janet equivalent, so design
-  functions to take data in rather than import engine modules.
-
+- Use the Janet test runner via `jpm` for pure functions. Exercise
+  engine calls and game scripts from the REPL while the game runs.
+- Pass dependencies as arguments so tests can supply their own data.
 
 ## Modules — organizing game scripts
 
@@ -126,8 +118,8 @@ magic path — modules resolve under that root and main defaults to
 
 ## Hot reload
 
-The engine re-evaluates the engine-loaded scripts without restarting
-the game (docs/protocol.md game/):
+The engine re-evaluates game scripts in the running game. See the
+[game API](protocol.md#fblgame--loop-and-lifecycle).
 
 - `(fbl.game/reload!)` schedules a reload, applied at the start of
   the next frame. Dev builds also reload automatically (every
