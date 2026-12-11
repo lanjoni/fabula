@@ -1,59 +1,17 @@
-#!/bin/sh
-# Wasm bundle hygiene gate: fails when
-# a bundle's link flags drift from its contract. Run after scripts/wasm-compile-examples.
-#
-# Per-bundle contracts:
-# - ASYNCIFY set (BUNDLE flag): triangle, gltf-view, hello-main,
-#   input-demo. The instrument is
-#   a per-frame tax (stack unwind/rewind); these bundles opt in until
-#   verified without it.
-# - NO_ASYNC set: physics-shapes, nav-agents, nav-physics, the
-#   shadowmap/shadow-boxes/batch-view ports, and any future harness
-#   bundle. Must export no asyncify functions.
-# - Script-only set: hello-main, input-demo, gltf-view must carry no
-#   jolt/zrecast symbols (engine compiles phys/nav off for them).
-# - Binary budget: 20 MB hard ceiling (architecture.md).
+#!/usr/bin/env bash
 set -e
 cd "$(dirname "$0")/.."
 
-. ./scripts/web-bundles
-BUDGET=$((20 * 1024 * 1024))
+. ./scripts/web-build
+example() {
+    local no_async=$((1 - $4)) phys=0 nav=0
+    case "$5" in
+        phys) phys=1 ;;
+        nav) nav=1 ;;
+        phys-nav) phys=1; nav=1 ;;
+    esac
+    webb_guard_one "$1" "$no_async" "$phys" "$nav"
+}
 
-fail=0
-for name in $WEB_BUNDLES; do
-    for extension in wasm html; do
-        if [ ! -s "zig-out/web/fabula-$name.$extension" ]; then
-            echo "web-guard: missing fabula-$name.$extension" >&2
-            fail=1
-        fi
-    done
-done
-for name in $WEB_NO_ASYNC; do
-    wasm="zig-out/web/fabula-$name.wasm"
-    if [ -f "$wasm" ] && grep -qa "asyncify_start_unwind" "$wasm"; then
-        echo "web-guard: $name exports asyncify (ASYNCIFY drifted back in)" >&2
-        fail=1
-    fi
-done
-for name in $WEB_SCRIPT_ONLY; do
-    wasm="zig-out/web/fabula-$name.wasm"
-    if [ -f "$wasm" ] && grep -qa "JPH_" "$wasm"; then
-        echo "web-guard: $name carries jolt symbols (CI-regression guard)" >&2
-        fail=1
-    fi
-    if [ -f "$wasm" ] && grep -qa "dtNavMesh" "$wasm"; then
-        echo "web-guard: $name carries recast/detour symbols (CI-regression guard)" >&2
-        fail=1
-    fi
-done
-for wasm in zig-out/web/fabula-*.wasm; do
-    size=$(wc -c < "$wasm")
-    if [ "$size" -gt "$BUDGET" ]; then
-        echo "web-guard: $wasm is $size bytes (> ${BUDGET} budget)" >&2
-        fail=1
-    fi
-done
-if [ "$fail" -eq 1 ]; then
-    exit 1
-fi
+. ./scripts/web-bundles
 echo "web-guard ok: asyncify/jolt/recast/budget contracts hold"

@@ -1,176 +1,74 @@
 #!/usr/bin/env bash
-# Wasm build: the example matrix over the shared scripts/web-build
-# base (the same recipes scripts/wasm-build consumes for downstream
-# games). Outputs: zig-out/web/fabula-<example>.html per example.
-# Bundle contracts (asyncify / jolt / recast / budget) are enforced by
-# scripts/web-guard after the build.
 set -e
 cd "$(dirname "$0")/.."
-. ./scripts/web-bundles
 
-ZIG=tools/zig/zig
-EMSDK=tools/emsdk
-
-if [ ! -x "$ZIG" ]; then
-    echo "missing $ZIG; see tools/UPSTREAM to install it" >&2
+RELEASE=0
+case "${1-}" in
+    '') ;;
+    --release) RELEASE=1; shift ;;
+    *) echo "usage: scripts/wasm-compile-examples [--release]" >&2; exit 1 ;;
+esac
+if [ "$#" -ne 0 ]; then
+    echo "usage: scripts/wasm-compile-examples [--release]" >&2
     exit 1
 fi
-if [ ! -f "$EMSDK/emsdk" ]; then
-    echo "missing $EMSDK; see tools/UPSTREAM to install it" >&2
+
+if [ ! -x tools/zig/zig ] || [ ! -f tools/emsdk/emsdk_env.sh ]; then
+    echo "Run tools/install.sh to install the pinned Zig and Emscripten tools." >&2
     exit 1
 fi
 
-# emsdk needs `activate 7.0.1` run once after install.
-. "$EMSDK/emsdk_env.sh" >/dev/null 2>&1
-
+. tools/emsdk/emsdk_env.sh >/dev/null 2>&1
 export WEBB_ROOT=$PWD
 export WEBB_ZIG=$PWD/tools/zig/zig
 . ./scripts/web-build
 webb_raylib_objects
 webb_janet_object
 
-# Feature switches per the matrix: script-only examples compile
-# phys/nav off (jolt/zrecast archive-free); the physics/nav examples
-# carry exactly what their scripts use.
-F_OFF=$(webb_features_file off 0 0)
-F_PHYS=$(webb_features_file phys 1 0)
-F_NAV=$(webb_features_file nav 0 1)
-F_PN=$(webb_features_file phys-nav 1 1)
+raylib=("$WEBB_TMP/rcore.o" "$WEBB_TMP/rshapes.o" "$WEBB_TMP/rtextures.o" "$WEBB_TMP/rtext.o")
+example() {
+    local name=$1 async=$4 profile=$5 phys=0 nav=0
+    shift 5
 
-# The renderer gate: raylib renders a triangle (pre-Janet, no engine).
-WEBB_POSTJS=()
-WEBB_PAGE_ARGS=(--pre-js "$WEBB_ROOT/scripts/web-options.js" \
-                --post-js "$WEBB_ROOT/scripts/web-viewport.js")
-"$WEBB_ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
-    --dep raylib_h -Mroot=examples/triangle/main.zig \
-    -Mraylib_h=src/raylib_h.zig \
-    -femit-bin="$WEBB_TMP/triangle.o"
-webb_link triangle 1 "$WEBB_TMP/triangle.o" "$WEBB_TMP/rcore.o" "$WEBB_TMP/rshapes.o" \
-    "$WEBB_TMP/rtextures.o" "$WEBB_TMP/rtext.o"
+    if [ "$profile" = triangle ]; then
+        webb_hotreload "examples/$name/scripts" 1
+        "$WEBB_ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
+            --dep raylib_h -Mroot="examples/$name/main.zig" \
+            -Mraylib_h=src/raylib_h.zig -femit-bin="$WEBB_TMP/$name.o"
+        webb_link "$name" "$async" "$WEBB_TMP/$name.o" "${raylib[@]}"
+        return
+    fi
 
-# glTF fixture viewer: pure Janet over the harness (lit shader + shadow
-# rig); fixture preloaded.
-webb_hotreload examples/gltf-view/scripts 0
-webb_zig_obj gltf-view examples/gltf-view/main.zig "$F_OFF" 0 0
-webb_link gltf-view 1 "$WEBB_TMP/gltf-view.o" "$WEBB_TMP/janet.o" "$WEBB_TMP/rcore.o" \
-    "$WEBB_TMP/rshapes.o" "$WEBB_TMP/rtextures.o" "$WEBB_TMP/rtext.o" "$WEBB_TMP/rmodels.o" \
-    --preload-file "$WEBB_ROOT/scripts/lib@/scripts/lib" \
-    --preload-file "examples/gltf-view/scripts@/examples/gltf-view/scripts" \
-    --preload-file "assets/test/gltf/waterfallGuide18.gltf@/waterfallGuide18.gltf" \
-    -sSTACK_SIZE=8388608
+    local archives=() cxx=() features
+    case "$profile" in
+        script) ;;
+        phys) phys=1 ;;
+        nav) nav=1 ;;
+        phys-nav) phys=1; nav=1 ;;
+        *) echo "Unknown build profile for $name: $profile" >&2; return 1 ;;
+    esac
+    if [ "$phys" = 1 ]; then
+        webb_jolt_archive
+        archives+=("$WEBB_TMP/joltc.a")
+    fi
+    if [ "$nav" = 1 ]; then
+        webb_recast_archive
+        archives+=("$WEBB_TMP/zrecast.a")
+    fi
+    if [ "${#archives[@]}" -gt 0 ]; then cxx=(-sDEFAULT_TO_CXX); fi
+    features=$(webb_features_file "$profile" "$phys" "$nav")
+    webb_zig_obj "$name" "examples/$name/main.zig" "$features" "$phys" "$nav"
+    webb_hotreload "examples/$name/scripts" "$RELEASE"
+    webb_link "$name" "$async" "$WEBB_TMP/$name.o" "$WEBB_TMP/janet.o" "${archives[@]}" \
+        "${raylib[@]}" "$WEBB_TMP/rmodels.o" -- \
+        --preload-file "$WEBB_ROOT/scripts/lib@/scripts/lib" \
+        --preload-file "examples/$name/scripts@/examples/$name/scripts" \
+        "$@" "${cxx[@]}"
+}
 
-# Batch-view: static geometry baking probe (528 objects, 2 draw calls).
-webb_hotreload examples/batch-view/scripts 0
-webb_zig_obj batch-view examples/batch-view/main.zig "$F_OFF" 0 0
-webb_link batch-view 0 "$WEBB_TMP/batch-view.o" "$WEBB_TMP/janet.o" "$WEBB_TMP/rcore.o" \
-    "$WEBB_TMP/rshapes.o" "$WEBB_TMP/rtextures.o" "$WEBB_TMP/rtext.o" "$WEBB_TMP/rmodels.o" \
-    --preload-file "$WEBB_ROOT/scripts/lib@/scripts/lib" \
-    --preload-file "examples/batch-view/scripts@/examples/batch-view/scripts" \
-    --preload-file "assets/test/gltf/waterfallGuide18.gltf@/waterfallGuide18.gltf" \
-    -sSTACK_SIZE=8388608
+. ./scripts/web-bundles
 
-webb_hotreload examples/shadow-boxes/scripts 0
-webb_zig_obj shadow-boxes examples/shadow-boxes/main.zig "$F_OFF" 0 0
-webb_link shadow-boxes 0 "$WEBB_TMP/shadow-boxes.o" "$WEBB_TMP/janet.o" "$WEBB_TMP/rcore.o" \
-    "$WEBB_TMP/rshapes.o" "$WEBB_TMP/rtextures.o" "$WEBB_TMP/rtext.o" "$WEBB_TMP/rmodels.o" \
-    --preload-file "$WEBB_ROOT/scripts/lib@/scripts/lib" \
-    --preload-file "examples/shadow-boxes/scripts@/examples/shadow-boxes/scripts" \
-    -sSTACK_SIZE=8388608
-
-webb_hotreload examples/shadowmap/scripts 0
-webb_zig_obj shadowmap examples/shadowmap/main.zig "$F_OFF" 0 0
-webb_link shadowmap 0 "$WEBB_TMP/shadowmap.o" "$WEBB_TMP/janet.o" "$WEBB_TMP/rcore.o" \
-    "$WEBB_TMP/rshapes.o" "$WEBB_TMP/rtextures.o" "$WEBB_TMP/rtext.o" "$WEBB_TMP/rmodels.o" \
-    --preload-file "$WEBB_ROOT/scripts/lib@/scripts/lib" \
-    --preload-file "examples/shadowmap/scripts@/examples/shadowmap/scripts" \
-    --preload-file "assets/examples/robot.glb@/robot.glb" \
-    -sSTACK_SIZE=8388608
-
-webb_hotreload examples/physics-shapes/scripts 0
-webb_jolt_archive
-webb_zig_obj physics-shapes examples/physics-shapes/main.zig "$F_PHYS" 1 0
-webb_link physics-shapes 0 "$WEBB_TMP/physics-shapes.o" "$WEBB_TMP/janet.o" "$WEBB_TMP/joltc.a" \
-    "$WEBB_TMP/rcore.o" "$WEBB_TMP/rshapes.o" "$WEBB_TMP/rtextures.o" "$WEBB_TMP/rtext.o" \
-    "$WEBB_TMP/rmodels.o" \
-    --preload-file "$WEBB_ROOT/scripts/lib@/scripts/lib" \
-    --preload-file "examples/physics-shapes/scripts@/examples/physics-shapes/scripts" \
-    -sDEFAULT_TO_CXX \
-    -sSTACK_SIZE=8388608
-
-webb_hotreload examples/nav-agents/scripts 0
-webb_recast_archive
-webb_zig_obj nav-agents examples/nav-agents/main.zig "$F_NAV" 0 1
-webb_link nav-agents 0 "$WEBB_TMP/nav-agents.o" "$WEBB_TMP/janet.o" "$WEBB_TMP/zrecast.a" \
-    "$WEBB_TMP/rcore.o" "$WEBB_TMP/rshapes.o" "$WEBB_TMP/rtextures.o" "$WEBB_TMP/rtext.o" \
-    "$WEBB_TMP/rmodels.o" \
-    --preload-file "$WEBB_ROOT/scripts/lib@/scripts/lib" \
-    --preload-file "examples/nav-agents/scripts@/examples/nav-agents/scripts" \
-    -sDEFAULT_TO_CXX \
-    -sSTACK_SIZE=8388608
-
-# nav-physics, robot-arena, feles-level: phys + nav archives.
-webb_jolt_archive
-webb_recast_archive
-webb_zig_obj nav-physics examples/nav-physics/main.zig "$F_PN" 1 1
-webb_zig_obj robot-arena examples/robot-arena/main.zig "$F_PN" 1 1
-webb_zig_obj feles-level examples/feles-level/main.zig "$F_PN" 1 1
-
-webb_hotreload examples/nav-physics/scripts 0
-webb_link nav-physics 0 "$WEBB_TMP/nav-physics.o" "$WEBB_TMP/janet.o" "$WEBB_TMP/joltc.a" \
-    "$WEBB_TMP/zrecast.a" "$WEBB_TMP/rcore.o" "$WEBB_TMP/rshapes.o" "$WEBB_TMP/rtextures.o" \
-    "$WEBB_TMP/rtext.o" "$WEBB_TMP/rmodels.o" \
-    --preload-file "$WEBB_ROOT/scripts/lib@/scripts/lib" \
-    --preload-file "examples/nav-physics/scripts@/examples/nav-physics/scripts" \
-    -sDEFAULT_TO_CXX \
-    -sSTACK_SIZE=8388608
-
-webb_hotreload examples/robot-arena/scripts 0
-webb_link robot-arena 0 "$WEBB_TMP/robot-arena.o" "$WEBB_TMP/janet.o" "$WEBB_TMP/joltc.a" \
-    "$WEBB_TMP/zrecast.a" "$WEBB_TMP/rcore.o" "$WEBB_TMP/rshapes.o" "$WEBB_TMP/rtextures.o" \
-    "$WEBB_TMP/rtext.o" "$WEBB_TMP/rmodels.o" \
-    --preload-file "$WEBB_ROOT/scripts/lib@/scripts/lib" \
-    --preload-file "examples/robot-arena/scripts@/examples/robot-arena/scripts" \
-    --preload-file "assets/examples/robot.glb@/assets/examples/robot.glb" \
-    -sDEFAULT_TO_CXX \
-    -sSTACK_SIZE=8388608
-
-webb_hotreload examples/feles-level/scripts 0
-webb_link feles-level 0 "$WEBB_TMP/feles-level.o" "$WEBB_TMP/janet.o" "$WEBB_TMP/joltc.a" \
-    "$WEBB_TMP/zrecast.a" "$WEBB_TMP/rcore.o" "$WEBB_TMP/rshapes.o" "$WEBB_TMP/rtextures.o" \
-    "$WEBB_TMP/rtext.o" "$WEBB_TMP/rmodels.o" \
-    --preload-file "$WEBB_ROOT/scripts/lib@/scripts/lib" \
-    --preload-file "examples/feles-level/scripts@/examples/feles-level/scripts" \
-    --preload-file "examples/feles-level/assets@/examples/feles-level/assets" \
-    -sDEFAULT_TO_CXX \
-    -sSTACK_SIZE=8388608
-
-webb_hotreload examples/hello-main/scripts 0
-webb_zig_obj hello-main examples/hello-main/main.zig "$F_OFF" 0 0
-webb_link hello-main 1 "$WEBB_TMP/hello-main.o" "$WEBB_TMP/janet.o" "$WEBB_TMP/rcore.o" \
-    "$WEBB_TMP/rshapes.o" "$WEBB_TMP/rtextures.o" "$WEBB_TMP/rtext.o" "$WEBB_TMP/rmodels.o" \
-    --preload-file "$WEBB_ROOT/scripts/lib@/scripts/lib" \
-    --preload-file "examples/hello-main/scripts@/examples/hello-main/scripts"
-
-webb_hotreload examples/input-demo/scripts 0
-webb_zig_obj input-demo examples/input-demo/main.zig "$F_OFF" 0 0
-webb_link input-demo 1 "$WEBB_TMP/input-demo.o" "$WEBB_TMP/janet.o" "$WEBB_TMP/rcore.o" \
-    "$WEBB_TMP/rshapes.o" "$WEBB_TMP/rtextures.o" "$WEBB_TMP/rtext.o" "$WEBB_TMP/rmodels.o" \
-    --preload-file "$WEBB_ROOT/scripts/lib@/scripts/lib" \
-    --preload-file "examples/input-demo/scripts@/examples/input-demo/scripts"
-
-printf 'wasm ok:'
-for bundle in $WEB_BUNDLES; do
-    printf ' %s/fabula-%s.html' "$WEBB_OUT" "$bundle"
-done
-printf '\n'
-
-# Web hot reload reachability: the shells fetch /examples/... next to
-# the bundle, and the save must edit the REAL source file, so the
-# served tree reaches it through a RELATIVE link (a copy would go
-# stale). Serving zig-out/web (bundle at /) and serving the repo root
-# (bundle at /zig-out/web/) both resolve it: python http.server
-# follows links.
-if [ ! -e "$WEBB_OUT/examples" ]; then
+if [ "$RELEASE" = 0 ] && [ ! -e "$WEBB_OUT/examples" ]; then
     ln -s ../../examples "$WEBB_OUT/examples"
 fi
 

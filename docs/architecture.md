@@ -104,6 +104,23 @@ path dependency turned into `../fabula` runs the native build green
 and boots its starter scene, and `zig build wasm` produces the bundle
 under the contracts.
 
+## Publishing
+
+GitHub Actions checks pull requests and attaches a site preview artifact.
+A push of a `v*` tag builds the WASM examples, renders the guides with
+Stabilis, and deploys the site.
+In GitHub Settings → Pages, set the source to **GitHub Actions**.
+If the `github-pages` environment restricts deployments, allow tags
+matching `v*` there.
+
+Add or edit examples in `scripts/web-bundles`. The compiler, bundle
+checks, and site index read that catalog. Regenerate the GitHub guide
+with `scripts/example-index readme > examples/README.md`.
+
+To preview the release site, run `scripts/wasm-compile-examples --release`,
+then run `scripts/build-pages` with Stabilis 0.1.19 on `PATH` or set
+`STABILIS` to its executable. Serve the result from `zig-out/pages`.
+
 ## Binary budget (CI-enforced)
 
 Wasm release build stays under an agreed ceiling (start at ~20 MB).

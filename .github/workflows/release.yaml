@@ -1,0 +1,58 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/configure-pages@v5
+        id: pages
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            tools/zig
+            tools/emsdk
+          key: release-tools-${{ runner.os }}-${{ hashFiles('scripts/install-tools') }}
+
+      - run: tools/install.sh
+
+      - name: Compile web examples
+        run: scripts/wasm-compile-examples --release
+
+      - name: Generate Fabula site
+        env:
+          PAGES_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          STABILIS=$(scripts/install-stabilis "$RUNNER_TEMP")
+          STABILIS="$STABILIS" scripts/build-pages
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: zig-out/pages
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment

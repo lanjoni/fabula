@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+
+destination=${1:?Usage: scripts/install-stabilis DESTINATION}
+asset=stabilis-v0.1.19-x86_64-linux-musl
+archive="$destination/$asset.zip"
+mkdir -p "$destination"
+curl -fsSLo "$archive" \
+    "https://github.com/rafaeldelboni/stabilis/releases/download/v0.1.19/$asset.zip"
+echo "7a372bd9f2d747ffda42cf178f2ea2ba665d874db1fcbd3dca227d4f4059e7e6  $archive" | sha256sum -c >&2
+unzip -oq "$archive" -d "$destination"
+printf '%s\n' "$destination/$asset/stabilis"

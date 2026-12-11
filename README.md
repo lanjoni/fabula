@@ -34,6 +34,9 @@ npx http-server zig-out/web
 Open `fabula-robot-arena.html` from the local server. For more examples
 and their run commands, see the [examples guide](examples/README.md).
 
+The release workflow publishes the example index and guides to GitHub Pages
+when a `v*` tag is pushed. See the [publishing instructions](docs/architecture.md#publishing).
+
 ## Start a game
 
 With Zig 0.16 on `PATH`, copy `template/` and run the starter. Zig

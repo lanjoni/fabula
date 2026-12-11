@@ -3057,3 +3057,10 @@ Agents read this first; the latest entry is the current truth.
   license notice and made generated raymath source paths relative.
   `scripts/check` passed with 278 tests and all 12 WASM examples.
   Robot Arena ran natively.
+
+- 2026-12-11 — Moved automatic checks to pull requests and configured
+  release tags to publish the example site with Stabilis. Pull requests
+  attach a preview artifact. One catalog feeds the WASM builder, bundle
+  checks, example README, and site index.
+  `scripts/check` and the release WASM build passed. Chromium loaded
+  the generated site and Robot Arena under the `/fabula/` path.
