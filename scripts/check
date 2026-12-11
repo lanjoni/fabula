@@ -11,6 +11,6 @@ fi
 "$ZIG" fmt build.zig src/ --check
 "$ZIG" build test
 "$ZIG" build -Doptimize=ReleaseSafe
-./scripts/wasm
+./scripts/wasm-compile-examples
 ./scripts/web-guard
 echo "check ok"

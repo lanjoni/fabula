@@ -1,0 +1,426 @@
+#!/usr/bin/env bash
+# Web bundle build base (sourced, never executed). The shared recipes
+# behind scripts/wasm-compile-examples (the example matrix) and scripts/wasm-build (the
+# downstream game entry): raylib/janet objects, feature switches, the
+# engine module wiring (including jolt/zrecast archives), the emcc link
+# shapes, the hot-reload JS, and the single bundle-contract check.
+#
+# Caller setup before sourcing:
+#   WEBB_ROOT  engine checkout (vendors + shared web js + pinned zig)
+#   WEBB_ZIG   the zig that compiles the zig objects
+#   emsdk env  sourced (exported emcc + $EMSDK vars)
+# All output lands under WEBB_OUT (default zig-out/web), cache-friendly
+# (objects and archives reuse across bundles in the same repo).
+
+WEBB_OUT=${WEBB_OUT:-zig-out/web}
+WEBB_TMP=$WEBB_OUT/tmp
+# Output name prefix: the engine bundles ship as fabula-<name>.*; games
+# carry their own exe name (WEBB_PREFIX= in scripts/wasm-game).
+WEBB_PREFIX=${WEBB_PREFIX:-fabula-}
+mkdir -p "$WEBB_TMP"
+R=$WEBB_ROOT/vendor/raylib/src
+
+# Cache-friendly raylib core objects (rmodels: glTF loading + primitive
+# meshes through the harness hooks).
+webb_raylib_objects() {
+    local f
+    for f in rcore rshapes rtextures rtext rmodels; do
+        if [ ! -f "$WEBB_TMP/$f.o" ]; then
+            emcc "$R/$f.c" -c -o "$WEBB_TMP/$f.o" \
+                -std=gnu99 -Os -fno-strict-aliasing \
+                -DPLATFORM_WEB -DGRAPHICS_API_OPENGL_ES2 \
+                -I"$R" -I"$R/external/glfw/include"
+        fi
+    done
+}
+
+# Janet (amalgamated) as a C object: the script runtime.
+webb_janet_object() {
+    if [ ! -f "$WEBB_TMP/janet.o" ]; then
+        emcc "$WEBB_ROOT/vendor/janet/janet.c" -c -o "$WEBB_TMP/janet.o" -Os -I"$WEBB_ROOT/vendor/janet"
+    fi
+}
+
+# Engine comptime feature switches: phys/nav compile the engine with or
+# without the archive-backed modules, netrepl is always off for wasm.
+webb_features_file() {
+    local tag=$1 phys=$2 nav=$3
+    if [ ! -f "$WEBB_TMP/features-$tag.zig" ]; then
+        cat > "$WEBB_TMP/features-$tag.zig" <<EOF
+pub const phys = $([ "$phys" = 1 ] && echo true || echo false);
+pub const nav = $([ "$nav" = 1 ] && echo true || echo false);
+pub const netrepl = false;
+EOF
+    fi
+    printf '%s' "$WEBB_TMP/features-$tag.zig"
+}
+
+# The engine module as an emcc-linkable object. phys/nav wire the
+# archive-backed modules and their include paths (archives must be
+# linked by the caller then, see webb_jolt_archive/webb_recast_archive).
+webb_zig_obj() {
+    local bundle=$1 main=$2 features=$3 phys=$4 nav=$5
+    local optimize=${6:-ReleaseSafe}
+    local host_deps=(--dep engine --dep raylib_h --dep raymath --dep features)
+    local engine_deps=(--dep raylib_h --dep raymath --dep features)
+    local archive_args=() includes=()
+    if [ "$phys" = 1 ]; then
+        host_deps+=(--dep zjolt)
+        engine_deps+=(--dep zjolt)
+        archive_args+=(
+            --dep zphysics_options
+            -Mzjolt="$WEBB_ROOT/vendor/zjolt/src/zphysics.zig"
+            -Mzphysics_options="$WEBB_TMP/zjolt_options.zig"
+        )
+        includes+=(-I"$WEBB_ROOT/vendor/zjolt/libs/JoltC")
+    fi
+    if [ "$nav" = 1 ]; then
+        host_deps+=(--dep zrecast)
+        engine_deps+=(--dep zrecast)
+        archive_args+=(
+            --dep zrecast_options
+            -Mzrecast="$WEBB_ROOT/vendor/zrecast/src/zrecast.zig"
+            -Mzrecast_options="$WEBB_TMP/zrecast_options.zig"
+        )
+    fi
+    if [ "$phys" = 1 ]; then
+        includes+=(-I"$EMSDK/upstream/emscripten/cache/sysroot/include")
+    fi
+    "$WEBB_ZIG" build-obj "-O$optimize" -target wasm32-freestanding \
+        --dep host --dep engine \
+        -Mroot="$main" \
+        "${host_deps[@]}" \
+        -Mhost="$WEBB_ROOT/src/host.zig" \
+        "${engine_deps[@]}" \
+        -Mengine="$WEBB_ROOT/src/engine.zig" \
+        -Mraylib_h="$WEBB_ROOT/src/raylib_h.zig" \
+        -Mraymath="$WEBB_ROOT/src/raymath_h.zig" \
+        -Mfeatures="$features" \
+        "${archive_args[@]}" \
+        "${includes[@]}" \
+        -femit-bin="$WEBB_TMP/$bundle.o"
+}
+
+# Jolt C++ (vendored zjolt) archive. Source list mirrors
+# vendor/zjolt/build.zig — keep the two in sync when the vendored
+# dependency changes. Compile-time macros must match zjolt's defaults:
+# cross-platform determinism on, debug renderer off, asserts off
+# (ReleaseSafe). No pthreads: Jolt's JPH_CPU_WASM path ignores worker
+# threads and runs jobs on the caller.
+webb_jolt_archive() {
+    # The options module is needed by webb_zig_obj even when the
+    # archive body is cached.
+    cat > "$WEBB_TMP/zjolt_options.zig" <<'ZEOPT'
+pub const use_double_precision = false;
+pub const enable_debug_renderer = false;
+pub const enable_cross_platform_determinism = true;
+pub const enable_asserts = false;
+ZEOPT
+    if [ -f "$WEBB_TMP/joltc.a" ]; then return; fi
+    local JOLT=$WEBB_ROOT/vendor/zjolt
+    mkdir -p "$WEBB_TMP/jolt"
+    local JOLT_FLAGS="-std=c++17 -Os -fno-exceptions -fno-access-control \
+        -fno-sanitize=undefined -DJPH_CROSS_PLATFORM_DETERMINISTIC -w \
+        -include type_traits \
+        -I$JOLT/libs -I$JOLT/libs/JoltC"
+    # -include type_traits: emsdk 7 libc++ no longer pulls <type_traits> out
+    # of <utility>; Jolt headers assume it transitively.
+JOLT_SRC=(
+    JoltC/JoltPhysicsC.cpp
+    JoltC/JoltPhysicsC_Extensions.cpp
+    AABBTree/AABBTreeBuilder.cpp
+    Core/Color.cpp
+    Core/Factory.cpp
+    Core/IssueReporting.cpp
+    Core/JobSystemSingleThreaded.cpp
+    Core/JobSystemThreadPool.cpp
+    Core/JobSystemWithBarrier.cpp
+    Core/LinearCurve.cpp
+    Core/Memory.cpp
+    Core/Profiler.cpp
+    Core/RTTI.cpp
+    Core/Semaphore.cpp
+    Core/StringTools.cpp
+    Core/TickCounter.cpp
+    Geometry/ConvexHullBuilder.cpp
+    Geometry/ConvexHullBuilder2D.cpp
+    Geometry/Indexify.cpp
+    Geometry/OrientedBox.cpp
+    Math/Vec3.cpp
+    ObjectStream/ObjectStream.cpp
+    ObjectStream/ObjectStreamBinaryIn.cpp
+    ObjectStream/ObjectStreamBinaryOut.cpp
+    ObjectStream/ObjectStreamIn.cpp
+    ObjectStream/ObjectStreamOut.cpp
+    ObjectStream/ObjectStreamTextIn.cpp
+    ObjectStream/ObjectStreamTextOut.cpp
+    ObjectStream/SerializableObject.cpp
+    ObjectStream/TypeDeclarations.cpp
+    Physics/Body/Body.cpp
+    Physics/Body/BodyCreationSettings.cpp
+    Physics/Body/BodyInterface.cpp
+    Physics/Body/BodyManager.cpp
+    Physics/Body/MassProperties.cpp
+    Physics/Body/MotionProperties.cpp
+    Physics/Character/Character.cpp
+    Physics/Character/CharacterBase.cpp
+    Physics/Character/CharacterVirtual.cpp
+    Physics/Collision/BroadPhase/BroadPhase.cpp
+    Physics/Collision/BroadPhase/BroadPhaseBruteForce.cpp
+    Physics/Collision/BroadPhase/BroadPhaseQuadTree.cpp
+    Physics/Collision/BroadPhase/QuadTree.cpp
+    Physics/Collision/CastConvexVsTriangles.cpp
+    Physics/Collision/CastSphereVsTriangles.cpp
+    Physics/Collision/CollideConvexVsTriangles.cpp
+    Physics/Collision/CollideSphereVsTriangles.cpp
+    Physics/Collision/CollisionDispatch.cpp
+    Physics/Collision/CollisionGroup.cpp
+    Physics/Collision/EstimateCollisionResponse.cpp
+    Physics/Collision/GroupFilter.cpp
+    Physics/Collision/GroupFilterTable.cpp
+    Physics/Collision/ManifoldBetweenTwoFaces.cpp
+    Physics/Collision/NarrowPhaseQuery.cpp
+    Physics/Collision/NarrowPhaseStats.cpp
+    Physics/Collision/PhysicsMaterial.cpp
+    Physics/Collision/PhysicsMaterialSimple.cpp
+    Physics/Collision/Shape/BoxShape.cpp
+    Physics/Collision/Shape/CapsuleShape.cpp
+    Physics/Collision/Shape/CompoundShape.cpp
+    Physics/Collision/Shape/ConvexHullShape.cpp
+    Physics/Collision/Shape/ConvexShape.cpp
+    Physics/Collision/Shape/CylinderShape.cpp
+    Physics/Collision/Shape/DecoratedShape.cpp
+    Physics/Collision/Shape/EmptyShape.cpp
+    Physics/Collision/Shape/HeightFieldShape.cpp
+    Physics/Collision/Shape/MeshShape.cpp
+    Physics/Collision/Shape/MutableCompoundShape.cpp
+    Physics/Collision/Shape/OffsetCenterOfMassShape.cpp
+    Physics/Collision/Shape/PlaneShape.cpp
+    Physics/Collision/Shape/RotatedTranslatedShape.cpp
+    Physics/Collision/Shape/ScaledShape.cpp
+    Physics/Collision/Shape/Shape.cpp
+    Physics/Collision/Shape/SphereShape.cpp
+    Physics/Collision/Shape/StaticCompoundShape.cpp
+    Physics/Collision/Shape/TaperedCapsuleShape.cpp
+    Physics/Collision/Shape/TaperedCylinderShape.cpp
+    Physics/Collision/Shape/TriangleShape.cpp
+    Physics/Collision/TransformedShape.cpp
+    Physics/Constraints/ConeConstraint.cpp
+    Physics/Constraints/Constraint.cpp
+    Physics/Constraints/ConstraintManager.cpp
+    Physics/Constraints/ContactConstraintManager.cpp
+    Physics/Constraints/DistanceConstraint.cpp
+    Physics/Constraints/FixedConstraint.cpp
+    Physics/Constraints/GearConstraint.cpp
+    Physics/Constraints/HingeConstraint.cpp
+    Physics/Constraints/MotorSettings.cpp
+    Physics/Constraints/PathConstraint.cpp
+    Physics/Constraints/PathConstraintPath.cpp
+    Physics/Constraints/PathConstraintPathHermite.cpp
+    Physics/Constraints/PointConstraint.cpp
+    Physics/Constraints/PulleyConstraint.cpp
+    Physics/Constraints/RackAndPinionConstraint.cpp
+    Physics/Constraints/SixDOFConstraint.cpp
+    Physics/Constraints/SliderConstraint.cpp
+    Physics/Constraints/SpringSettings.cpp
+    Physics/Constraints/SwingTwistConstraint.cpp
+    Physics/Constraints/TwoBodyConstraint.cpp
+    Physics/DeterminismLog.cpp
+    Physics/IslandBuilder.cpp
+    Physics/LargeIslandSplitter.cpp
+    Physics/PhysicsScene.cpp
+    Physics/PhysicsSystem.cpp
+    Physics/PhysicsUpdateContext.cpp
+    Physics/Ragdoll/Ragdoll.cpp
+    Physics/SoftBody/SoftBodyCreationSettings.cpp
+    Physics/SoftBody/SoftBodyMotionProperties.cpp
+    Physics/SoftBody/SoftBodyShape.cpp
+    Physics/SoftBody/SoftBodySharedSettings.cpp
+    Physics/StateRecorderImpl.cpp
+    Physics/Vehicle/MotorcycleController.cpp
+    Physics/Vehicle/TrackedVehicleController.cpp
+    Physics/Vehicle/VehicleAntiRollBar.cpp
+    Physics/Vehicle/VehicleCollisionTester.cpp
+    Physics/Vehicle/VehicleConstraint.cpp
+    Physics/Vehicle/VehicleController.cpp
+    Physics/Vehicle/VehicleDifferential.cpp
+    Physics/Vehicle/VehicleEngine.cpp
+    Physics/Vehicle/VehicleTrack.cpp
+    Physics/Vehicle/VehicleTransmission.cpp
+    Physics/Vehicle/Wheel.cpp
+    Physics/Vehicle/WheeledVehicleController.cpp
+    RegisterTypes.cpp
+    Renderer/DebugRenderer.cpp
+    Renderer/DebugRendererPlayback.cpp
+    Renderer/DebugRendererRecorder.cpp
+    Renderer/DebugRendererSimple.cpp
+    Skeleton/SkeletalAnimation.cpp
+    Skeleton/Skeleton.cpp
+    Skeleton/SkeletonMapper.cpp
+    Skeleton/SkeletonPose.cpp
+    TriangleSplitter/TriangleSplitter.cpp
+    TriangleSplitter/TriangleSplitterBinning.cpp
+    TriangleSplitter/TriangleSplitterMean.cpp
+)
+    local rel src obj
+    for rel in "${JOLT_SRC[@]}"; do
+        obj="$WEBB_TMP/jolt/$(echo "$rel" | tr / _).o"
+        if [ ! -f "$obj" ]; then
+            if [[ "$rel" == JoltC/* ]]; then
+                src="$JOLT/libs/$rel"
+            else
+                src="$JOLT/libs/Jolt/$rel"
+            fi
+            emcc "$src" -c -o "$obj" $JOLT_FLAGS
+        fi
+    done
+    emar rcs "$WEBB_TMP/joltc.a" "$WEBB_TMP"/jolt/*.o
+}
+
+# Recast/Detour + zrecast FFI (vendored zrecast) archive, minus the
+# tilecache/crowd/steering/corridor FFI units — the nav seam
+# (src/nav.zig) touches bake/navmesh/query only and unused externs emit
+# no undefined symbols. Macros match zrecast's defaults in ReleaseSafe
+# (asserts off; version must match vendor/zrecast/build.zig.zon).
+webb_recast_archive() {
+    cat > "$WEBB_TMP/zrecast_options.zig" <<'ZROPT'
+pub const shared = false;
+pub const enable_asserts = false;
+pub const sanitize_c = false;
+pub const package_version = "0.1.1";
+ZROPT
+    if [ -f "$WEBB_TMP/zrecast.a" ]; then return; fi
+    local ZRECAST=$WEBB_ROOT/vendor/zrecast
+    local ZRECAST_LIBS=$ZRECAST/libs/recastnavigation
+    mkdir -p "$WEBB_TMP/zrecast"
+ZRECAST_FLAGS="-std=c++17 -Os -fno-exceptions -fno-rtti -fno-sanitize=undefined -w -DNDEBUG \
+        -I$ZRECAST_LIBS/Recast/Include -I$ZRECAST_LIBS/Detour/Include \
+        -I$ZRECAST_LIBS/DetourTileCache/Include -I$ZRECAST_LIBS/DetourCrowd/Include \
+        -I$ZRECAST/ffi"
+ZRECAST_SRC=(
+        Recast/Source/Recast.cpp
+        Recast/Source/RecastAlloc.cpp
+        Recast/Source/RecastArea.cpp
+        Recast/Source/RecastAssert.cpp
+        Recast/Source/RecastContour.cpp
+        Recast/Source/RecastFilter.cpp
+        Recast/Source/RecastLayers.cpp
+        Recast/Source/RecastMesh.cpp
+        Recast/Source/RecastMeshDetail.cpp
+        Recast/Source/RecastRasterization.cpp
+        Recast/Source/RecastRegion.cpp
+        Detour/Source/DetourAlloc.cpp
+        Detour/Source/DetourAssert.cpp
+        Detour/Source/DetourCommon.cpp
+        Detour/Source/DetourNavMesh.cpp
+        Detour/Source/DetourNavMeshBuilder.cpp
+        Detour/Source/DetourNavMeshQuery.cpp
+        Detour/Source/DetourNode.cpp
+        ffi/zrecast_core.cpp
+        ffi/zrecast_bake.cpp
+        ffi/zrecast_navmesh.cpp
+        ffi/zrecast_query.cpp
+        ffi/zrecast_geom.cpp
+        ffi/zrecast_context.cpp
+        ffi/zrecast_pipeline.cpp
+        ffi/zrecast_stages.cpp
+        ffi/zrecast_layers.cpp
+    )
+    local rel src obj
+    for rel in "${ZRECAST_SRC[@]}"; do
+        obj="$WEBB_TMP/zrecast/$(echo "$rel" | tr / _ | sed 's/\.cpp$//').o"
+        if [ ! -f "$obj" ]; then
+            if [[ "$rel" == ffi/* ]]; then
+                src="$ZRECAST/$rel"
+            else
+                src="$ZRECAST_LIBS/$rel"
+            fi
+            emcc "$src" -c -o "$obj" $ZRECAST_FLAGS
+        fi
+    done
+    emar rcs "$WEBB_TMP/zrecast.a" "$WEBB_TMP"/zrecast/*.o
+}
+
+# Hot reload post-js for a served scripts root: a FABULA_HOTRELOAD_FILES
+# list + the poller. Empty when RELEASE=1 (a released page does not
+# poll its sources). WEBB_POSTJS then feeds webb_link.
+webb_hotreload() {
+    local scripts_root=$1 release=$2
+    WEBB_PAGE_ARGS=(--pre-js "$WEBB_ROOT/scripts/web-options.js" \
+                    --post-js "$WEBB_ROOT/scripts/web-viewport.js")
+    WEBB_POSTJS=()
+    if [ "$release" = 1 ]; then
+        return
+    fi
+    local files rel
+    files=""
+    while IFS= read -r rel; do
+        files="$files\"/$rel\","
+    done < <(find "$scripts_root" -type f -name '*.janet' | sort)
+    files=${files%,}
+    local key=${scripts_root//\//-}
+    cat > "$WEBB_TMP/hotreload-$key.js" <<HREOF
+var FABULA_HOTRELOAD_FILES = [$files];
+HREOF
+    cat "$WEBB_ROOT/scripts/web-hotreload.js" >> "$WEBB_TMP/hotreload-$key.js"
+    WEBB_POSTJS=(--post-js "$WEBB_TMP/hotreload-$key.js")
+}
+
+# The emcc link. Usage: webb_link <bundle> <async:0|1> <objs...> -- <emcc args...>
+# objs: the zig object first, then janet.o, archives and raylib objects
+# in link order. args: -sSTACK_SIZE, preloads, -sDEFAULT_TO_CXX and any
+# other per-bundle emcc options.
+webb_link() {
+    local bundle=$1 async=$2
+    shift 2
+    local objs=() args=() seen=0 a
+    for a in "$@"; do
+        if [ "$a" = "--" ]; then seen=1; continue; fi
+        if [ "$seen" = 0 ]; then objs+=("$a"); else args+=("$a"); fi
+    done
+    local async_flag=""
+    if [ "$async" = 1 ]; then async_flag="-sASYNCIFY"; fi
+    emcc "${objs[@]}" \
+        -o "$WEBB_OUT/${WEBB_PREFIX}$bundle.html" \
+        --shell-file "$R/minshell.html" \
+        -sALLOW_MEMORY_GROWTH=1 -sUSE_GLFW=3 -sMAX_WEBGL_VERSION=2 \
+        -sEXPORTED_RUNTIME_METHODS=ccall -sEXPORT_ALL \
+        $async_flag \
+        "${WEBB_PAGE_ARGS[@]}" \
+        "${WEBB_POSTJS[@]}" \
+        "${args[@]}"
+}
+
+# The single bundle contract check (the web-guard semantics, one
+# implementation): files exist, no asyncify in the callback frame path
+# when no_async, no archive symbols when the feature is compiled off,
+# and the 20 MB binary budget.
+webb_guard_one() {
+    local bundle=$1 no_async=$2 phys=$3 nav=$4
+    local wasm="$WEBB_OUT/${WEBB_PREFIX}$bundle.wasm"
+    local html="$WEBB_OUT/${WEBB_PREFIX}$bundle.html"
+    local fail=0
+    if [ ! -s "$wasm" ]; then
+        echo "webb: missing ${WEBB_PREFIX}$bundle.wasm" >&2; fail=1
+    fi
+    if [ ! -s "$html" ]; then
+        echo "webb: missing ${WEBB_PREFIX}$bundle.html" >&2; fail=1
+    fi
+    if [ -s "$wasm" ]; then
+        if [ "$no_async" = 1 ] && grep -qa "asyncify_start_unwind" "$wasm"; then
+            echo "wb-guard: $bundle exports asyncify (the frame path must not cross a JS boundary)" >&2; fail=1
+        fi
+        if [ "$phys" = 0 ] && grep -qa "JPH_" "$wasm"; then
+            echo "web-guard: $bundle carries jolt symbols (CI-regression guard)" >&2; fail=1
+        fi
+        if [ "$nav" = 0 ] && grep -qa "dtNavMesh" "$wasm"; then
+            echo "web-guard: $bundle carries recast/detour symbols (CI-regression guard)" >&2; fail=1
+        fi
+        local size budget=$((20 * 1024 * 1024))
+        size=$(wc -c < "$wasm")
+        if [ "$size" -gt "$budget" ]; then
+            echo "web-guard: $bundle is $size bytes (> ${budget} budget)" >&2; fail=1
+        fi
+    fi
+    return "$fail"
+}

@@ -242,6 +242,21 @@ steps characters — scripts only set velocities:
   - `(fbl.render/light-remove! id)`, `(fbl.render/light-set! id props)`
 - `(fbl.render/stats)` -> `{:fps n :draw-calls n :triangles n :meshes n}`
 - `(fbl.render/set-pixel-ratio ratio)` — explicit, never auto-halved
+- `(fbl.render/set-resolution! [w h])` — internal 3D render resolution,
+  separate from viewport size: the host renders the scene at the
+  requested resolution and scales the frame back onto the viewport
+  (aspect-fit; the height is adjusted to keep the viewport aspect, so
+  picking and overlay space stay aligned). `fbl.input`, `fbl.draw`, and
+  `fbl.camera` stay viewport pixels. Default: the viewport itself
+  (direct rendering, zero cost). [Agent fill flagged for veto (the
+  Phase 6 graphics-settings item).]
+- `(fbl.render/set-fps-cap! n)` — target FPS cap; 0 uncaps. Native paces
+  through raylib's frame delay; web re-registers the rAF loop with an
+  emulated rate (no asyncify; the frame path stays one callback per
+  frame). [Agent fill flagged for veto (same item).]
+- `(fbl.render/settings)` -> `{:viewport [w h] :resolution [w h] :fps-cap n}`
+  — read-only snapshot fed by the host (window size, render resolution,
+  FPS cap). [Agent fill flagged for veto (same item).]
 
 ## fbl.camera/ — cameras
 

@@ -17,12 +17,12 @@ const render_assets = eng.render_assets;
 const render_batch = eng.render_batch;
 
 extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
-// Web main loop: one frame per rAF callback (never returns), so the
+// Web main loop: frames run from rAF callbacks, so the
 // harness does not pay WindowShouldClose's emscripten_sleep or ASYNCIFY
 // stack rewinds per frame.
 const is_web = @import("builtin").cpu.arch.isWasm();
-extern fn emscripten_set_main_loop(cb: *const fn () callconv(.c) void, fps: c_int, simulate_infinite_loop: c_int) void;
-extern fn emscripten_cancel_main_loop() void;
+extern fn emscripten_request_animation_frame_loop(cb: *const fn (f64, *Harness) callconv(.c) bool, ctx: *Harness) void;
+extern fn emscripten_exit_with_live_runtime() noreturn;
 // raylib holds the 2D batch until EndDrawing flushes; the FABULA_SHOT
 // gate needs the pixels on screen already.
 extern fn rlDrawRenderBatchActive() void;
@@ -32,6 +32,7 @@ extern fn rlEnableBackfaceCulling() void;
 extern fn rlPushMatrix() void;
 extern fn rlPopMatrix() void;
 extern fn rlMultMatrixf(matf: *const f32) void;
+extern fn rlFramebufferComplete(id: c_uint) bool;
 
 pub const Opts = struct {
     title: [:0]const u8,
@@ -56,6 +57,86 @@ pub const Opts = struct {
     // the left button to an action (physics-shapes fires on click) pass
     // the right button (code 1) for the old right-drag-orbit UX.
     orbit_button: c_int = 0,
+};
+
+// Internal render resolution + FPS cap host side (fbl.render/
+// set-resolution! + set-fps-cap!): the 3D scene renders into a
+// resolution-sized render texture and is aspect-fit back onto the
+// window; overlay HUD text stays viewport pixels. Created before the
+// main script evals: scripts may set a resolution at boot. The
+// resolution keeps the viewport aspect so picking and pointer space
+// align with the blit (the height is adjusted, the width is the request).
+const SettingsHost = struct {
+    rt: ?rl.RenderTexture = null,
+    web_cap: i32 = 0,
+    web_last_tick: ?f64 = null,
+    web_last_frame: f64 = 0,
+    web_bank: f64 = 0,
+    web_run_count: u32 = 0,
+    web_window_start: f64 = 0,
+    web_fps: i32 = 0,
+
+    fn setResolution(ctx: *anyopaque, w: u32, h: u32) ?[2]u32 {
+        const self: *SettingsHost = @ptrCast(@alignCast(ctx));
+        const vw = rl.GetScreenWidth();
+        const vh = rl.GetScreenHeight();
+        const width = std.math.cast(c_int, w) orelse return null;
+        var height = std.math.cast(c_int, h) orelse return null;
+        if (vw > 0 and vh > 0) {
+            const adjusted = @round(@as(f64, @floatFromInt(w)) * @as(f64, @floatFromInt(vh)) /
+                @as(f64, @floatFromInt(vw)));
+            if (adjusted > std.math.maxInt(c_int)) return null;
+            height = @intFromFloat(@max(1, adjusted));
+        }
+        const next = rl.LoadRenderTexture(width, height);
+        if (!rl.IsRenderTextureValid(next) or !rlFramebufferComplete(next.id)) {
+            rl.UnloadRenderTexture(next);
+            return null;
+        }
+        if (self.rt) |old| rl.UnloadRenderTexture(old);
+        self.rt = next;
+        return .{ w, @intCast(height) };
+    }
+
+    fn setFpsCap(ctx: *anyopaque, fps: i32) void {
+        const self: *SettingsHost = @ptrCast(@alignCast(ctx));
+        if (is_web) {
+            if (self.web_cap != fps) self.web_bank = 0;
+            self.web_cap = fps;
+        } else {
+            rl.SetTargetFPS(fps);
+        }
+    }
+
+    fn webFrameDelta(self: *SettingsHost, now: f64) ?f64 {
+        const previous_tick = self.web_last_tick;
+        self.web_last_tick = now;
+        const last_tick = previous_tick orelse {
+            self.web_last_frame = now;
+            self.web_window_start = now;
+            return 0;
+        };
+        if (self.web_cap > 0) {
+            const period = 1.0 / @as(f64, @floatFromInt(self.web_cap));
+            self.web_bank += now - last_tick;
+            // Browser timestamp rounding can put a refresh just before the cap boundary.
+            if (self.web_bank < period - 0.0005) return null;
+            // Keep the phase across refreshes and bound carry-over after a stall.
+            self.web_bank = @min(self.web_bank - period, period);
+        }
+
+        self.web_run_count += 1;
+        const window = now - self.web_window_start;
+        if (window >= 1.0) {
+            self.web_fps = @intFromFloat(@round(@as(f64, @floatFromInt(self.web_run_count)) / window));
+            self.web_run_count = 0;
+            self.web_window_start = now;
+        }
+
+        const dt = now - self.web_last_frame;
+        self.web_last_frame = now;
+        return @min(dt, 0.25);
+    }
 };
 
 // FABULA_MAXFPS=<n> overrides the 60 fps cap; 0 uncaps (raylib target 0).
@@ -553,6 +634,7 @@ pub const Harness = struct {
     e: eng.Engine,
     store: *GltfStore,
     lit: rl.Shader,
+    sctl: *SettingsHost,
     did_frame: bool = false,
     shot: ?Shot = null,
     frames: usize = 0,
@@ -585,21 +667,15 @@ pub const Harness = struct {
     axes: [16]f32 = .{0} ** 16,
 };
 
-// On web the rAF callback runs with the harness on the heap forever.
-var h_ptr: ?*Harness = null;
-
-fn webFrame() callconv(.c) void {
-    const h = h_ptr.?;
-    frameOnce(h);
-    if (h.e.shouldQuit()) {
-        emscripten_cancel_main_loop();
-        h_ptr = null;
-        shutdown(h.e, h.store, h.lit, h);
-    }
+fn webFrame(timestamp_ms: f64, h: *Harness) callconv(.c) bool {
+    frameOnce(h, timestamp_ms / 1000.0);
+    if (!h.e.shouldQuit()) return true;
+    shutdown(h.e, h.store, h.lit, h, h.sctl);
+    return false;
 }
 
 // One frame: device feed -> engine loop -> shadow pass -> present.
-fn frameOnce(h: *Harness) void {
+fn frameOnce(h: *Harness, web_now: f64) void {
     const e = &h.e;
     const opts = h.opts;
     const lit = h.lit;
@@ -643,6 +719,9 @@ fn frameOnce(h: *Harness) void {
         .pointer_pos = if (rl.IsCursorOnScreen()) mouse_pos else null,
     });
 
+    const elapsed = if (is_web) h.sctl.webFrameDelta(web_now) orelse return else @as(f64, rl.GetFrameTime());
+    const dt = if (rl.IsWindowHidden()) 0 else elapsed;
+
     // Pointer deltas feed fbl.camera's orbit state when the mode is
     // orbit (scripts drive fp/follow pointers via the mode surface).
     // Wheel zoom is the same story.
@@ -660,13 +739,6 @@ fn frameOnce(h: *Harness) void {
         @floatFromInt(rl.GetScreenHeight()),
     };
 
-    // Engine loop: game hook -> scene updates + deferred
-    // transitions -> physics fixed-timestep steps. While the window
-    // is hidden the engine policy skips stepping (architecture.md):
-    // feed dt 0, so scenes tick unchanged and the physics
-    // accumulator gains nothing. Script errors fail the frame, not
-    // the engine.
-    const dt: f64 = if (rl.IsWindowHidden()) 0 else @floatCast(rl.GetFrameTime());
     // Camera pose publish: the mode state owns it (orbit/follow/
     // first-person); follow damp needs the frame dt.
     e.cam.tick(@floatCast(dt));
@@ -725,8 +797,19 @@ fn frameOnce(h: *Harness) void {
 
     e.render.beginFrame();
 
+    e.render.beginFrame();
+
     rl.BeginDrawing();
     rl.ClearBackground(opts.clear_color);
+
+    // Viewport feed for the settings getter; an unlocked resolution
+    // follows the window (render resolution separate from viewport size
+    // once a script sets one).
+    e.settings.setViewport(@intCast(@max(0, rl.GetScreenWidth())), @intCast(@max(0, rl.GetScreenHeight())));
+
+    // 3D scene target: internal render texture when a script set a
+    // resolution. The overlay below stays viewport pixels.
+    const scene_rt = h.sctl.rt;
 
     // glTF doubleSided materials are not tracked per-mesh in raylib;
     // mirrored leaf quads (CW winding) vanish under backface culling.
@@ -734,7 +817,8 @@ fn frameOnce(h: *Harness) void {
     // write depth for the canopy to self-shadow correctly.
     rlDisableBackfaceCulling();
 
-    // PASS 1: depth from the light. stats=false: the pass is
+    // PASS 1: depth from the light (window framebuffer target: the
+    // shadow FBO is independent of the scene render texture). stats=false: the pass is
     // engine-internal, render/stats counts the scene draw only. Shadow
     // uniforms upload EVERY frame when the caster can move; the default
     // static rigs keep their set-once latch. A
@@ -785,6 +869,14 @@ fn frameOnce(h: *Harness) void {
         .fovy = 50.0,
         .projection = rl.CAMERA_PERSPECTIVE,
     };
+
+    // Render into the internal-resolution texture when set; aspect-fit
+    // the frame back onto the viewport afterwards.
+    if (scene_rt) |rt| {
+        rl.BeginTextureMode(rt);
+        rl.ClearBackground(opts.clear_color);
+    }
+
     rl.BeginMode3D(cam);
 
     // Engine auto-draw of :mesh entities (stats counted).
@@ -841,6 +933,29 @@ fn frameOnce(h: *Harness) void {
     rl.EndMode3D();
     rlEnableBackfaceCulling();
 
+    if (scene_rt) |rt| {
+        rl.EndTextureMode();
+        // GL textures draw bottom-up: the source rect flips row order.
+        const vw: f32 = @floatFromInt(rl.GetScreenWidth());
+        const vh: f32 = @floatFromInt(rl.GetScreenHeight());
+        const tw: f32 = @floatFromInt(rt.texture.width);
+        const th: f32 = @floatFromInt(rt.texture.height);
+        const scale = @min(vw / tw, vh / th);
+        rl.DrawTexturePro(
+            rt.texture,
+            .{ .x = 0, .y = 0, .width = tw, .height = -th },
+            .{
+                .x = (vw - tw * scale) / 2,
+                .y = (vh - th * scale) / 2,
+                .width = tw * scale,
+                .height = th * scale,
+            },
+            .{ .x = 0, .y = 0 },
+            0,
+            rl.WHITE,
+        );
+    }
+
     // Camera framing: orbit around the mesh bounds once, deferring to
     // script camera ownership (set-mode!/update! set script-driven).
     if (drawn > 0 and !h.did_frame and h.have_bounds and
@@ -867,9 +982,10 @@ fn frameOnce(h: *Harness) void {
         }
     }
 
+    const measured_fps: i32 = if (is_web and h.sctl.web_fps > 0) h.sctl.web_fps else @intCast(@max(0, rl.GetFPS()));
     if (opts.show_fps or fpsDebugEnabled()) {
         var fps_buf: [16]u8 = undefined;
-        const fps_label = std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{rl.GetFPS()}) catch "FPS";
+        const fps_label = std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{measured_fps}) catch "FPS";
         const fps_w = rl.MeasureText(fps_label.ptr, 18);
         const color = if (opts.show_fps) rl.RAYWHITE else rl.DARKGREEN;
         rl.DrawText(fps_label.ptr, rl.GetScreenWidth() - fps_w - 10, 10, 18, color);
@@ -891,7 +1007,7 @@ fn frameOnce(h: *Harness) void {
     }
 
     e.draw.clear();
-    e.render.endFrame(@intCast(@max(0, rl.GetFPS())));
+    e.render.endFrame(@intCast(@max(0, measured_fps)));
 
     h.frames += 1;
     rl.EndDrawing();
@@ -915,9 +1031,31 @@ pub fn run(opts: Opts) !void {
     var owned_store: ?*GltfStore = null;
     var owned_shader: ?rl.Shader = null;
     var owned_harness: ?*Harness = null;
-    defer shutdown(e, owned_store, owned_shader, owned_harness);
+    var owned_sctl: ?*SettingsHost = null;
+    defer shutdown(e, owned_store, owned_shader, owned_harness, owned_sctl);
     if (!rl.IsWindowReady()) return error.WindowInitFailed;
-    rl.SetTargetFPS(targetFps());
+    // Web uses the rAF loop for pacing, so disable raylib's frame delay.
+    const boot_cap = targetFps();
+    if (is_web) {
+        rl.SetTargetFPS(0);
+    } else {
+        rl.SetTargetFPS(boot_cap);
+    }
+    e.settings.setFpsCap(boot_cap); // hook not installed yet: records only
+    e.settings.setViewport(@intCast(rl.GetScreenWidth()), @intCast(rl.GetScreenHeight()));
+
+    const sctl = try fblAlloc().create(SettingsHost);
+    owned_sctl = sctl;
+    sctl.* = .{};
+    e.settings.setHooks(.{
+        .ctx = @ptrCast(sctl),
+        .setResolution = SettingsHost.setResolution,
+        .setFpsCap = SettingsHost.setFpsCap,
+    });
+    // The engine recorded the boot cap earlier; with the hook live,
+    // re-state it so the web skip accumulator engages at boot (same
+    // default as the native binary).
+    e.settings.setFpsCap(boot_cap);
 
     const lit = lit_shader.load();
     if (lit.id == 0) return error.ShaderLoadFailed;
@@ -954,6 +1092,7 @@ pub fn run(opts: Opts) !void {
         .e = e,
         .store = store,
         .lit = lit,
+        .sctl = sctl,
         .shadow_on = render_shadow.knobEnabled(),
         .shadow_locs = lit_shader.shadowLocs(lit),
         .shot = if (is_web) null else shotArgs(),
@@ -962,16 +1101,12 @@ pub fn run(opts: Opts) !void {
     lit_shader.setShadow(lit, h.shadow_locs, ident_mat, 0.0, !h.shadow_on);
 
     if (is_web) {
-        // One frame per rAF callback, never returning: WindowShouldClose's
-        // emscripten_sleep and the ASYNCIFY stack rewind are not paid per
-        // frame; this shape keeps the Jolt hot loops at speed on wasm.
-        h_ptr = h;
-        emscripten_set_main_loop(&webFrame, 0, 1);
-        return;
+        emscripten_request_animation_frame_loop(&webFrame, h);
+        emscripten_exit_with_live_runtime();
     }
 
     while (!rl.WindowShouldClose() and !e.shouldQuit()) {
-        frameOnce(h);
+        frameOnce(h, 0);
         if (h.shot) |s| {
             if (h.frames >= s.frames) {
                 rlDrawRenderBatchActive();
@@ -982,11 +1117,15 @@ pub fn run(opts: Opts) !void {
     }
 }
 
-fn shutdown(e: eng.Engine, store: ?*GltfStore, shader: ?rl.Shader, harness: ?*Harness) void {
+fn shutdown(e: eng.Engine, store: ?*GltfStore, shader: ?rl.Shader, harness: ?*Harness, sctl: ?*SettingsHost) void {
     e.shutdown();
     if (harness) |h| {
         if (h.shadow_pass) |*pass| pass.deinit();
         fblAlloc().destroy(h);
+    }
+    if (sctl) |s| {
+        if (s.rt) |rt| rl.UnloadRenderTexture(rt);
+        fblAlloc().destroy(s);
     }
     if (store) |s| {
         s.models.deinit(fblAlloc());

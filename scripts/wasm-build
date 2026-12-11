@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# Downstream game wasm bundle build (run from the GAME repo root):
+#
+#   zig build wasm          # via the game's build.zig wasm step, or:
+#   scripts/wasm-build --name my-game [--features phys,nav] [--optimize ReleaseSmall] [--release]
+#
+# Everything shared (raylib/janet objects, the engine module wiring,
+# the jolt/zrecast archive recipes, emcc shapes, hot-reload JS, the
+# bundle contract check) lives in the engine's scripts/web-build —
+# this entry assembles one game's inputs on top of it. The engine owns
+# the contracts; game repos redistribute no wasm tooling. Game layout
+# expected: src/main.zig (thin main over the host harness), scripts/
+# (Janet game scripts), optional assets/ (preloaded at /assets).
+#
+# Tools: from FABULA_DIR (the engine checkout, e.g. the sibling repo
+# the package dependency points at) when set — pinned zig + emsdk —
+# else the shared bootstrap cache (~/.cache/fabula/tools, filled by
+# `zig build install-tools`), else a system zig/emcc on PATH.
+set -e
+
+NAME=""
+FEATURES=""
+OPTIMIZE=ReleaseSafe
+RELEASE=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --name) NAME="$2"; shift 2 ;;
+        --features) FEATURES="$2"; shift 2 ;;
+        --optimize)
+            case "${2-}" in
+                Debug|ReleaseFast|ReleaseSafe|ReleaseSmall) OPTIMIZE="$2"; shift 2 ;;
+                *) echo "wasm-build: --optimize expects a Zig optimization mode" >&2; exit 1 ;;
+            esac
+            ;;
+        --release) RELEASE=1; shift 1 ;;
+        *) echo "wasm-build: unknown arg $1" >&2; exit 1 ;;
+    esac
+done
+if [ -z "$NAME" ]; then
+    echo "wasm-build: --name <bundle-name> required" >&2
+    exit 1
+fi
+
+# Engine root: FABULA_DIR when set (tools + vendors), else this
+# script's own checkout — for a fetched git dependency the vendors
+# ship in the package cache, the pinned tools do not (too heavy to
+# package): fall back to a zig/emcc on PATH with a drift warning.
+SELF_ROOT=$(cd "$(dirname "$0")/.." && pwd)
+ROOT=${FABULA_DIR:-$SELF_ROOT}
+if [ ! -d "$ROOT/vendor/raylib/src" ]; then
+    echo "wasm-build: $ROOT is not a fabula checkout (set FABULA_DIR?)" >&2
+    exit 1
+fi
+
+# Toolchain: the engine checkout's pinned tools (FABULA_DIR), the
+# shared bootstrap cache, or a warned system zig/emcc.
+TOOLS_CACHE=${FABULA_TOOLS_DIR:-$HOME/.cache/fabula/tools}
+TOOLCHAIN=system
+if [ -x "$ROOT/tools/zig/zig" ] && [ -x "$ROOT/tools/emsdk/emsdk" ]; then
+    ZIG="$ROOT/tools/zig/zig"
+    EMSDK="$ROOT/tools/emsdk"
+    TOOLCHAIN=pinned
+elif [ -x "$TOOLS_CACHE/zig/zig" ] && [ -x "$TOOLS_CACHE/emsdk/emsdk" ]; then
+    ZIG="$TOOLS_CACHE/zig/zig"
+    EMSDK="$TOOLS_CACHE/emsdk"
+    TOOLCHAIN=cache
+    echo "wasm-build: using the bootstrapped toolchain at $TOOLS_CACHE" >&2
+else
+    ZIG=$(command -v zig) || {
+        echo "wasm-build: no toolchain found: set FABULA_DIR to an engine checkout, run 'zig build install-tools' (or bash <fabula>/scripts/install-tools), or install zig + emsdk on PATH" >&2
+        exit 1
+    }
+    emcc=$(command -v emcc) || true
+    if [ -z "$emcc" ]; then
+        echo "wasm-build: no toolchain found: set FABULA_DIR to an engine checkout, run 'zig build install-tools' (or bash <fabula>/scripts/install-tools), or install zig + emsdk on PATH" >&2
+        exit 1
+    fi
+    echo "wasm-build: WARNING: using the system zig/emcc instead of the engine's pinned toolchain; bundle contracts are version-sensitive" >&2
+fi
+if [ "$TOOLCHAIN" != system ]; then
+    . "$EMSDK/emsdk_env.sh" >/dev/null 2>&1
+fi
+export WEBB_ROOT="$ROOT"
+export WEBB_ZIG="$ZIG"
+. "$ROOT/scripts/web-build"
+# The game bundle carries the game's own exe name (no fabula- prefix).
+WEBB_PREFIX=""
+webb_raylib_objects
+webb_janet_object
+
+phys=$([ "${FEATURES#*phys}" != "$FEATURES" ] && echo 1 || echo 0)
+nav=$([ "${FEATURES#*nav}" != "$FEATURES" ] && echo 1 || echo 0)
+FEATURES_FILE=$(webb_features_file "game-$phys-$nav" "$phys" "$nav")
+
+if [ "$phys" = 1 ]; then webb_jolt_archive; fi
+if [ "$nav" = 1 ]; then webb_recast_archive; fi
+webb_zig_obj "$NAME" src/main.zig "$FEATURES_FILE" "$phys" "$nav" "$OPTIMIZE"
+
+# Hot reload unless released; optional assets at the game root.
+webb_hotreload scripts "$RELEASE"
+PRELOADS=(
+    --preload-file "$ROOT/scripts/lib@/scripts/lib"
+    --preload-file scripts@/scripts
+)
+if [ -d assets ]; then
+    PRELOADS+=(--preload-file assets@/assets)
+fi
+
+extra_flags=()
+archives=()
+if [ "$phys" = 1 ]; then archives+=("$WEBB_TMP/joltc.a"); extra_flags+=(-sDEFAULT_TO_CXX); fi
+if [ "$nav" = 1 ]; then archives+=("$WEBB_TMP/zrecast.a"); extra_flags+=(-sDEFAULT_TO_CXX); fi
+
+# The harness web loop is one frame per rAF callback (no ASYNCIFY: the
+# frame path must not cross a JS boundary).
+webb_link "$NAME" 0 "$WEBB_TMP/$NAME.o" "$WEBB_TMP/janet.o" "${archives[@]}" \
+    "$WEBB_TMP/rcore.o" "$WEBB_TMP/rshapes.o" "$WEBB_TMP/rtextures.o" "$WEBB_TMP/rtext.o" \
+    "$WEBB_TMP/rmodels.o" \
+    "${PRELOADS[@]}" \
+    -sSTACK_SIZE=8388608 \
+    "${extra_flags[@]}"
+
+# The shell's hot reload fetches /scripts/... next to the bundle; the
+# served tree needs the real files linked, not a stale copy.
+if [ ! -e "$WEBB_OUT/scripts" ]; then
+    ln -s ../../scripts "$WEBB_OUT/scripts"
+fi
+
+if webb_guard_one "$NAME" 1 "$phys" "$nav"; then
+    echo "wasm-game ok: $NAME under the bundle contracts"
+else
+    echo "wasm-build: $NAME failed the bundle contracts" >&2
+    exit 1
+fi

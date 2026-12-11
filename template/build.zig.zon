@@ -1,0 +1,18 @@
+.{
+    .name = .my_game,
+    .version = "0.0.1",
+    .fingerprint = 0xe30c18d807aa6eea, // Changing this has security and trust implications.
+    .minimum_zig_version = "0.16.0",
+    .dependencies = .{
+        .fabula = .{
+            .url = "git+https://github.com/rafaeldelboni/fabula.git#587096e4a840197a45b8720bc27da082ccc2f110",
+            .hash = "fabula-0.0.1-p4fVTeNR6AEfn-KNHbnuMKB6OuMI3QPUBSFf-iRU2UBj",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "scripts",
+    },
+}

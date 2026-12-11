@@ -120,21 +120,21 @@ jobs:
 
       - run: tools/install.sh zig
 
-      # scripts/wasm caches its emcc objects/archives (raylib, joltc.a,
+      # scripts/wasm-compile-examples caches its emcc objects/archives (raylib, joltc.a,
       # zrecast.a, janet.o) under zig-out/web/tmp; the key pins the
       # whole emcc input set, so flag/vendor changes rebuild from
       # scratch (deliberate: a stale .o under changed flags would ship
       # the wrong bundle).
       # This one keeps the input-hashed key (unlike the zig caches):
-      # scripts/wasm guards object reuse with [ ! -f ], and emcc objects
+      # the base (scripts/web-build) guards object reuse with [ ! -f ], and emcc objects
       # carry no content address — a flag change must invalidate.
       - name: Cache emcc objects + archives
         uses: actions/cache@v4
         with:
           path: zig-out/web/tmp
-          key: wasm-cc-${{ hashFiles('scripts/wasm', 'vendor/**/*.c', 'vendor/**/*.cpp', 'vendor/**/*.h') }}
+          key: wasm-cc-${{ hashFiles('scripts/wasm-compile-examples', 'scripts/web-build', 'vendor/**/*.c', 'vendor/**/*.cpp', 'vendor/**/*.h') }}
 
-      - run: ./scripts/wasm
+      - run: ./scripts/wasm-compile-examples
 
       # Binary budget floor from docs/architecture.md (ci-enforced).
       - name: Check wasm binary budget

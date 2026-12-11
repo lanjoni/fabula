@@ -1,6 +1,6 @@
 #!/bin/sh
 # Wasm bundle hygiene gate: fails when
-# a bundle's link flags drift from its contract. Run after scripts/wasm.
+# a bundle's link flags drift from its contract. Run after scripts/wasm-compile-examples.
 #
 # Per-bundle contracts:
 # - ASYNCIFY set (BUNDLE flag): triangle, gltf-view, hello-main,
