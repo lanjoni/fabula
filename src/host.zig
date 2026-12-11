@@ -78,6 +78,12 @@ const SettingsHost = struct {
     web_cap: i32 = 0,
     web_last: ?f64 = null,
     web_bank: f64 = 0,
+    // Run-count rolling window: the label/stats number for paced web
+    // runs (raylib's instantaneous GetFPS flickers under 3-2-3 rAF
+    // cadences; the rolling window reads the honest achieved rate).
+    web_run_count: u32 = 0,
+    web_window_start: f64 = 0,
+    web_fps: i32 = 0,
 
     fn setResolution(ctx: *anyopaque, w: u32, h: u32) ?[2]u32 {
         const self: *SettingsHost = @ptrCast(@alignCast(ctx));
@@ -723,11 +729,23 @@ fn frameOnce(h: *Harness) void {
             }
             h.sctl.web_last = now;
             if (h.sctl.web_bank < period) return; // skip this rAF frame
-            // Run: dt spans the real gap since the last run frame.
-            dt = @min(h.sctl.web_bank / 1000.0, 0.25);
+            // Constant dt while pacing healthy: run frames advance game
+            // time by the cap period, so motion steps uniformly across
+            // the 3-2-3 rAF cadence (60 runs still cover exactly one
+            // second). A starved machine (gap well past the period)
+            // falls back to the real gap: slower fps, no slow motion.
+            const gap_s = @min(h.sctl.web_bank / 1000.0, 0.25);
+            const period_s = period / 1000.0;
+            dt = if (gap_s > period_s * 1.5) gap_s else period_s;
             h.sctl.web_bank = @max(0.0, h.sctl.web_bank - period);
             // Keep the bank bounded when rAF stalls (hidden tab).
             h.sctl.web_bank = @min(h.sctl.web_bank, 2 * period);
+            h.sctl.web_run_count += 1;
+            if (now - h.sctl.web_window_start >= 1000.0) {
+                h.sctl.web_fps = @intCast(h.sctl.web_run_count);
+                h.sctl.web_run_count = 0;
+                h.sctl.web_window_start = now;
+            }
         } else {
             h.sctl.web_last = null;
             h.sctl.web_bank = 0;
@@ -976,9 +994,12 @@ fn frameOnce(h: *Harness) void {
         }
     }
 
+    // The label/stats number on web comes from the rolling run-count
+    // window (see the accumulator above).
+    const measured_fps: i32 = if (is_web and h.sctl.web_fps > 0) h.sctl.web_fps else @intCast(@max(0, rl.GetFPS()));
     if (opts.show_fps or fpsDebugEnabled()) {
         var fps_buf: [16]u8 = undefined;
-        const fps_label = std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{rl.GetFPS()}) catch "FPS";
+        const fps_label = std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{measured_fps}) catch "FPS";
         const fps_w = rl.MeasureText(fps_label.ptr, 18);
         const color = if (opts.show_fps) rl.RAYWHITE else rl.DARKGREEN;
         rl.DrawText(fps_label.ptr, rl.GetScreenWidth() - fps_w - 10, 10, 18, color);
@@ -1000,7 +1021,7 @@ fn frameOnce(h: *Harness) void {
     }
 
     e.draw.clear();
-    e.render.endFrame(@intCast(@max(0, rl.GetFPS())));
+    e.render.endFrame(@intCast(@max(0, measured_fps)));
 
     h.frames += 1;
     rl.EndDrawing();
