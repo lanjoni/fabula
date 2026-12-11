@@ -89,7 +89,7 @@ Landed shape:
   to the engine: the template's `build.zig` exposes a `zig build wasm`
   step that runs the engine's `scripts/wasm-build` through the
   dependency path (`dep.path("scripts/wasm-build")`, with `--name` from
-  the game's exe and `--features` opt-in). `scripts/wasm-build` runs
+  the game's exe and configurable `--features`). `scripts/wasm-build` runs
   from the game repo root. It builds the bundle with the pinned tools
   (`FABULA_DIR`), the bootstrapped shared cache (`zig build
   install-tools` into `~/.cache/fabula/tools`), or the system

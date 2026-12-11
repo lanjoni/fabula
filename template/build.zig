@@ -69,6 +69,8 @@ pub fn build(b: *std.Build) void {
     const wasm_cmd = b.addSystemCommand(&.{"bash"});
     wasm_cmd.addFileArg(fabula.path("scripts/wasm-build"));
     wasm_cmd.addArgs(&.{ "--name", "my-game" });
+    // Remove unused features here to reduce the WASM bundle size.
+    wasm_cmd.addArgs(&.{ "--features", "phys,nav" });
     if (!netrepl) {
         wasm_cmd.addArg("--release");
     }

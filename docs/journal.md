@@ -3033,3 +3033,10 @@ Agents read this first; the latest entry is the current truth.
   builds. The optional physics and navigation bundle stepped a body
   and found a path. `scripts/check` and the browser regression probes
   passed.
+
+- 2026-12-10 — The template enables physics and navigation in WASM by
+  default. Dev and release builds booted in Chromium and the release
+  probe stepped a body and found a path. With both features enabled,
+  compiling Zig with ReleaseSmall instead of ReleaseSafe reduced the
+  raw WASM from 3,100,242 to 2,884,009 bytes. The builder continues to
+  use ReleaseSafe. The native smoke test and `scripts/check` passed.
