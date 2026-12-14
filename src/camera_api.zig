@@ -70,7 +70,7 @@ pub const State = struct {
     fn entityPos(self: *State, id: u32) ?[3]f32 {
         const st = self.ent orelse return null;
         const t = st.store.transform(@enumFromInt(id)) orelse return null;
-        return t.pos;
+        return st.store.renderTransform(t.*).pos;
     }
 
     // Per-frame pose publish: harness calls this with the frame dt.

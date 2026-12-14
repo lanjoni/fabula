@@ -95,8 +95,7 @@
           (fbl.render/light-set! light-id {:dir (normalize3 (map (fn [x] (- x)) travel))}))
         # Auto-orbit: yaw += 0.5 rad/s (original speed).
         (fbl.camera/orbit-rotate! (- (/ (* orbit-speed dt) orbit-rads-per-px)) 0)
-        # The robot's dance: per-frame pose advance (wraps at keyframes).
-        (set anim-frame (+ anim-frame 1))
+        (set anim-frame (+ anim-frame (* 60 dt)))
         (fbl.render/anim-frame! robot-h 0 anim-frame)
         # Script-owned HUD.
         (let [stats (fbl.render/stats)]

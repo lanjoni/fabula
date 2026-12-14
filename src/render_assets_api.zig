@@ -38,7 +38,7 @@ pub fn register(env: [*c]j.JanetTable, s: *render_assets.State) fbl.Error!void {
         mod,
         "anim-frame!",
         j.janet_wrap_cfunction(&cfunAnimFrame),
-        "(fbl.render/anim-frame! mesh-handle anim frame)\n\nApply a skinned-asset animation pose; call per frame with your own counting value, the host wraps it modulo the animation's keyframe count. Unknown handles/animations raise.",
+        "(fbl.render/anim-frame! mesh-handle anim frame)\n\nApply a skinned-asset animation pose. Fractional frames blend adjacent poses. The host wraps the frame at the animation's keyframe count.",
     );
     j.janet_def(
         mod,
@@ -304,7 +304,11 @@ fn cfunAnimFrame(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     const id = readHandle(argv[0], "anim-frame!");
     if (!st.exists(id)) j.janet_panic("fbl.render/anim-frame!: unknown mesh handle");
     const anim = indexArg(argv[1], "anim");
-    const frame = indexArg(argv[2], "frame");
+    if (j.janet_checktype(argv[2], j.JANET_NUMBER) == 0)
+        j.janet_panic("fbl.render/anim-frame!: :frame must be a number");
+    const frame = j.janet_unwrap_number(argv[2]);
+    if (!(frame >= 0 and frame <= std.math.maxInt(c_int)))
+        j.janet_panic("fbl.render/anim-frame!: :frame is out of range");
     const hooks = st.anims orelse j.janet_panic("fbl.render/anim-frame!: no animations in this build (no host hook installed)");
     hooks.frame(hooks.ctx, id, anim, frame);
     return j.janet_wrap_nil();
@@ -458,12 +462,12 @@ test "anim cfuns forward to the host hooks, validate handles" {
     // Hook-backed handle: count returns the hook's value; frame passes
     // (handle, anim, frame) through.
     const H = struct {
-        var last: [3]c_int = .{ 0, 0, 0 };
+        var last: struct { handle: u32 = 0, anim: c_int = 0, frame: f64 = 0 } = .{};
         fn count(_: *anyopaque, h: u32) callconv(.c) c_int {
             return if (h == 2) 1 else 0;
         }
-        fn frame(_: *anyopaque, h: u32, a: c_int, f: c_int) callconv(.c) void {
-            last = .{ @intCast(h), a, f };
+        fn frame(_: *anyopaque, h: u32, a: c_int, f: f64) callconv(.c) void {
+            last = .{ .handle = h, .anim = a, .frame = f };
         }
     };
     st.setAnimHooks(.{ .ctx = @ptrCast(st), .count = H.count, .frame = H.frame });
@@ -471,15 +475,20 @@ test "anim cfuns forward to the host hooks, validate handles" {
     const n = try engine.eval("(fbl.render/anim-count 2)");
     try std.testing.expectEqual(@as(c_int, 1), j.janet_unwrap_integer(n));
     _ = try engine.eval("(fbl.render/anim-frame! 2 0 7)");
-    try std.testing.expectEqual(@as(c_int, 2), H.last[0]);
-    try std.testing.expectEqual(@as(c_int, 0), H.last[1]);
-    try std.testing.expectEqual(@as(c_int, 7), H.last[2]);
+    try std.testing.expectEqual(@as(u32, 2), H.last.handle);
+    try std.testing.expectEqual(@as(c_int, 0), H.last.anim);
+    try std.testing.expectEqual(@as(f64, 7), H.last.frame);
+    _ = try engine.eval("(fbl.render/anim-frame! 2 0 1.5)");
+    try std.testing.expectEqual(@as(f64, 1.5), H.last.frame);
 
     // Unknown handles and bad indices raise without touching the hook.
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/anim-count 99)"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/anim-frame! 99 0 3)"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/anim-frame! 2 -1 3)"));
-    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/anim-frame! 2 0 1.5)"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/anim-frame! 2 0 -1.5)"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/anim-frame! 2 0.5 1.5)"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/anim-frame! 2 0 (/ 1.0 0.0))"));
+    try std.testing.expectEqual(@as(f64, 1.5), H.last.frame);
 }
 
 test "gen-mesh! validates specs and forwards to the hook" {

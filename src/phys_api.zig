@@ -82,10 +82,12 @@ pub const State = struct {
     pub fn stepFrame(self: *State, dt_raw: f64) void {
         self.accumulator += dt_raw;
         var steps: usize = 0;
+        var dropped_time = false;
         const dt: f32 = @floatCast(self.fixed_dt);
         while (self.accumulator >= self.fixed_dt) : (steps += 1) {
             if (steps >= self.max_catchup) {
                 self.accumulator = 0; // excess delta is dropped, never one large step
+                dropped_time = true;
                 break;
             }
             for (self.world.characters.items) |character| character.update(dt);
@@ -95,12 +97,16 @@ pub const State = struct {
                     "fabula: physics step failed\n";
                 fbl.logLine(msg);
                 self.accumulator = 0;
+                dropped_time = true;
                 break;
             };
             self.accumulator -= self.fixed_dt;
         }
         self.world.sync(&self.ent.store);
-        self.world.syncCharacters(&self.ent.store);
+        if (dropped_time) {
+            for (self.world.characters.items) |character| character.previous_pos = character.pos();
+        }
+        self.world.syncCharacters(&self.ent.store, @floatCast(self.accumulator / self.fixed_dt));
     }
 };
 
@@ -474,6 +480,45 @@ test "phys stepping: fixed timestep is display-rate independent" {
     // A slow frame (dt 1/20) steps 3 times (catch-up capped at 5).
     try engine.runFrame(1.0 / 20.0);
     try testing.expect(ph.accumulator < 0.0001);
+}
+
+test "character views and follow camera interpolate across uneven frames" {
+    const engine = try test_engine.Engine.boot(.{});
+    defer engine.shutdown();
+    _ = try engine.eval(
+        \\(fbl.phys/set-gravity! [0 0 0])
+        \\(def player (fbl.phys/character-new! {:origin :player :half-height 0.5 :radius 0.3}))
+        \\(fbl.ent/new! :view {:position-source player :pos [0 -0.8 0]})
+        \\(fbl.phys/character-set-velocity! player [3 0 0])
+        \\(fbl.camera/set-mode! :follow {:target player :offset [0 5 5] :lerp 1000})
+    );
+    try engine.runFrame(1.0 / 60.0);
+    engine.cam.tick(1.0 / 60.0);
+    const store = &engine.ent.store;
+    const player = store.transform(@enumFromInt(1)).?;
+    const view = store.transform(@enumFromInt(2)).?;
+
+    try engine.runFrame(0.0166);
+    engine.cam.tick(0.0166);
+    try testing.expectApproxEqAbs(@as(f32, 0.05), player.pos[0], 0.0001);
+    try testing.expectApproxEqAbs(@as(f32, 3 * 0.0166), store.renderTransform(view.*).pos[0], 0.0001);
+    try testing.expectApproxEqAbs(store.renderTransform(view.*).pos[0], engine.cam.target[0], 0.0001);
+    try testing.expectApproxEqAbs(@as(f32, -0.8), store.renderTransform(view.*).pos[1], 0.0001);
+
+    try engine.runFrame(0.0168);
+    engine.cam.tick(0.0168);
+    try testing.expectApproxEqAbs(@as(f32, 0.15), player.pos[0], 0.0001);
+    try testing.expectApproxEqAbs(@as(f32, 3 * 0.0334), store.renderTransform(view.*).pos[0], 0.0001);
+    try testing.expectApproxEqAbs(store.renderTransform(view.*).pos[0], engine.cam.target[0], 0.0001);
+
+    try engine.runFrame(0.25);
+    try testing.expectEqual(player.pos[0], store.renderTransform(view.*).pos[0]);
+    try engine.runFrame(0.005);
+    try testing.expectEqual(player.pos[0], store.renderTransform(view.*).pos[0]);
+
+    _ = try engine.eval("(fbl.ent/remove-by-origin! :player)");
+    const remaining_view = store.transform(@enumFromInt(2)).?;
+    try testing.expectEqual(remaining_view.pos, store.renderTransform(remaining_view.*).pos);
 }
 
 test "phys cfuns: character controller through the engine loop" {

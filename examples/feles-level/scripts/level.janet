@@ -147,15 +147,15 @@
 (def- score-scale [0.35 0.35 0.35])
 
 (defn- actor-view! [id mesh]
-  (fbl.ent/new! origin {:mesh mesh :pos (fbl.ent/get-pos id) :scale actor-scale}))
+  (fbl.ent/new! origin {:mesh mesh :position-source id :scale actor-scale}))
 
 (defn- create-views! [state]
   (let [player-mesh (fbl.render/gen-mesh! unit-sphere [0.23 0.71 0.78])]
-    (put state :player-view (actor-view! (state :player) player-mesh)))
+    (actor-view! (state :player) player-mesh))
   (when (not (empty? (state :enemies)))
     (let [mesh (fbl.render/gen-mesh! unit-sphere [0.85 0.21 0.17])]
       (each enemy (state :enemies)
-        (put enemy :view (actor-view! (enemy :id) mesh)))))
+        (actor-view! (enemy :id) mesh))))
   (when (not (empty? (state :scores)))
     (let [mesh (fbl.render/gen-mesh! unit-sphere [0.88 0.54 0.10])]
       (each score (state :scores)

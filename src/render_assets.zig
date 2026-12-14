@@ -118,7 +118,7 @@ pub const AnimHooks = struct {
     // Applies a pose; `frame` may be any count-up value — the host
     // wraps it modulo the animation's keyframe count (the demo
     // semantics).
-    frame: *const fn (ctx: *anyopaque, handle: u32, anim: c_int, frame: c_int) callconv(.c) void,
+    frame: *const fn (ctx: *anyopaque, handle: u32, anim: c_int, frame: f64) callconv(.c) void,
 };
 
 pub const Entry = struct {

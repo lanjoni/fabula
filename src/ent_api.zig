@@ -17,7 +17,7 @@ var registered: ?*State = null;
 pub fn register(env: [*c]j.JanetTable, s: *State) fbl.Error!void {
     registered = s;
     const mod = try fbl.module(env, "ent");
-    j.janet_def(mod, "new!", j.janet_wrap_cfunction(&cfunNew), "(fbl.ent/new! origin props)\n\nSpawn an entity with the given origin (keyword/symbol/string) and props table/struct -> the entity id. Engine-managed prop keys: :mesh (a mesh handle from fbl.render/load-gltf), :pos [x y z], :rot [x y z w], :scale [x y z]. Any other keys become the entity's private data (see fbl.ent/data).");
+    j.janet_def(mod, "new!", j.janet_wrap_cfunction(&cfunNew), "(fbl.ent/new! origin props)\n\nSpawn an entity with the given origin (keyword/symbol/string) and props table/struct -> the entity id. Engine-managed prop keys: :mesh (a mesh handle from fbl.render/load-gltf), :pos [x y z], :rot [x y z w], :scale [x y z], :position-source (an existing entity id). With :position-source, rendering adds the source's displayed position to :pos. Any other keys become the entity's private data (see fbl.ent/data).");
     j.janet_def(mod, "destroy!", j.janet_wrap_cfunction(&cfunDestroy), "(fbl.ent/destroy! id)\n\nDestroy one entity. Mesh references release; GPU resources free when a handle's last user goes.");
     j.janet_def(mod, "remove-by-origin!", j.janet_wrap_cfunction(&cfunRemoveByOrigin), "(fbl.ent/remove-by-origin! origin)\n\nBulk teardown of every entity with the given origin -> count removed. One call reloads a level or clears a group.");
     j.janet_def(mod, "set-pos!", j.janet_wrap_cfunction(&cfunSetPos), "(fbl.ent/set-pos! id [x y z])");
@@ -167,7 +167,8 @@ fn copyBag(props: j.Janet) j.Janet {
         if (j.janet_equals(key, j.janet_ckeywordv("mesh")) != 0 or
             j.janet_equals(key, j.janet_ckeywordv("pos")) != 0 or
             j.janet_equals(key, j.janet_ckeywordv("rot")) != 0 or
-            j.janet_equals(key, j.janet_ckeywordv("scale")) != 0) continue;
+            j.janet_equals(key, j.janet_ckeywordv("scale")) != 0 or
+            j.janet_equals(key, j.janet_ckeywordv("position-source")) != 0) continue;
         const value = j.janet_get(props, key);
         j.janet_put(bag, key, value);
     }
@@ -185,6 +186,11 @@ fn cfunNew(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     if (hasKey(props, "pos")) transform.pos = readVecN(j.janet_get(props, j.janet_ckeywordv("pos")), 3, "new!", "pos");
     if (hasKey(props, "rot")) transform.rot = readVecN(j.janet_get(props, j.janet_ckeywordv("rot")), 4, "new!", "rot");
     if (hasKey(props, "scale")) transform.scale = readVecN(j.janet_get(props, j.janet_ckeywordv("scale")), 3, "new!", "scale");
+    if (hasKey(props, "position-source")) {
+        const id = idOf(j.janet_get(props, j.janet_ckeywordv("position-source")), "new!");
+        if (!st.store.alive(id)) j.janet_panic("fbl.ent/new!: unknown :position-source entity");
+        transform.position_source = id;
+    }
 
     const mesh = j.janet_get(props, j.janet_ckeywordv("mesh"));
     const handle: ?u32 = if (j.janet_checktype(mesh, j.JANET_NIL) != 0) null else meshHandle(st, mesh);

@@ -99,6 +99,11 @@ Create an entity with a required `origin` for bulk cleanup. Pass a
 mutable `props` table or a struct literal that the engine copies into a
 table. It can contain `:mesh` (a handle from `fbl.render/load-gltf`),
 `:pos [x y z]`, `:rot [x y z w]`, `:scale [x y z]`, and script-private keys.
+Set `:position-source` to an existing entity id to draw the mesh at that
+entity's displayed position plus `:pos`. Character controllers supply an
+interpolated position. The offset stays in world axes, and
+`fbl.ent/get-pos` on the mesh entity returns the stored offset. If the
+source is removed, rendering uses the stored position alone.
 
 ### `(fbl.ent/destroy! id)`
 
@@ -264,8 +269,9 @@ has none.
 
 ### `(fbl.render/anim-frame! handle anim frame)`
 
-Apply an animation pose each frame. The script updates `frame`, and the
-host wraps it at the animation's keyframe count.
+Apply an animation pose each frame. The animation index is an integer.
+The host wraps the non-negative `frame` at the animation's keyframe
+count. Fractional frames blend adjacent poses.
 
 ### `(fbl.render/gen-mesh! spec color?)` → mesh handle
 

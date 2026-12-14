@@ -15,11 +15,11 @@
   (put data :clip-time 0))
 
 (defn update!
-  "Pose the robot for the current clip and advance its timer."
+  "Advance the clip timer and pose the robot."
   [mesh data dt]
+  (update data :clip-time + dt)
   (let [clip (clips (data :clip))
-        frame (math/floor (* 60 (data :clip-time)))
+        frame (* 60 (data :clip-time))
         last-frame (clip :last)]
     (fbl.render/anim-frame! mesh (clip :index)
-                            (if (clip :loop) (mod frame last-frame) (min frame last-frame)))
-    (update data :clip-time + dt)))
+                            (if (clip :loop) (mod frame last-frame) (min frame last-frame)))))

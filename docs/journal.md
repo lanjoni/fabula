@@ -3067,3 +3067,13 @@ Agents read this first; the latest entry is the current truth.
 
 - 2026-12-11 — Put Janet signatures above their descriptions and
   rewrote the hot reload guide around the development workflow.
+
+- 2026-12-14 — Smoothed GLB animation and character motion on uneven
+  render frames. Fractional animation frames reach raylib. Character
+  views and the follow camera use the same interpolated position after
+  physics, and gameplay reads the current simulation position.
+  A regression test covers two callbacks with zero and two physics
+  steps. All 279 tests and 12 WASM bundles passed. Robot Arena and
+  Feles Tales ran natively. On the 240 Hz Intel display, Chromium ran
+  Robot Arena with 1280×800 and 2560×1600 render targets. The 95th
+  percentile between WebGL frame submissions was 16.9 ms at both sizes.

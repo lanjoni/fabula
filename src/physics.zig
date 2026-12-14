@@ -332,7 +332,7 @@ pub const World = struct {
         errdefer impl.destroy();
         const entity = try store.spawn(origin);
         store.transform(entity).?.pos = desc.pos;
-        character.* = .{ .world = self, .entity = entity, .impl = impl };
+        character.* = .{ .world = self, .entity = entity, .impl = impl, .previous_pos = desc.pos };
         self.characters.appendAssumeCapacity(character);
         return character;
     }
@@ -349,8 +349,8 @@ pub const World = struct {
     }
 
     // Writes each character's position into its linked entity transform.
-    pub fn syncCharacters(self: *World, store: *ecs.Store) void {
-        for (self.characters.items) |character| character.syncEntity(store);
+    pub fn syncCharacters(self: *World, store: *ecs.Store, alpha: f32) void {
+        for (self.characters.items) |character| character.syncEntity(store, alpha);
     }
 
     pub fn characterCount(self: *const World) usize {
@@ -491,12 +491,14 @@ pub const Character = struct {
     world: *World,
     entity: ecs.Entity,
     impl: *zphy.CharacterVirtual,
+    previous_pos: [3]f32,
 
     pub fn destroy(self: *Character) void {
         self.world.removeCharacter(self);
     }
 
     pub fn update(self: *Character, dt: f32) void {
+        self.previous_pos = self.pos();
         const g = self.world.physics.getGravity();
         const g2 = g[0] * g[0] + g[1] * g[1] + g[2] * g[2];
         if (g2 > 0) {
@@ -531,6 +533,7 @@ pub const Character = struct {
 
     pub fn setPos(self: *Character, p: [3]f32) void {
         self.impl.setPosition(p);
+        self.previous_pos = p;
     }
 
     pub fn velocity(self: *const Character) [3]f32 {
@@ -549,9 +552,14 @@ pub const Character = struct {
         return self.impl.getGroundState() == .on_ground;
     }
 
-    pub fn syncEntity(self: *const Character, store: *ecs.Store) void {
+    pub fn syncEntity(self: *const Character, store: *ecs.Store, alpha: f32) void {
         const t = store.transform(self.entity) orelse return;
         t.pos = self.pos();
+        var displayed: [3]f32 = undefined;
+        for (&displayed, self.previous_pos, t.pos) |*axis, prev, curr| {
+            axis.* = prev + (curr - prev) * alpha;
+        }
+        t.render_pos = displayed;
     }
 };
 
@@ -730,7 +738,7 @@ test "character lands, walks and jumps on a floor" {
 
     // Teardown keeps the sync true; the character has no rigid body.
     try testing.expectEqual(@as(u32, 1), world.physics.getNumBodies());
-    world.syncCharacters(&store);
+    world.syncCharacters(&store, 1);
     try testing.expectApproxEqAbs(landed[1], store.transform(character.entity).?.pos[1], 0.001);
 }
 

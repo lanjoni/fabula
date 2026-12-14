@@ -43,7 +43,8 @@
         data (fbl.ent/data player)
         mesh (fbl.render/load-gltf "assets/examples/robot.glb")
         model (fbl.ent/new! :robot-arena
-                            {:mesh mesh :pos [0 0 4] :rot [0 1 0 0] :scale [0.40 0.40 0.40]})]
+                            {:mesh mesh :position-source player :pos [0 (- player-center) 0]
+                             :rot [0 1 0 0] :scale [0.40 0.40 0.40]})]
     (put data :health max-health)
     (put data :grace 0)
     (put data :facing [0 -1])
@@ -94,5 +95,4 @@
     (let [speed (if (or (state :result) (= (data :clip) :damage)) 0
                   (* (config :walk-speed) (if (= (data :clip) :punch) 0.4 1)))]
       (fbl.phys/character-set-velocity! player [(* move-x speed) y-speed (* move-z speed)])
-      (fbl.ent/set-pos! model (planar/at-height pos (- (pos 1) player-center)))
       (animation/update! (state :mesh) data dt))))

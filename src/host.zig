@@ -272,15 +272,15 @@ const GltfStore = struct {
         return a.count;
     }
 
-    fn animFrame(ctx: *anyopaque, handle: u32, anim: c_int, frame: c_int) callconv(.c) void {
+    fn animFrame(ctx: *anyopaque, handle: u32, anim: c_int, frame: f64) callconv(.c) void {
         const self: *GltfStore = @ptrCast(@alignCast(ctx));
         const model = self.models.get(handle) orelse return;
         const a = self.anims.get(handle) orelse return;
         if (anim < 0 or anim >= a.count) return;
         const kf = a.ptr[@intCast(anim)].keyframeCount;
         if (kf <= 0) return;
-        // The demo's per-frame advance: frame wraps at the keyframes.
-        rl.UpdateModelAnimation(model.model, a.ptr[@intCast(anim)], @floatFromInt(@mod(frame, kf)));
+        const wrapped = @mod(frame, @as(f64, @floatFromInt(kf)));
+        rl.UpdateModelAnimation(model.model, a.ptr[@intCast(anim)], @floatCast(wrapped));
     }
 
     // rlgl state fns compiled into raylib but absent from raylib.h
@@ -557,8 +557,8 @@ fn drawMeshEntities(
         const handle = e.ent.meshes.get(@intCast(entry.id.id())) orelse continue;
         // Baked batches draw their uploaded batch meshes with the
         // borrowed source materials; models draw their meshes.
+        const m = eng.ecs.toMat(e.ent.store.renderTransform(entry.transform));
         if (store.bakes.getPtr(handle)) |blist| {
-            const m = eng.ecs.toMat(entry.transform);
             rlPushMatrix();
             rlMultMatrixf(@ptrCast(&m));
             for (blist.*) |*b| {
@@ -571,7 +571,6 @@ fn drawMeshEntities(
         }
         const asset = store.models.get(handle) orelse continue;
         const model = asset.model;
-        const m = eng.ecs.toMat(entry.transform);
         rlPushMatrix();
         rlMultMatrixf(@ptrCast(&m));
         var smi: usize = 0;
@@ -595,7 +594,7 @@ fn refreshMeshBounds(h: *Harness) void {
     var meshes = ent.meshes.iterator();
     while (meshes.next()) |mesh| {
         const transform = ent.store.transform(@enumFromInt(mesh.key_ptr.*)) orelse continue;
-        const matrix = eng.ecs.toMat(transform.*);
+        const matrix = eng.ecs.toMat(ent.store.renderTransform(transform.*));
         const handle = mesh.value_ptr.*;
         if (h.store.bakes.get(handle)) |batch| {
             for (batch) |part| {
@@ -739,9 +738,8 @@ fn frameOnce(h: *Harness, web_now: f64) void {
         @floatFromInt(rl.GetScreenHeight()),
     };
 
-    // Camera pose publish: the mode state owns it (orbit/follow/
-    // first-person); follow damp needs the frame dt.
-    e.cam.tick(@floatCast(dt));
+    const following = e.cam.mode == .follow;
+    if (!following) e.cam.tick(@floatCast(dt));
 
     // A per-frame script error must NOT skip the present: an aborted
     // frame here used to freeze the window (and starve FABULA_SHOT's
@@ -749,6 +747,8 @@ fn frameOnce(h: *Harness, web_now: f64) void {
     // renders and carries a red hint; engine-side logs carry details.
     var script_error = false;
     if (e.runFrame(dt)) |_| {} else |_| script_error = true;
+    // During input, follow-mode picking uses the camera the player last saw.
+    if (following or e.cam.mode == .follow) e.cam.tick(@floatCast(dt));
 
     // Protocol: just-pressed flags clear at end of frame, after the
     // update callbacks.

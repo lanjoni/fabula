@@ -764,7 +764,7 @@ test "shadowmap port spawns gen-mesh geometry" {
         fn count(_: *anyopaque, _: u32) callconv(.c) c_int {
             return 0; // anim-count 0 while a frame call is the demo's host duty
         }
-        fn frame(_: *anyopaque, _: u32, _: c_int, _: c_int) callconv(.c) void {}
+        fn frame(_: *anyopaque, _: u32, _: c_int, _: f64) callconv(.c) void {}
     };
     st.setAnimHooks(.{ .ctx = @ptrCast(st), .count = A.count, .frame = A.frame });
 
