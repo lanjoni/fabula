@@ -25,7 +25,7 @@ jobs:
 
       - run: tools/zig/zig fmt build.zig src/ --check
 
-      - run: diff -u examples/README.md <(scripts/example-index readme)
+      - run: scripts/example-index check
 
   test:
     runs-on: ubuntu-latest

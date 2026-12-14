@@ -1,3 +1,8 @@
+---
+title: Scripting guide
+slug: scripting
+---
+
 # Fabula scripting conventions
 
 This guide covers the conventions used by Fabula's Janet examples.

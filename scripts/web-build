@@ -346,8 +346,7 @@ ZRECAST_SRC=(
 # poll its sources). WEBB_POSTJS then feeds webb_link.
 webb_hotreload() {
     local scripts_root=$1 release=$2
-    WEBB_PAGE_ARGS=(--pre-js "$WEBB_ROOT/scripts/web-options.js" \
-                    --post-js "$WEBB_ROOT/scripts/web-viewport.js")
+    WEBB_PAGE_ARGS=(--post-js "$WEBB_ROOT/scripts/web-viewport.js")
     WEBB_POSTJS=()
     if [ "$release" = 1 ]; then
         return

@@ -1,3 +1,8 @@
+---
+title: Janet API reference
+slug: protocol
+---
+
 # Fabula Janet protocol
 
 This is the API reference for Janet game scripts, editor tools, and

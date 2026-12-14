@@ -1,3 +1,8 @@
+---
+title: Journal
+slug: journal
+---
+
 # Fabula — Decision Journal
 
 This log was written for AI agents working on Fabula. For guides to
@@ -3090,3 +3095,27 @@ Agents read this first; the latest entry is the current truth.
 - 2026-12-14 — Fixed timed playback to show the first pose when a clip
   starts, even after a long frame. All glTF channels contribute to clip
   duration. The skeleton holds its last pose through any remaining time.
+
+- 2026-12-14 — Simplified the site build and refreshed the theme.
+  docs/*.md now carry their own title/slug frontmatter, and all five
+  document pages (roadmap and journal included) publish as standalone
+  pages. The home page is the README itself, so site and repo share
+  the same intro. The README example table is generated from the
+  scripts/web-bundles catalog between start/end markers:
+  example-index check guards it in pull requests and site builds, and
+  example-index update refreshes it in release CI, which commits the
+  change to main when the catalog moved. Rewrote scripts/build-pages: one awk
+  pass rewrites relative links (site pages for docs/*.md, repo
+  blob/tree for everything else), drops the source title heading, and
+  ids ##+ headings. The footer version badge links to the current tag
+  on release (GITHUB_REF_NAME) or the short commit otherwise, injected
+  through templates/partials/version.html. New itch.io/Godot-inspired
+  dark theme: sticky header with a real nav menu (brand links home,
+  no Home item), gradient brand mark and title underline, panel-style
+  code blocks, and a footer with GitHub and the version badge.
+  Removed the `?uncapped` FPS knob (scripts/web-options.js and its
+  web-build pre-js); FABULA_MAXFPS stays for native development. Gates: zig build test
+  (one flaky fail under local load, three consecutive green runs),
+  ReleaseSafe native, and all 12 wasm release bundles; build-pages
+  rendered the site locally and Chromium booted a bundle without the
+  removed pre-js.

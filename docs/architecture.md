@@ -1,3 +1,8 @@
+---
+title: Architecture guide
+slug: architecture
+---
+
 # Fabula architecture
 
 Fabula is a 3D game engine written in Zig. Game code runs in Janet, so
@@ -113,9 +118,10 @@ In GitHub Settings → Pages, set the source to **GitHub Actions**.
 If the `github-pages` environment restricts deployments, allow tags
 matching `v*` there.
 
-Add or edit examples in `scripts/web-bundles`. The compiler, bundle
-checks, and site index read that catalog. Regenerate the GitHub guide
-with `scripts/example-index readme > examples/README.md`.
+Add or edit examples in `scripts/web-bundles`; the compiler, bundle
+checks, and the README example table read that catalog. Refresh the
+README table with `scripts/example-index update`. Pull requests check
+the table, and release CI commits a refresh alongside the Pages build.
 
 To preview the release site, run `scripts/wasm-compile-examples --release`,
 then run `scripts/build-pages` with Stabilis 0.1.19 on `PATH` or set
