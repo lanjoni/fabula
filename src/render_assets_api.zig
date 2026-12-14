@@ -28,6 +28,7 @@ pub fn register(env: [*c]j.JanetTable, s: *render_assets.State) fbl.Error!void {
         j.janet_wrap_cfunction(&cfunNodes),
         "(fbl.render/gltf-nodes handle)\n\nReturn node tables in file order. :pos, :rot and :scale are local. :parent and :children are zero-based node indices. :active marks the default scene. :world-pos, :world-rot, :world-scale and :world-matrix describe world transforms. :mesh is a geometry reference for a mesh node, :bounds holds its local [min max], and :light carries KHR_lights_punctual data. :extras contains the node's custom properties.",
     );
+    j.janet_def(mod, "load-cubicmap!", j.janet_wrap_cfunction(&cfunLoadCubicmap), "(fbl.render/load-cubicmap! image atlas size)\n\nBuild a textured mesh from a black and white image with cell size [w h d]. Returns {:mesh handle :width w :height h :cells bytes}. Cells are row-major bytes, 1 for walls and 0 for passages.");
     j.janet_def(
         mod,
         "anim-count",
@@ -91,6 +92,38 @@ fn cfunLoad(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
         error.GenFailed => j.janet_panic("fbl.render/load-gltf: unreachable failure"),
     };
     return j.janet_wrap_integer(@intCast(handle));
+}
+
+fn cfunLoadCubicmap(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 3);
+    const st = registered orelse j.janet_panic("asset state not initialized");
+    const image = cubicmapPath(argv[0]);
+    const atlas = cubicmapPath(argv[1]);
+    const size = readVecN(argv[2], 3, "load-cubicmap!", "size");
+    const handle, const map = st.loadCubicmap(image, atlas, size) catch |err| switch (err) {
+        error.LoadFailed => j.janet_panic("fbl.render/load-cubicmap!: cannot load map or atlas"),
+        error.ParseFailed => j.janet_panic("fbl.render/load-cubicmap!: map must use opaque black and white pixels and have at most 65536 cells"),
+        error.GenFailed => j.janet_panic("fbl.render/load-cubicmap!: invalid mesh size or mesh generation failed"),
+        error.OutOfMemory => j.janet_panic("fbl.render/load-cubicmap!: out of memory"),
+    };
+    defer st.allocator.free(map.cells);
+    const tbl = j.janet_table(4);
+    const result = j.janet_wrap_table(tbl);
+    j.janet_gcroot(result);
+    j.janet_table_put(tbl, j.janet_ckeywordv("mesh"), j.janet_wrap_number(@floatFromInt(handle)));
+    j.janet_table_put(tbl, j.janet_ckeywordv("width"), j.janet_wrap_integer(map.width));
+    j.janet_table_put(tbl, j.janet_ckeywordv("height"), j.janet_wrap_integer(map.height));
+    j.janet_table_put(tbl, j.janet_ckeywordv("cells"), j.janet_stringv(map.cells.ptr, @as(i32, @intCast(map.cells.len))));
+    _ = j.janet_gcunroot(result);
+    return result;
+}
+
+fn cubicmapPath(value: j.Janet) [:0]const u8 {
+    const path = j.janet_getstring(&value, 0);
+    const bytes = path[0..@intCast(j.janet_string_head(path).*.length)];
+    if (bytes.len == 0 or std.mem.indexOfScalar(u8, bytes, 0) != null)
+        j.janet_panic("fbl.render/load-cubicmap!: expected a nonempty asset path");
+    return path[0..bytes.len :0];
 }
 
 fn cfunNodes(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
@@ -550,6 +583,31 @@ test "gen-mesh! validates specs and forwards to the hook" {
     // gltf-nodes of a generated handle is an empty node list.
     const count = try engine.eval("(length (fbl.render/gltf-nodes (fbl.render/gen-mesh! {:kind :cube :size [1 1 1]})))");
     try std.testing.expectEqual(@as(c_int, 0), j.janet_unwrap_integer(count));
+}
+
+test "cubicmap load cleans up failed loads and follows entity lifetime" {
+    const engine = try @import("engine.zig").Engine.boot(.{});
+    defer engine.shutdown();
+    const st = engine.assets;
+    const Hooks = struct {
+        fn load(_: *anyopaque, allocator: std.mem.Allocator, _: u32, image: [:0]const u8, atlas: [:0]const u8, size: [3]f32) render_assets.LoadError!render_assets.Cubicmap {
+            if (!std.mem.eql(u8, image, "map.png") or !std.mem.eql(u8, atlas, "atlas.png")) return error.LoadFailed;
+            if (!std.mem.eql(f32, &size, &.{ 2, 1, 2 })) return error.GenFailed;
+            return .{ .width = 2, .height = 1, .cells = try allocator.dupe(u8, &.{ 1, 0 }) };
+        }
+    };
+    st.cubicmap_loader = .{ .ctx = st, .load = Hooks.load };
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/load-cubicmap! \"bad\" \"atlas.png\" [2 1 2])"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/load-cubicmap! \"map.png\" \"atlas.png\" [2 0 2])"));
+    try std.testing.expectEqual(@as(usize, 0), st.entries.count());
+    try std.testing.expect(try engine.evalBoolean(
+        \\(let [map (fbl.render/load-cubicmap! "map.png" "atlas.png" [2 1 2])]
+        \\  (fbl.ent/new! :maze {:mesh (map :mesh)})
+        \\  (and (= 2 (map :width)) (= 1 (map :height)) (= 1 (get (map :cells) 0)) (= 0 (get (map :cells) 1))))
+    ));
+    try std.testing.expectEqual(@as(usize, 1), st.entries.count());
+    _ = try engine.eval("(fbl.ent/remove-by-origin! :maze)");
+    try std.testing.expectEqual(@as(usize, 0), st.entries.count());
 }
 
 test "bake! validates entries and forwards to the hook" {

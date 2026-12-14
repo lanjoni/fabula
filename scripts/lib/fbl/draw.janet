@@ -50,6 +50,18 @@ Queue a 3D line segment from to."
 Queue a solid ground plane."
   nil)
 
+(def rectangle!
+  "(fbl.draw/rectangle! bounds color)
+
+Queue a filled rectangle [x y width height] in viewport pixels."
+  nil)
+
+(def rectangle-wires!
+  "(fbl.draw/rectangle-wires! bounds color)
+
+Queue a one-pixel rectangle outline [x y width height] in viewport pixels."
+  nil)
+
 (def sphere!
   "(fbl.draw/sphere! pos radius color &opt position-source)
 

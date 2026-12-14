@@ -25,6 +25,8 @@ pub fn register(env: [*c]j.JanetTable, q: *draw.Queue) fbl.Error!void {
     j.janet_def(mod, "grid!", j.janet_wrap_cfunction(jz.cfun("grid!", grid)), "(fbl.draw/grid! rows spacing)\n\nQueue the debug grid rows x rows.");
     j.janet_def(mod, "text!", j.janet_wrap_cfunction(jz.cfun("text!", text)), "(fbl.draw/text! string x y size color)\n\nQueue 2D text at x y (screen pixels), font size in points.");
     j.janet_def(mod, "circle-wires!", j.janet_wrap_cfunction(jz.cfun("circle-wires!", circleWires)), "(fbl.draw/circle-wires! center radius color)\n\nQueue a 2D circle outline in viewport pixels. The center is [x y] and the radius must be positive.");
+    j.janet_def(mod, "rectangle!", j.janet_wrap_cfunction(jz.cfun("rectangle!", rectangle)), "(fbl.draw/rectangle! bounds color)\n\nQueue a filled rectangle [x y width height] in viewport pixels.");
+    j.janet_def(mod, "rectangle-wires!", j.janet_wrap_cfunction(jz.cfun("rectangle-wires!", rectangleWires)), "(fbl.draw/rectangle-wires! bounds color)\n\nQueue a one-pixel rectangle outline [x y width height] in viewport pixels.");
     // Re-merge so the merged prefix bindings see the cfuns just bound.
     try fbl.merge(env, "draw");
 }
@@ -251,6 +253,27 @@ fn circleWires(center: j.Janet, radius: j.Janet, color: j.Janet) j.Janet {
         .params = .{ r, 0, 0 },
         .color = readColor(color, "circle-wires!"),
     });
+}
+
+fn queueRectangle(kind: draw.Kind, name: []const u8, bounds: j.Janet, color: j.Janet) j.Janet {
+    if (seqLen(bounds) != 4) fbl.panicFmt(&msg_buf, "fbl.draw/{s}: bounds must be [x y width height]", .{name});
+    const width = numberAt(bounds, 2, name, "width");
+    const height = numberAt(bounds, 3, name, "height");
+    if (width <= 0 or height <= 0) fbl.panicFmt(&msg_buf, "fbl.draw/{s}: width and height must be positive", .{name});
+    return push(.{
+        .kind = kind,
+        .pos = .{ numberAt(bounds, 0, name, "x"), numberAt(bounds, 1, name, "y"), 0 },
+        .params = .{ width, height, 0 },
+        .color = readColor(color, name),
+    });
+}
+
+fn rectangle(bounds: j.Janet, color: j.Janet) j.Janet {
+    return queueRectangle(.rectangle, "rectangle!", bounds, color);
+}
+
+fn rectangleWires(bounds: j.Janet, color: j.Janet) j.Janet {
+    return queueRectangle(.rectangle_wires, "rectangle-wires!", bounds, color);
 }
 
 fn text(msg: j.Janet, x: j.Janet, y: j.Janet, size: j.Janet, color: j.Janet) j.Janet {

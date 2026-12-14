@@ -56,6 +56,12 @@ Remove a light by id (from light-add!)."
 Update a light's props (same keys as light-add!; light-set! per frame drives moving lights). Only the given keys change; kind/shadow/enabled changes recompute the budget rig."
   nil)
 
+(def load-cubicmap!
+  "(fbl.render/load-cubicmap! image atlas size)
+
+Build a textured mesh from a black and white image with cell size [w h d]. Returns {:mesh handle :width w :height h :cells bytes}. Cells are row-major bytes, 1 for walls and 0 for passages."
+  nil)
+
 (def load-gltf
   "(fbl.render/load-gltf path)
 

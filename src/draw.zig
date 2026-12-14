@@ -21,6 +21,8 @@ pub const Kind = enum {
     text,
     line,
     circle_wires,
+    rectangle,
+    rectangle_wires,
 };
 
 pub const Item = struct {

@@ -2,6 +2,7 @@ const std = @import("std");
 const input = @import("input.zig");
 const fbl = @import("fbl.zig");
 const j = @import("janet_h.zig");
+const jz = @import("jz.zig");
 
 // The fbl.input/ cfuns (docs/protocol.md). The engine owns one input
 // State per booted environment; cfuns reach it through this module handle.
@@ -39,6 +40,10 @@ pub fn register(env: [*c]j.JanetTable, s: *input.State) fbl.Error!void {
         j.janet_wrap_cfunction(&cfunPointerPos),
         "(fbl.input/pointer-pos) -> [x y] or nil\n\nCurrent pointer position in viewport pixels, or nil when the pointer is outside the viewport.",
     );
+    j.janet_def(mod, "pointer-delta", j.janet_wrap_cfunction(jz.cfun("pointer-delta", pointerDelta)), "(fbl.input/pointer-delta)\n\nReturn pointer movement [dx dy] in pixels since the last update.");
+    j.janet_def(mod, "axis", j.janet_wrap_cfunction(jz.cfun("axis", axis)), "(fbl.input/axis action)\n\nReturn the strongest signed gamepad axis value bound to an action, from -1 to 1.");
+    j.janet_def(mod, "pointer-captured?", j.janet_wrap_cfunction(jz.cfun("pointer-captured?", pointerCaptured)), "(fbl.input/pointer-captured?)\n\nReturn true while the window has captured the pointer.");
+    j.janet_def(mod, "set-pointer-capture!", j.janet_wrap_cfunction(jz.cfun("set-pointer-capture!", setPointerCapture)), "(fbl.input/set-pointer-capture! enabled?)\n\nRequest or release relative pointer capture. In the browser, click the canvas to capture the pointer.");
     // Re-merge so the merged prefix bindings see the cfuns just bound.
     try fbl.merge(env, "input");
 }
@@ -147,7 +152,27 @@ fn cfunJustPressed(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
 fn cfunPointerPos(argc: i32, _: [*c]j.Janet) callconv(.c) j.Janet {
     j.janet_fixarity(argc, 0);
     const st = registered orelse j.janet_panic("input state not initialized");
-    const pos = st.pointer_pos orelse return j.janet_wrap_nil();
+    return tuple2(st.pointer_pos orelse return j.janet_wrap_nil());
+}
+
+fn pointerDelta() j.Janet {
+    return tuple2(registered.?.pointer_delta);
+}
+
+fn axis(action: j.Janet) f64 {
+    const st = registered.?;
+    return st.axis(actionArg(st, action, "fbl.input/axis"));
+}
+
+fn pointerCaptured() bool {
+    return registered.?.pointer_captured;
+}
+
+fn setPointerCapture(enabled: bool) void {
+    registered.?.capture_requested = enabled;
+}
+
+fn tuple2(pos: [2]f32) j.Janet {
     const tuple = j.janet_tuple_begin(2);
     for (pos, 0..) |coordinate, i| tuple[i] = j.janet_wrap_number(coordinate);
     return j.janet_wrap_tuple(j.janet_tuple_end(tuple));
@@ -163,4 +188,21 @@ test "pointer cfun returns viewport coordinates only while present" {
     ));
     engine.input.poll(.{ .keys = &.{} });
     try std.testing.expect(try engine.evalBoolean("(nil? (fbl.input/pointer-pos))"));
+}
+
+test "relative pointer capture and signed axes reach Janet" {
+    const engine = try @import("engine.zig").Engine.boot(.{});
+    defer engine.shutdown();
+    _ = try engine.eval("(fbl.input/configure! {:button->action {271 :start} :axis-index->action {0 :strafe}})");
+    _ = try engine.eval("(fbl.input/set-pointer-capture! true)");
+    try std.testing.expect(engine.input.capture_requested);
+    try std.testing.expect(try engine.evalBoolean("(not (fbl.input/pointer-captured?))"));
+    engine.input.poll(.{ .keys = &.{}, .axes = &.{-0.75}, .pointer_delta = .{ 12, -3 }, .pointer_captured = true });
+    try std.testing.expect(try engine.evalBoolean(
+        \\(let [[dx dy] (fbl.input/pointer-delta)]
+        \\  (and (fbl.input/pointer-captured?) (= dx 12) (= dy -3)
+        \\       (= -0.75 (fbl.input/axis :strafe)) (not (fbl.input/pressed? :strafe))))
+    ));
+    engine.input.poll(.{ .keys = &.{} });
+    try std.testing.expect(try engine.evalBoolean("(= 0 (fbl.input/axis :strafe))"));
 }

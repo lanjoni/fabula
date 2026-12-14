@@ -60,7 +60,11 @@ pub const State = struct {
     held_flags: []bool = &.{},
     desired: []bool = &.{},
     just_pressed: []bool = &.{},
+    axis_values: []f32 = &.{},
     pointer_pos: ?[2]f32 = null,
+    pointer_delta: [2]f32 = .{ 0, 0 },
+    capture_requested: bool = false,
+    pointer_captured: bool = false,
 
     pub fn init(allocator: std.mem.Allocator) State {
         return .{ .allocator = allocator };
@@ -75,6 +79,7 @@ pub const State = struct {
         if (self.held_flags.len > 0) self.allocator.free(self.held_flags);
         if (self.desired.len > 0) self.allocator.free(self.desired);
         if (self.just_pressed.len > 0) self.allocator.free(self.just_pressed);
+        if (self.axis_values.len > 0) self.allocator.free(self.axis_values);
         self.* = undefined;
     }
 
@@ -134,17 +139,23 @@ pub const State = struct {
         const desired = try self.allocator.alloc(bool, n);
         errdefer self.allocator.free(desired);
         const just_pressed = try self.allocator.alloc(bool, n);
+        errdefer self.allocator.free(just_pressed);
+        const axis_values = try self.allocator.alloc(f32, n);
         const old_len = self.held_flags.len;
         @memcpy(held_flags[0..old_len], self.held_flags);
         @memcpy(just_pressed[0..old_len], self.just_pressed);
+        @memcpy(axis_values[0..old_len], self.axis_values);
         @memset(held_flags[old_len..], false);
         @memset(just_pressed[old_len..], false);
+        @memset(axis_values[old_len..], 0);
         self.allocator.free(self.held_flags);
         self.allocator.free(self.desired);
         self.allocator.free(self.just_pressed);
+        self.allocator.free(self.axis_values);
         self.held_flags = held_flags;
         self.desired = desired;
         self.just_pressed = just_pressed;
+        self.axis_values = axis_values;
     }
 
     // Update action state from one frame of raw device state.
@@ -154,12 +165,17 @@ pub const State = struct {
         buttons: []const u32 = &.{},
         axes: []const f32 = &.{},
         pointer_pos: ?[2]f32 = null,
+        pointer_delta: [2]f32 = .{ 0, 0 },
+        pointer_captured: bool = false,
     };
 
     // OR semantics: an action is held when any of its sources is pressed.
     pub fn poll(self: *State, p: Poll) void {
         self.pointer_pos = p.pointer_pos;
+        self.pointer_delta = p.pointer_delta;
+        self.pointer_captured = p.pointer_captured;
         @memset(self.desired[0..self.held_flags.len], false);
+        @memset(self.axis_values, 0);
         var it = self.key_to_action.iterator();
         while (it.next()) |kv| {
             if (isPressed(p.keys, kv.key_ptr.*)) self.desired[kv.value_ptr.*] = true;
@@ -171,7 +187,15 @@ pub const State = struct {
         var ait = self.axis_to_action.iterator();
         while (ait.next()) |kv| {
             const index = kv.key_ptr.*;
-            if (index < p.axes.len and p.axes[index] > 0.5) self.desired[kv.value_ptr.*] = true;
+            if (index >= p.axes.len) continue;
+            const value = p.axes[index];
+            if (!std.math.isFinite(value)) continue;
+            const action_id = kv.value_ptr.*;
+            if (value > 0.5) self.desired[action_id] = true;
+            const signed = std.math.clamp(value, -1, 1);
+            const previous = self.axis_values[action_id];
+            if (@abs(signed) > @abs(previous) or (@abs(signed) == @abs(previous) and signed > previous))
+                self.axis_values[action_id] = signed;
         }
         for (self.desired[0..self.held_flags.len], 0..) |want, a| {
             const was_held = self.held_flags[a];
@@ -194,6 +218,10 @@ pub const State = struct {
 
     pub fn held(self: *const State, a: Action) bool {
         return a < self.held_flags.len and self.held_flags[a];
+    }
+
+    pub fn axis(self: *const State, a: Action) f32 {
+        return if (a < self.axis_values.len) self.axis_values[a] else 0;
     }
 
     pub fn justPressed(self: *const State, a: Action) bool {

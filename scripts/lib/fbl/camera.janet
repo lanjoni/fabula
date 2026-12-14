@@ -35,7 +35,7 @@ Ray through a screen pixel (default: the current pointer position): pos = camera
 (def set-mode!
   "(fbl.camera/set-mode! mode props)
 
-Switch camera mode over a props table: :orbit ({:center [x y z] :distance d :yaw rad :pitch rad}), :follow ({:target entity-id :offset [x y z] :lerp rate} \xE2\x80\x94 pos = target + offset, the followed point damps toward the entity at :lerp per second), :first-person ({:pos [x y z] :yaw rad :pitch rad} \xE2\x80\x94 looks along yaw/pitch from pos)."
+Switch camera mode. All modes take :fov in degrees. Orbit takes {:center [x y z] :distance d :yaw rad :pitch rad}. Follow takes {:target entity-id :offset [x y z] :lerp rate} and damps toward the target at :lerp per second. First-person takes {:pos [x y z] :yaw rad :pitch rad :roll rad}."
   nil)
 
 (def target

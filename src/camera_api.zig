@@ -17,7 +17,7 @@ var registered: ?*State = null;
 pub fn register(env: [*c]j.JanetTable, s: *State) fbl.Error!void {
     registered = s;
     const mod = try fbl.module(env, "camera");
-    j.janet_def(mod, "set-mode!", j.janet_wrap_cfunction(&cfunSetMode), "(fbl.camera/set-mode! mode props)\n\nSwitch camera mode over a props table: :orbit ({:center [x y z] :distance d :yaw rad :pitch rad}), :follow ({:target entity-id :offset [x y z] :lerp rate} — pos = target + offset, the followed point damps toward the entity at :lerp per second), :first-person ({:pos [x y z] :yaw rad :pitch rad} — looks along yaw/pitch from pos).");
+    j.janet_def(mod, "set-mode!", j.janet_wrap_cfunction(&cfunSetMode), "(fbl.camera/set-mode! mode props)\n\nSwitch camera mode. All modes take :fov in degrees. Orbit takes {:center [x y z] :distance d :yaw rad :pitch rad}. Follow takes {:target entity-id :offset [x y z] :lerp rate} and damps toward the target at :lerp per second. First-person takes {:pos [x y z] :yaw rad :pitch rad :roll rad}.");
     j.janet_def(mod, "update!", j.janet_wrap_cfunction(&cfunUpdate), "(fbl.camera/update! props)\n\nUpdate the current mode's knobs (same keys as set-mode!).");
     j.janet_def(mod, "orbit-rotate!", j.janet_wrap_cfunction(&cfunOrbitRotate), "(fbl.camera/orbit-rotate! dx dy)\n\nOrbit rotate by screen-pixel deltas (yaw -= 0.007*dx, pitch clamped). Affects the orbit state; scripts wire pointers themselves (the harness also feeds drag deltas).");
     j.janet_def(mod, "orbit-zoom!", j.janet_wrap_cfunction(&cfunOrbitZoom), "(fbl.camera/orbit-zoom! d)\n\nOrbit zoom by a wheel-like delta (distance *= exp(-d*0.15), clamped).");
@@ -47,10 +47,12 @@ pub const State = struct {
     fp_pos: [3]f32 = .{ 0, 2, 0 },
     fp_yaw: f32 = 0,
     fp_pitch: f32 = 0,
+    fp_roll: f32 = 0,
 
     // Published pose (pos/target cfuns + harness rl.Camera).
     pos: [3]f32 = .{ 0, 0, 0 },
     target: [3]f32 = .{ 0, 0, 0 },
+    up: [3]f32 = .{ 0, 1, 0 },
 
     // Harness device feed, refreshed per frame.
     pointer: [2]f32 = .{ 0, 0 },
@@ -76,6 +78,7 @@ pub const State = struct {
 
     // Per-frame pose publish: harness calls this with the frame dt.
     pub fn tick(self: *State, dt: f32) void {
+        self.up = .{ 0, 1, 0 };
         switch (self.mode) {
             .orbit => {
                 self.pos = self.orbit.position();
@@ -108,6 +111,12 @@ pub const State = struct {
                     self.fp_pos[1] + dir[1],
                     self.fp_pos[2] + dir[2],
                 };
+                if (self.fp_roll != 0) {
+                    const right = [3]f32{ -@cos(self.fp_yaw), 0, @sin(self.fp_yaw) };
+                    const upright = [3]f32{ -right[2] * dir[1], right[2] * dir[0] - right[0] * dir[2], right[0] * dir[1] };
+                    for (&self.up, upright, right) |*value, u, r|
+                        value.* = u * @cos(self.fp_roll) + r * @sin(self.fp_roll);
+                }
             },
         }
     }
@@ -207,6 +216,9 @@ fn readEntityId(v: j.Janet, name: []const u8, comptime fname: []const u8) u32 {
 
 // Applies the props common to set-mode!/update! for the current mode.
 fn applyProps(s: *State, props: j.Janet, comptime fname: []const u8) void {
+    const fov = numAt(props, "fov", fname, s.fovy_degrees);
+    if (!(fov >= 1 and fov <= 179)) fbl.panicFmt(&msg_buf, "fbl.camera/{s}: :fov must be in 1..179 degrees", .{fname});
+    s.fovy_degrees = fov;
     switch (s.mode) {
         .orbit => {
             s.orbit.target = vec3At(props, "center", fname, vec3From(s.orbit.target));
@@ -226,6 +238,7 @@ fn applyProps(s: *State, props: j.Janet, comptime fname: []const u8) void {
             s.fp_pos = vec3At(props, "pos", fname, s.fp_pos);
             s.fp_yaw = numAt(props, "yaw", fname, s.fp_yaw);
             s.fp_pitch = numAt(props, "pitch", fname, s.fp_pitch);
+            s.fp_roll = numAt(props, "roll", fname, s.fp_roll);
         },
     }
 }
@@ -312,7 +325,11 @@ fn screenRayAt(s: *State, px: f32, py: f32) [6]f32 {
     }
     // right = normalize(fwd x up) — raylib's MatrixLookAt view basis
     // (facing +z with up +y, screen-right is -x); up = right x fwd.
-    var right = [3]f32{ -fwd[2], 0, fwd[0] };
+    var right = [3]f32{
+        fwd[1] * s.up[2] - fwd[2] * s.up[1],
+        fwd[2] * s.up[0] - fwd[0] * s.up[2],
+        fwd[0] * s.up[1] - fwd[1] * s.up[0],
+    };
     var rl = right[0] * right[0] + right[1] * right[1] + right[2] * right[2];
     if (rl < 1e-6) {
         right = .{ 1, 0, 0 };
@@ -482,4 +499,12 @@ test "camera cfuns: modes, props, published pose and screen-ray" {
     try testing.expectApproxEqAbs(c.janet_unwrap_number(edir[1]), c.janet_unwrap_number(pdir[1]), 0.0001);
     try testing.expectApproxEqAbs(c.janet_unwrap_number(edir[2]), c.janet_unwrap_number(pdir[2]), 0.0001);
     try testing.expect(c.janet_unwrap_number(edir[2]) < 0.99); // off-axis at the corner
+
+    _ = try engine.eval("(fbl.camera/update! {:fov 90 :roll 1.5707963268})");
+    try testing.expectError(error.EvalFailed, engine.eval("(fbl.camera/update! {:fov 180})"));
+    s.tick(0);
+    const rolled_ray = screenRayAt(s, 480, 0);
+    try testing.expectApproxEqAbs(-@sqrt(@as(f32, 0.5)), rolled_ray[3], 0.0001);
+    try testing.expectApproxEqAbs(@as(f32, 0), rolled_ray[4], 0.0001);
+    try testing.expectApproxEqAbs(@sqrt(@as(f32, 0.5)), rolled_ray[5], 0.0001);
 }

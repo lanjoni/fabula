@@ -96,6 +96,17 @@ pub const GenHooks = struct {
     gen: *const fn (ctx: *anyopaque, handle: u32, spec: GenSpec) bool,
 };
 
+pub const Cubicmap = struct {
+    width: i32,
+    height: i32,
+    cells: []u8,
+};
+
+pub const CubicmapLoader = struct {
+    ctx: *anyopaque,
+    load: *const fn (*anyopaque, std.mem.Allocator, u32, [:0]const u8, [:0]const u8, [3]f32) LoadError!Cubicmap,
+};
+
 // One baked instance: a source mesh handle placed at a world offset.
 pub const BakeEntry = struct {
     primitives: ?PrimitiveRange = null,
@@ -185,6 +196,7 @@ pub const State = struct {
     anims: ?AnimHooks = null,
     gen_hooks: ?GenHooks = null,
     bake_hooks: ?BakeHooks = null,
+    cubicmap_loader: ?CubicmapLoader = null,
 
     pub fn init(allocator: std.mem.Allocator) State {
         return .{ .allocator = allocator };
@@ -247,6 +259,17 @@ pub const State = struct {
             return error.GenFailed;
         }
         return handle;
+    }
+
+    pub fn loadCubicmap(self: *State, image: [:0]const u8, atlas: [:0]const u8, size: [3]f32) LoadError!struct { u32, Cubicmap } {
+        const loader = self.cubicmap_loader orelse return error.LoadFailed;
+        for (size) |value| {
+            if (!std.math.isFinite(value) or value <= 0) return error.GenFailed;
+        }
+        const handle = self.admit(&.{}) orelse return error.OutOfMemory;
+        errdefer self.drop(handle);
+        const map = try loader.load(loader.ctx, self.allocator, handle, image, atlas, size);
+        return .{ handle, map };
     }
 
     // Baked static batch: entries reference mesh handles; the bake
