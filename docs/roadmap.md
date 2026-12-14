@@ -1,3 +1,8 @@
+---
+title: Roadmap
+slug: roadmap
+---
+
 # Fabula — Roadmap
 
 This working plan was written for the AI agents developing Fabula. For

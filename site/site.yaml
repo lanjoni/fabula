@@ -1,2 +1,10 @@
 title: Fabula
 base_url: http://localhost:8000
+author: Rafael Delboni
+description: A 3D game engine in Zig with live Janet scripting and first-class WASM and native builds
+menu:
+  main:
+    - { name: Examples, url: /#examples }
+    - { name: Scripting, url: scripting/ }
+    - { name: API, url: protocol/ }
+    - { name: Architecture, url: architecture/ }

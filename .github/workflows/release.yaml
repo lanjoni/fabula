@@ -13,7 +13,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
       pages: read
     steps:
       - uses: actions/checkout@v7
@@ -29,6 +29,17 @@ jobs:
           key: release-tools-${{ runner.os }}-${{ hashFiles('scripts/install-tools') }}
 
       - run: tools/install.sh
+
+      - name: Commit example table refresh
+        run: |
+          scripts/example-index update
+          if ! git diff --quiet README.md; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add README.md
+            git commit -m "docs: update example list"
+            git push origin HEAD:main
+          fi
 
       - name: Compile web examples
         run: scripts/wasm-compile-examples --release

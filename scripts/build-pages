@@ -6,6 +6,7 @@ bundles=${WEBB_OUT:-zig-out/web}
 output=zig-out/pages
 repo=https://github.com/rafaeldelboni/fabula
 revision=${GITHUB_SHA:-main}
+scripts/example-index check
 names=$(scripts/example-index names)
 files=()
 for name in $names; do
@@ -25,45 +26,77 @@ for name in $names; do
     fi
 done
 
+case ${GITHUB_REF_NAME:-} in
+    v*) version=$GITHUB_REF_NAME; version_url=$repo/releases/tag/$GITHUB_REF_NAME ;;
+    *)  version=${revision:0:7}; version_url=$repo/tree/$revision ;;
+esac
+
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 cp -R site/. "$stage/"
 mkdir "$stage/content"
+printf '<a class="version" href="%s">%s</a>\n' "$version_url" "$version" \
+    > "$stage/templates/partials/version.html"
 
-guide() {
-    local name=$1 title=$2
-    {
-        printf -- '---\ntitle: %s\nslug: %s\n---\n\n' "$title" "$name"
-        sed -E -e '1d' \
-            -e "s@\]\(\.\./([^)]*/)\)@]($repo/tree/$revision/\1)@g" \
-            -e "s@\]\(\.\./([^)]*)\)@]($repo/blob/$revision/\1)@g" \
-            -e 's@\]\((architecture|protocol|scripting)\.md(#[^)]*)?\)@](../\1/\2)@g' \
-            "docs/$name.md" |
-            awk '
-                /^```/ { fenced = !fenced }
-                !fenced && /^##+ / {
-                    slug = tolower($0)
+translate() {
+    local depth=../
+    [ "$1" = README.md ] && depth=""
+    awk -v repo="$repo" -v rev="$revision" -v depth="$depth" '
+        /^```/ { fenced = !fenced }
+        {
+            line = $0
+            if (!fenced) {
+                if (!dropped && line ~ /^# /) { dropped = 1; next }
+                line = links(line)
+                if (line ~ /^##+ /) {
+                    slug = tolower(line)
                     sub(/^#+ /, "", slug)
                     gsub(/[^[:alnum:]_ -]/, "", slug)
                     gsub(/ /, "-", slug)
-                    $0 = $0 " <a id=\"" slug "\"></a>"
+                    line = line " <a id=\"" slug "\"></a>"
                 }
-                { print }
-            '
-    } > "$stage/content/$name.md"
-    printf -- '- [%s](%s/)\n' "$title" "$name"
+            }
+            print line
+        }
+        function links(line,   out, pos) {
+            out = ""
+            while ((pos = index(line, "](")) > 0) {
+                out = out substr(line, 1, pos + 1)
+                line = substr(line, pos + 2)
+                pos = index(line, ")")
+                if (!pos) { out = out line; line = ""; break }
+                out = out redo(substr(line, 1, pos - 1)) ")"
+                line = substr(line, pos + 1)
+            }
+            return out line
+        }
+        function redo(href) {
+            if (sub(/^https:\/\/rafaeldelboni\.github\.io\/fabula\/examples\/fabula-/, "examples/fabula-", href)) return depth href
+            if (href ~ /^https?:/ || href ~ /^#/) return href
+            if (match(href, /^(docs\/)?(scripting|protocol|architecture|roadmap|journal)\.md/)) {
+                sub(/^docs\//, "", href)
+                sub(/\.md/, "/", href)
+                return depth href
+            }
+            if (sub(/^(\.\.\/)?README\.md/, "", href)) return depth href
+            if (href ~ /^\.\.\//) {
+                sub(/^\.\.\//, "", href)
+                if (href ~ /\/$/) return repo "/tree/" rev "/" href
+                return repo "/blob/" rev "/" href
+            }
+            return repo "/blob/" rev "/" href
+        }
+    ' "$1"
 }
 
 {
     printf -- '---\ntitle: Fabula\n---\n\n'
-    sed -n '3,/^$/p' README.md
-    printf '## Examples\n\n'
-    scripts/example-index pages
-    printf '\n## Documentation\n\n'
-    guide scripting "Scripting guide"
-    guide protocol "Janet API reference"
-    guide architecture "Architecture guide"
+    translate README.md
 } > "$stage/content/_index.md"
+
+for name in scripting protocol architecture roadmap journal; do
+    translate "docs/$name.md" > "$stage/content/$name.md"
+done
 
 "${STABILIS:-stabilis}" build -S "$stage" -d "$output" -c -u "${PAGES_URL:-http://localhost:8000}"
 mkdir "$output/examples"
