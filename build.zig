@@ -288,6 +288,19 @@ pub fn build(b: *std.Build) void {
     const run_input_demo_step = b.step("run-input-demo", "Run the native input demo");
     run_input_demo_step.dependOn(&input_demo_run.step);
 
+    const maze_exe = b.addExecutable(.{
+        .name = "fabula-first-person-maze",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("examples/first-person-maze/main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "host", .module = host_mod }},
+        }),
+    });
+    b.installArtifact(maze_exe);
+    const maze_run = b.addRunArtifact(maze_exe);
+    b.step("run-first-person-maze", "Run the first-person maze").dependOn(&maze_run.step);
+
     const hello_main_mod = b.createModule(.{
         .root_source_file = b.path("examples/hello-main/main.zig"),
         .target = target,

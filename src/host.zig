@@ -23,6 +23,8 @@ extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
 const is_web = @import("builtin").cpu.arch.isWasm();
 extern fn emscripten_request_animation_frame_loop(cb: *const fn (f64, *Harness) callconv(.c) bool, ctx: *Harness) void;
 extern fn emscripten_exit_with_live_runtime() noreturn;
+extern fn fabula_web_set_pointer_capture(enabled: bool) void;
+extern fn fabula_web_read_pointer_motion(delta: *[2]f32) bool;
 // raylib holds the 2D batch until EndDrawing flushes; the FABULA_SHOT
 // gate needs the pixels on screen already.
 extern fn rlDrawRenderBatchActive() void;
@@ -50,6 +52,7 @@ pub const Opts = struct {
     height: c_int = 600,
     show_fps: bool = false,
     clear_color: rl.Color = rl.SKYBLUE,
+    unlit: bool = false,
     // Harness orbit camera start distance; the fbl.camera mode surface
     // (set-mode!/update!) owns the pose once a script sets a mode.
     camera_dist: f32 = 20,
@@ -442,6 +445,49 @@ const GltfStore = struct {
         return true;
     }
 
+    fn loadCubicmap(ctx: *anyopaque, allocator: std.mem.Allocator, handle: u32, path: [:0]const u8, atlas: [:0]const u8, size: [3]f32) render_assets.LoadError!render_assets.Cubicmap {
+        const self: *GltfStore = @ptrCast(@alignCast(ctx));
+        const image = rl.LoadImage(path.ptr);
+        if (!rl.IsImageValid(image)) return error.LoadFailed;
+        defer rl.UnloadImage(image);
+        const count = @as(i64, image.width) * image.height;
+        if (count > 65536) return error.ParseFailed;
+        for ([3]i32{ image.width, 1, image.height }, size) |extent, cell| {
+            if (@as(f64, @floatFromInt(extent)) * cell > std.math.floatMax(f32)) return error.GenFailed;
+        }
+        const pixels = rl.LoadImageColors(image);
+        if (pixels == null) return error.OutOfMemory;
+        defer rl.UnloadImageColors(pixels);
+        const cells = try allocator.alloc(u8, @intCast(count));
+        errdefer allocator.free(cells);
+        for (cells, pixels[0..cells.len]) |*cell, pixel| {
+            if (pixel.a != 255 or pixel.r != pixel.g or pixel.r != pixel.b) return error.ParseFailed;
+            cell.* = switch (pixel.r) {
+                0 => 0,
+                255 => 1,
+                else => return error.ParseFailed,
+            };
+        }
+
+        const mesh = rl.GenMeshCubicmap(image, toV3(size));
+        if (mesh.vertexCount == 0) {
+            rl.UnloadMesh(mesh);
+            return error.GenFailed;
+        }
+        const model = rl.LoadModelFromMesh(mesh);
+        errdefer unloadModel(model);
+        if (!rl.IsModelValid(model)) return error.GenFailed;
+        const texture = rl.LoadTexture(atlas.ptr);
+        if (!rl.IsTextureValid(texture)) {
+            rl.UnloadTexture(texture);
+            return error.LoadFailed;
+        }
+        model.materials[0].maps[@intCast(rl.MATERIAL_MAP_ALBEDO)].texture = texture;
+        model.materials[0].shader = self.lit;
+        try self.models.put(fblAlloc(), handle, LoadedModel.init(model));
+        return .{ .width = image.width, .height = image.height, .cells = cells };
+    }
+
     // --- bake! hook: merge each source handle's meshes through
     // render_batch, upload, record bounds before releasing the CPU
     // copies. Sources keep their material groups separate (one batch
@@ -695,7 +741,18 @@ pub const Harness = struct {
     held_keys: [384]u32 = undefined,
     held_buttons: [8 + rl.GAMEPAD_BUTTON_RIGHT_THUMB]u32 = undefined,
     axes: [16]f32 = .{0} ** 16,
+    capture_requested: bool = false,
 };
+
+fn setPointerCapture(enabled: bool) void {
+    if (is_web) {
+        fabula_web_set_pointer_capture(enabled);
+    } else if (enabled) {
+        rl.DisableCursor();
+    } else {
+        rl.EnableCursor();
+    }
+}
 
 fn webFrame(timestamp_ms: f64, h: *Harness) callconv(.c) bool {
     frameOnce(h, timestamp_ms / 1000.0);
@@ -742,22 +799,32 @@ fn frameOnce(h: *Harness, web_now: f64) void {
     }
     const mouse = rl.GetMousePosition();
     const mouse_pos: [2]f32 = .{ mouse.x, mouse.y };
+    const elapsed: ?f64 = if (is_web) h.sctl.webFrameDelta(web_now) else rl.GetFrameTime();
+    const mouse_delta = rl.GetMouseDelta();
+    var pointer_delta: [2]f32 = .{ mouse_delta.x, mouse_delta.y };
+    const pointer_captured = if (is_web) blk: {
+        if (!h.capture_requested) break :blk false;
+        if (elapsed == null) break :blk e.input.pointer_captured;
+        break :blk fabula_web_read_pointer_motion(&pointer_delta);
+    } else h.capture_requested and rl.IsWindowFocused();
+    if (!is_web and pointer_captured != e.input.pointer_captured) pointer_delta = .{ 0, 0 };
     e.input.poll(.{
         .keys = h.held_keys[0..key_count],
         .buttons = h.held_buttons[0..button_count],
         .axes = &h.axes,
-        .pointer_pos = if (rl.IsCursorOnScreen()) mouse_pos else null,
+        .pointer_pos = if (!pointer_captured and rl.IsCursorOnScreen()) mouse_pos else null,
+        .pointer_delta = pointer_delta,
+        .pointer_captured = pointer_captured,
     });
 
-    const elapsed = if (is_web) h.sctl.webFrameDelta(web_now) orelse return else @as(f64, rl.GetFrameTime());
-    const dt = if (rl.IsWindowHidden()) 0 else elapsed;
+    const frame_delta = elapsed orelse return;
+    const dt = if (rl.IsWindowHidden()) 0 else frame_delta;
 
     // Pointer deltas feed fbl.camera's orbit state when the mode is
     // orbit (scripts drive fp/follow pointers via the mode surface).
     // Wheel zoom is the same story.
-    if (rl.IsMouseButtonDown(opts.orbit_button)) {
-        const d = rl.GetMouseDelta();
-        e.cam.rotatePointer(d.x, d.y);
+    if (!pointer_captured and rl.IsMouseButtonDown(opts.orbit_button)) {
+        e.cam.rotatePointer(mouse_delta.x, mouse_delta.y);
     }
     e.cam.zoomPointer(rl.GetMouseWheelMove());
 
@@ -769,8 +836,8 @@ fn frameOnce(h: *Harness, web_now: f64) void {
         @floatFromInt(rl.GetScreenHeight()),
     };
 
-    const following = e.cam.mode == .follow;
-    if (!following) e.cam.tick(@floatCast(dt));
+    const camera_mode = e.cam.mode;
+    if (camera_mode != .follow) e.cam.tick(@floatCast(dt));
 
     // A per-frame script error must NOT skip the present: an aborted
     // frame here used to freeze the window (and starve FABULA_SHOT's
@@ -778,9 +845,13 @@ fn frameOnce(h: *Harness, web_now: f64) void {
     // renders and carries a red hint; engine-side logs carry details.
     var script_error = false;
     if (e.runFrame(dt)) |_| {} else |_| script_error = true;
+    if (h.capture_requested != e.input.capture_requested) {
+        h.capture_requested = e.input.capture_requested;
+        setPointerCapture(h.capture_requested);
+    }
     store.advanceAnimations(dt);
     // During input, follow-mode picking uses the camera the player last saw.
-    if (following or e.cam.mode == .follow) e.cam.tick(@floatCast(dt));
+    if (camera_mode != e.cam.mode or e.cam.mode != .orbit) e.cam.tick(@floatCast(dt));
 
     // Protocol: just-pressed flags clear at end of frame, after the
     // update callbacks.
@@ -897,8 +968,8 @@ fn frameOnce(h: *Harness, web_now: f64) void {
     const cam = rl.Camera{
         .position = toV3(e.cam.pos),
         .target = toV3(e.cam.target),
-        .up = .{ .x = 0, .y = 1, .z = 0 },
-        .fovy = 50.0,
+        .up = toV3(e.cam.up),
+        .fovy = e.cam.fovy_degrees,
         .projection = rl.CAMERA_PERSPECTIVE,
     };
 
@@ -967,7 +1038,7 @@ fn frameOnce(h: *Harness, web_now: f64) void {
             .plane => rl.DrawPlane(toV3(item.pos), .{ .x = item.params[0] * 2, .y = item.params[1] * 2 }, col),
             .grid => rl.DrawGrid(item.pixels[0], item.params[0]),
             .line => rl.DrawLine3D(toV3(item.pos), toV3(item.params), col),
-            .text, .circle_wires => {}, // 2D overlay pass below
+            .text, .circle_wires, .rectangle, .rectangle_wires => {}, // 2D overlay pass below
         }
     }
     rl.EndMode3D();
@@ -1018,6 +1089,10 @@ fn frameOnce(h: *Harness, web_now: f64) void {
         switch (item.kind) {
             .text => rl.DrawText(item.text.ptr, item.pixels[0], item.pixels[1], item.pixels[2], toColor(item.color)),
             .circle_wires => rl.DrawCircleLinesV(.{ .x = item.pos[0], .y = item.pos[1] }, item.params[0], toColor(item.color)),
+            .rectangle, .rectangle_wires => {
+                const rect: rl.Rectangle = .{ .x = item.pos[0], .y = item.pos[1], .width = item.params[0], .height = item.params[1] };
+                if (item.kind == .rectangle) rl.DrawRectangleRec(rect, toColor(item.color)) else rl.DrawRectangleLinesEx(rect, 1, toColor(item.color));
+            },
             else => {},
         }
     }
@@ -1100,7 +1175,8 @@ pub fn run(opts: Opts) !void {
     const lit = lit_shader.load();
     if (lit.id == 0) return error.ShaderLoadFailed;
     owned_shader = lit;
-    lit_shader.setConfig(lit, if (envFlag("FABULA_UNLIT")) lit_shader.unlit_config else lit_shader.default_config);
+    const unlit = opts.unlit or envFlag("FABULA_UNLIT");
+    lit_shader.setConfig(lit, if (unlit) lit_shader.unlit_config else lit_shader.default_config);
 
     // Heap store: the harness (and on web the rAF callback) must see it
     // for the whole run; stack locals would dangle on web.
@@ -1117,6 +1193,7 @@ pub fn run(opts: Opts) !void {
     e.assets.setAnimHooks(.{ .ctx = @ptrCast(store), .count = GltfStore.animCount, .frame = GltfStore.animFrame, .play = GltfStore.animPlay });
     e.assets.setGenHooks(.{ .ctx = @ptrCast(store), .gen = GltfStore.gen });
     e.assets.setBakeHooks(.{ .ctx = @ptrCast(store), .bake = GltfStore.bake });
+    e.assets.cubicmap_loader = .{ .ctx = @ptrCast(store), .load = GltfStore.loadCubicmap };
 
     if (opts.setup) |setup| try setup(@constCast(&e));
 
@@ -1133,12 +1210,12 @@ pub fn run(opts: Opts) !void {
         .store = store,
         .lit = lit,
         .sctl = sctl,
-        .shadow_on = render_shadow.knobEnabled(),
+        .shadow_on = !opts.unlit and render_shadow.knobEnabled(),
         .shadow_locs = lit_shader.shadowLocs(lit),
         .shot = if (is_web) null else shotArgs(),
-        .unlit = envFlag("FABULA_UNLIT"),
+        .unlit = unlit,
     };
-    lit_shader.setShadow(lit, h.shadow_locs, ident_mat, 0.0, !h.shadow_on);
+    lit_shader.setShadow(lit, h.shadow_locs, ident_mat, 0.0, false);
 
     if (is_web) {
         emscripten_request_animation_frame_loop(&webFrame, h);
@@ -1160,6 +1237,7 @@ pub fn run(opts: Opts) !void {
 fn shutdown(e: eng.Engine, store: ?*GltfStore, shader: ?rl.Shader, harness: ?*Harness, sctl: ?*SettingsHost) void {
     e.shutdown();
     if (harness) |h| {
+        if (h.capture_requested) setPointerCapture(false);
         if (h.shadow_pass) |*pass| pass.deinit();
         fblAlloc().destroy(h);
     }

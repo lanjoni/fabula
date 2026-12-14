@@ -27,6 +27,7 @@ compiler. Native Janet examples include a network REPL and hot reload.
 | [Triangle](https://rafaeldelboni.github.io/fabula/examples/fabula-triangle.html) | `run-triangle` | A raylib triangle using OpenGL 3.3 on Linux and WebGL2 on the web |
 | [Hello Main](https://rafaeldelboni.github.io/fabula/examples/fabula-hello-main.html) | `run-hello-main` | Starting Janet, calling the engine through the fbl modules, and handling script errors |
 | [Input Demo](https://rafaeldelboni.github.io/fabula/examples/fabula-input-demo.html) | `run-input-demo` | Action-based input with WASD to move and click to fire |
+| [First-Person Maze](https://rafaeldelboni.github.io/fabula/examples/fabula-first-person-maze.html) | `run-first-person-maze` | A bitmap builds a textured maze with wall collision, mouse look, and a minimap |
 | [glTF Viewer](https://rafaeldelboni.github.io/fabula/examples/fabula-gltf-view.html) | `run-gltf-view` | Loading and framing a glTF scene with lighting and shadows |
 | [Batch Viewer](https://rafaeldelboni.github.io/fabula/examples/fabula-batch-view.html) | `run-batch-view` | Static geometry batching reduces 528 objects to two draw calls per frame |
 | [Shadowmap](https://rafaeldelboni.github.io/fabula/examples/fabula-shadowmap.html) | `run-shadowmap` | Directional shadows with a moving light and an animated robot |

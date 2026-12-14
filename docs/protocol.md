@@ -55,7 +55,8 @@ pub fn main() !void {
 ```
 
 The `.scripts` option sets the directory for game imports and the
-default entry script, `main.janet`. The [game template](../template/)
+default entry script, `main.janet`. Set `.unlit = true` to display mesh
+textures without scene lights or shadows. The [game template](../template/)
 includes the entry point used by the web build.
 
 Most of a game's code is Janet: the main script (and the scenes it
@@ -157,9 +158,28 @@ button codes plus 256. For example, gamepad button 7 uses code 263.
 Check whether an action is held or was just pressed. The engine clears
 `just-pressed?` flags at the end of the frame after update callbacks.
 
+### `(fbl.input/axis action)`
+
+Read the signed gamepad value from -1 to 1. If several axes bind the
+action, the value with the largest magnitude wins. The result is zero
+without input from a bound axis.
+
 ### `(fbl.input/pointer-pos)`
 
-Return `[x y]` in viewport pixels, or `nil` outside the viewport.
+Return `[x y]` in viewport pixels, or `nil` outside the viewport or
+while the pointer is captured.
+
+### `(fbl.input/pointer-delta)`
+
+Return `[dx dy]` in pixels since the previous update. Positive values
+move right and down. Read the delta once per update for mouse look.
+
+### `(fbl.input/set-pointer-capture! enabled?)` / `(fbl.input/pointer-captured?)`
+
+Request or release relative pointer capture. The query reports whether
+the pointer is currently captured. In a browser, click the canvas to
+capture the pointer. Escape releases it and another click captures it
+again while the request is enabled.
 
 ## Jolt physics (`fbl.phys/`)
 
@@ -254,6 +274,17 @@ Returns `[x y z]` on the navmesh or `nil`.
 Load a glTF or GLB asset. The engine frees GPU resources when the last
 entity referencing the mesh is destroyed. Any remaining resources are
 released on shutdown.
+
+### `(fbl.render/load-cubicmap! image atlas [w h d])`
+
+Build a textured mesh from an image with up to 65,536 pixels. Opaque
+white pixels are walls. Opaque black pixels are cells with a floor and
+ceiling. Column and row advance along positive X and Z, with the first
+cell centered at X/Z zero. The atlas uses Raylib's cubicmap UV layout.
+
+Returns `{:mesh handle :width n :height n :cells bytes}`. `:cells` is a
+byte string in row order with `1` for walls and `0` for open cells. Use
+the returned handle as an entity's `:mesh` for automatic resource cleanup.
 
 ### `(fbl.render/gltf-nodes handle)`
 
@@ -371,8 +402,11 @@ switches move the actual view.
 - `:follow` takes a `:target` entity ID, `:offset`, and `:lerp`. The
   camera sits at the followed point plus `:offset`. The followed point
   moves toward the entity at `:lerp` per second.
-- `:first-person` takes `:pos`, `:yaw`, and `:pitch`. A yaw of `0` faces
-  positive Z.
+- `:first-person` takes `:pos`, `:yaw`, `:pitch`, and `:roll`. The angles
+  use radians. A yaw of `0` faces positive Z.
+
+All modes accept `:fov` for the vertical field of view in degrees, from
+1 to 179. It starts at 50 degrees and stays set across mode changes.
 
 ### `(fbl.camera/update! props)`
 
@@ -448,6 +482,11 @@ Draw text in viewport coordinates.
 ### `(fbl.draw/circle-wires! [x y] radius color)`
 
 Draw a 2D circle outline in viewport pixels. The radius must be positive.
+
+### `(fbl.draw/rectangle! [x y width height] color)` / `(fbl.draw/rectangle-wires! [x y width height] color)`
+
+Draw a filled rectangle or a one-pixel outline in viewport pixels. X and
+Y locate the top-left corner. Width and height must be positive.
 
 ## Game loop and lifecycle (`fbl.game/`)
 

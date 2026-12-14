@@ -2,6 +2,12 @@
 # tools/gen-fbl-stubs.janet (zig build gen-stubs). Do not edit by hand:
 # changes are overwritten. A running engine binds the real cfuns to
 # these names at boot; the surface is docs/protocol.md.
+(def axis
+  "(fbl.input/axis action)
+
+Return the strongest signed gamepad axis value bound to an action, from -1 to 1."
+  nil)
+
 (def configure
   "(fbl.input/configure bindings)
 
@@ -20,6 +26,18 @@ Install action bindings. Actions are keywords. Keys, mouse buttons, and gamepad 
 True on the frame the action first became held. Flags clear at the end of the frame."
   nil)
 
+(def pointer-captured?
+  "(fbl.input/pointer-captured?)
+
+Return true while the window has captured the pointer."
+  nil)
+
+(def pointer-delta
+  "(fbl.input/pointer-delta)
+
+Return pointer movement [dx dy] in pixels since the last update."
+  nil)
+
 (def pointer-pos
   "(fbl.input/pointer-pos) -> [x y] or nil
 
@@ -30,5 +48,11 @@ Current pointer position in viewport pixels, or nil when the pointer is outside 
   "(fbl.input/pressed? action)
 
 True while any source of the action is currently held."
+  nil)
+
+(def set-pointer-capture!
+  "(fbl.input/set-pointer-capture! enabled?)
+
+Request or release relative pointer capture. In the browser, click the canvas to capture the pointer."
   nil)
 

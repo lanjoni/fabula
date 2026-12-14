@@ -3119,3 +3119,13 @@ Agents read this first; the latest entry is the current truth.
   ReleaseSafe native, and all 12 wasm release bundles; build-pages
   rendered the site locally and Chromium booted a bundle without the
   removed pre-js.
+
+- 2026-12-14 — Ported Raylib's First-Person Maze to Janet. One bitmap
+  supplies the textured mesh, wall cells, and the minimap. Added cubicmap
+  loading, filled and outline rectangles, relative pointer capture,
+  signed gamepad axes, and camera field of view and roll to the protocol.
+  Native input reached a wall and held there through continued movement.
+  Scene reload rebuilt the maze and released the old mesh and texture.
+  Chromium verified pointer capture and recapture, the minimap, mouse look,
+  and movement from simulated gamepad input. All 285 tests and 13 WASM
+  bundles passed.
