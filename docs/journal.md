@@ -3077,3 +3077,16 @@ Agents read this first; the latest entry is the current truth.
   Feles Tales ran natively. On the 240 Hz Intel display, Chromium ran
   Robot Arena with 1280×800 and 2560×1600 render targets. The 95th
   percentile between WebGL frame submissions was 16.9 ms at both sizes.
+
+- 2026-12-14 — Added time-based glTF clip playback with the authored
+  end pose. Physics now interpolates moving rigid-body positions for
+  attached meshes and spheres. Camera aiming projects from an entity's
+  displayed position. Robot Arena uses these APIs for player animation,
+  aiming, and enemy visuals. The native clip probe confirmed that the
+  walk end pose matches its start pose. Chromium ran walking, jumping,
+  and punching at 1280×800 and 2560×1600 internal render sizes, then
+  restarted the round.
+
+- 2026-12-14 — Fixed timed playback to show the first pose when a clip
+  starts, even after a long frame. All glTF channels contribute to clip
+  duration. The skeleton holds its last pose through any remaining time.

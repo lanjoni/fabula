@@ -439,6 +439,8 @@ typedef struct ModelAnimation {
     unsigned int boneCount; // Number of bones (per pose)
     int keyframeCount;      // Number of animation key frames
     ModelAnimPose *keyframePoses; // Animation sequence keyframe poses [keyframe][pose]
+    float durationSeconds;      // Authored duration for glTF clips
+    float poseDurationSeconds;  // Duration of sampled glTF joint channels
 } ModelAnimation;
 
 // Ray, ray for raycasting

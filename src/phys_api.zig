@@ -102,11 +102,12 @@ pub const State = struct {
             };
             self.accumulator -= self.fixed_dt;
         }
-        self.world.sync(&self.ent.store);
+        const alpha: f32 = @floatCast(self.accumulator / self.fixed_dt);
+        self.world.syncInterpolated(&self.ent.store, alpha, dropped_time);
         if (dropped_time) {
             for (self.world.characters.items) |character| character.previous_pos = character.pos();
         }
-        self.world.syncCharacters(&self.ent.store, @floatCast(self.accumulator / self.fixed_dt));
+        self.world.syncCharacters(&self.ent.store, alpha);
     }
 };
 
@@ -519,6 +520,34 @@ test "character views and follow camera interpolate across uneven frames" {
     _ = try engine.eval("(fbl.ent/remove-by-origin! :player)");
     const remaining_view = store.transform(@enumFromInt(2)).?;
     try testing.expectEqual(remaining_view.pos, store.renderTransform(remaining_view.*).pos);
+}
+
+test "rigid body attachments interpolate and snap on teleport" {
+    const engine = try test_engine.Engine.boot(.{});
+    defer engine.shutdown();
+    _ = try engine.eval(
+        \\(fbl.phys/set-gravity! [0 0 0])
+        \\(def body (fbl.phys/body-add! {:origin :body :shape {:kind :sphere :size [0.5]}}))
+        \\(fbl.ent/new! :view {:position-source body :pos [0 1 0]})
+        \\(fbl.phys/set-velocity! body [3 0 0])
+    );
+    const store = &engine.ent.store;
+    const body = store.transform(@enumFromInt(1)).?;
+    const view = store.transform(@enumFromInt(2)).?;
+
+    try engine.runFrame(1.0 / 60.0);
+    try engine.runFrame(0.0166);
+    const first = store.renderTransform(view.*).pos;
+    try testing.expect(first[0] < body.pos[0]);
+    try testing.expectApproxEqAbs(body.pos[0] * (0.0166 * 60), first[0], 0.0001);
+    try testing.expectEqual(@as(f32, 1), first[1]);
+    try engine.runFrame(0.0168);
+    try testing.expectApproxEqAbs(@as(f32, 0.10), store.renderTransform(view.*).pos[0], 0.001);
+    try engine.runFrame(0.25);
+    try testing.expectEqual(body.pos[0], store.renderTransform(view.*).pos[0]);
+    _ = try engine.eval("(fbl.phys/set-pos! body [20 0 0])");
+    try engine.runFrame(0.005);
+    try testing.expectEqual(@as(f32, 20), store.renderTransform(view.*).pos[0]);
 }
 
 test "phys cfuns: character controller through the engine loop" {

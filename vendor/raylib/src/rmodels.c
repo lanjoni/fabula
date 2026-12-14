@@ -166,7 +166,7 @@ static ModelAnimation *LoadModelAnimationsIQM(const char *fileName, int *animCou
 #endif
 #if SUPPORT_FILEFORMAT_GLTF
 static Model LoadGLTF(const char *fileName);    // Load GLTF mesh data
-static ModelAnimation *LoadModelAnimationsGLTF(const char *fileName, int *animCount);  // Load GLTF animation data
+static ModelAnimation *LoadModelAnimationsGLTF(const char *fileName, int *animCount, bool sampleEnd);
 #endif
 #if SUPPORT_FILEFORMAT_VOX
 static Model LoadVOX(const char *filename);     // Load VOX mesh data
@@ -2298,7 +2298,7 @@ ModelAnimation *LoadModelAnimations(const char *fileName, int *animCount)
     if (IsFileExtension(fileName, ".m3d")) animations = LoadModelAnimationsM3D(fileName, animCount);
 #endif
 #if SUPPORT_FILEFORMAT_GLTF
-    if (IsFileExtension(fileName, ".gltf;.glb")) animations = LoadModelAnimationsGLTF(fileName, animCount);
+    if (IsFileExtension(fileName, ".gltf;.glb")) animations = LoadModelAnimationsGLTF(fileName, animCount, false);
 #endif
 
     return animations;
@@ -6476,6 +6476,7 @@ static bool GetPoseAtTimeGLTF(cgltf_interpolation_type interpolationType, cgltf_
 
         if (!cgltf_accessor_read_float(input, keyframe, &tstart, 1)) return false;
         if (!cgltf_accessor_read_float(input, keyframe + 1, &tend, 1)) return false;
+        if ((interpolationType == cgltf_interpolation_type_step) && (time >= tend)) keyframe++;
     }
 
     // Constant animation, no need to interpolate
@@ -6593,7 +6594,12 @@ static bool GetPoseAtTimeGLTF(cgltf_interpolation_type interpolationType, cgltf_
 
 #define GLTF_FRAMERATE 60.0f    // glTF animation framerate (frames per second)
 
-static ModelAnimation *LoadModelAnimationsGLTF(const char *fileName, int *animCount)
+ModelAnimation *LoadGLTFAnimationsWithEndPose(const char *fileName, int *animCount)
+{
+    return LoadModelAnimationsGLTF(fileName, animCount, true);
+}
+
+static ModelAnimation *LoadModelAnimationsGLTF(const char *fileName, int *animCount, bool sampleEnd)
 {
     // glTF file loading
     int dataSize = 0;
@@ -6690,6 +6696,7 @@ static ModelAnimation *LoadModelAnimationsGLTF(const char *fileName, int *animCo
 
                 struct Channels *boneChannels = (struct Channels *)RL_CALLOC(animations[a].boneCount, sizeof(struct Channels));
                 float animDuration = 0.0f;
+                float poseDuration = 0.0f;
 
                 for (unsigned int j = 0; j < animData.channels_count; j++)
                 {
@@ -6705,9 +6712,19 @@ static ModelAnimation *LoadModelAnimationsGLTF(const char *fileName, int *animCo
                         }
                     }
 
-                    if (boneIndex == -1) continue; // Animation channel for a node not in the skeleton
+                    if ((boneIndex == -1) && !sampleEnd) continue;
 
-                    if (animData.channels[j].sampler->interpolation != cgltf_interpolation_type_max_enum)
+                    float time = 0.0f;
+                    if (cgltf_accessor_read_float(channel.sampler->input, channel.sampler->input->count - 1, &time, 1))
+                    {
+                        if (time > animDuration) animDuration = time;
+                        if ((boneIndex != -1) && (time > poseDuration)) poseDuration = time;
+                    }
+                    else TRACELOG(LOG_WARNING, "MODEL: [%s] Failed to load input time", fileName);
+
+                    if (boneIndex == -1) continue;
+
+                    if (channel.sampler->interpolation != cgltf_interpolation_type_max_enum)
                     {
                         if (channel.target_path == cgltf_animation_path_type_translation)
                         {
@@ -6727,28 +6744,20 @@ static ModelAnimation *LoadModelAnimationsGLTF(const char *fileName, int *animCo
                         }
                     }
                     else TRACELOG(LOG_WARNING, "MODEL: [%s] Invalid interpolation curve encountered for GLTF animation.", fileName);
-
-                    float time = 0.0f;
-                    cgltf_bool result = cgltf_accessor_read_float(channel.sampler->input, channel.sampler->input->count - 1, &time, 1);
-
-                    if (!result)
-                    {
-                        TRACELOG(LOG_WARNING, "MODEL: [%s] Failed to load input time", fileName);
-                        continue;
-                    }
-
-                    animDuration = (time > animDuration)? time : animDuration;
                 }
 
                 if (animData.name != NULL) snprintf(animations[a].name, sizeof(animations[a].name), "%s", animData.name);
 
-                animations[a].keyframeCount = (int)(animDuration*GLTF_FRAMERATE) + 1;
+                animations[a].durationSeconds = animDuration;
+                animations[a].poseDurationSeconds = poseDuration;
+                float endFrame = poseDuration*GLTF_FRAMERATE;
+                animations[a].keyframeCount = (int)(sampleEnd? ceilf(endFrame) : endFrame) + 1;
                 animations[a].keyframePoses = (Transform **)RL_CALLOC(animations[a].keyframeCount, sizeof(Transform *));
 
                 for (int j = 0; j < animations[a].keyframeCount; j++)
                 {
                     animations[a].keyframePoses[j] = (Transform *)RL_CALLOC(animations[a].boneCount, sizeof(Transform));
-                    float time = (float)j / GLTF_FRAMERATE;
+                    float time = (sampleEnd && (j == animations[a].keyframeCount - 1))? poseDuration : (float)j / GLTF_FRAMERATE;
 
                     for (unsigned int k = 0; k < animations[a].boneCount; k++)
                     {

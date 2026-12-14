@@ -454,6 +454,8 @@ pub const struct_ModelAnimation = extern struct {
     boneCount: c_uint = 0,
     keyframeCount: c_int = 0,
     keyframePoses: [*c]ModelAnimPose = null,
+    durationSeconds: f32 = 0,
+    poseDurationSeconds: f32 = 0,
     pub const UnloadModelAnimations = __root.UnloadModelAnimations;
 };
 pub const ModelAnimation = struct_ModelAnimation;

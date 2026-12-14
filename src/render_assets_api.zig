@@ -40,6 +40,7 @@ pub fn register(env: [*c]j.JanetTable, s: *render_assets.State) fbl.Error!void {
         j.janet_wrap_cfunction(&cfunAnimFrame),
         "(fbl.render/anim-frame! mesh-handle anim frame)\n\nApply a skinned-asset animation pose. Fractional frames blend adjacent poses. The host wraps the frame at the animation's keyframe count.",
     );
+    j.janet_def(mod, "anim-play!", j.janet_wrap_cfunction(&cfunAnimPlay), "(fbl.render/anim-play! handle anim loop?)\n\nPlay a clip using its authored duration. Pass true to loop. A one-shot clip holds its final pose.");
     j.janet_def(
         mod,
         "gen-mesh!",
@@ -303,7 +304,7 @@ fn cfunAnimFrame(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     const st = registered orelse j.janet_panic("asset state not initialized");
     const id = readHandle(argv[0], "anim-frame!");
     if (!st.exists(id)) j.janet_panic("fbl.render/anim-frame!: unknown mesh handle");
-    const anim = indexArg(argv[1], "anim");
+    const anim = animIndex(argv[1], "anim-frame!");
     if (j.janet_checktype(argv[2], j.JANET_NUMBER) == 0)
         j.janet_panic("fbl.render/anim-frame!: :frame must be a number");
     const frame = j.janet_unwrap_number(argv[2]);
@@ -314,13 +315,28 @@ fn cfunAnimFrame(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     return j.janet_wrap_nil();
 }
 
-fn indexArg(v: j.Janet, what: []const u8) c_int {
+fn cfunAnimPlay(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 3);
+    const st = registered orelse j.janet_panic("asset state not initialized");
+    const id = readHandle(argv[0], "anim-play!");
+    if (!st.exists(id)) j.janet_panic("fbl.render/anim-play!: unknown mesh handle");
+    const anim = animIndex(argv[1], "anim-play!");
+    if (j.janet_checktype(argv[2], j.JANET_BOOLEAN) == 0)
+        j.janet_panic("fbl.render/anim-play!: loop? must be a boolean");
+    const hooks = st.anims orelse j.janet_panic("fbl.render/anim-play!: no animations in this build");
+    const play = hooks.play orelse j.janet_panic("fbl.render/anim-play!: timed playback is unavailable");
+    if (!play(hooks.ctx, id, anim, j.janet_unwrap_boolean(argv[2]) != 0))
+        j.janet_panic("fbl.render/anim-play!: unknown animation");
+    return j.janet_wrap_nil();
+}
+
+fn animIndex(v: j.Janet, comptime fname: []const u8) c_int {
     if (j.janet_checktype(v, j.JANET_NUMBER) == 0) {
-        fbl.panicFmt(&msg_buf, "fbl.render/anim-frame!: :{s} must be a non-negative integer", .{what});
+        fbl.panicFmt(&msg_buf, "fbl.render/{s}: anim must be a non-negative integer", .{fname});
     }
     const n = j.janet_unwrap_number(v);
     if (!(n >= 0 and n <= std.math.maxInt(c_int) and @floor(n) == n))
-        fbl.panicFmt(&msg_buf, "fbl.render/anim-frame!: :{s} must be an integer in 0..{d}", .{ what, std.math.maxInt(c_int) });
+        fbl.panicFmt(&msg_buf, "fbl.render/{s}: anim must be an integer in 0..{d}", .{ fname, std.math.maxInt(c_int) });
     return @intFromFloat(n);
 }
 

@@ -173,6 +173,7 @@ pub fn deinit() void {
 pub const Link = struct {
     body: zphy.BodyId,
     entity: ecs.Entity,
+    previous_pos: ?[3]f32 = null,
 };
 
 fn quatRotate(q: [4]f32, v: [3]f32) [3]f32 {
@@ -294,7 +295,11 @@ pub const World = struct {
         errdefer self.removeBody(body);
         const entity = try store.spawn(origin);
         store.transform(entity).?.pos = desc.pos;
-        const link = Link{ .body = body, .entity = entity };
+        const link = Link{
+            .body = body,
+            .entity = entity,
+            .previous_pos = if (desc.motion == .static) null else desc.pos,
+        };
         self.links.appendAssumeCapacity(link);
         return link;
     }
@@ -380,6 +385,11 @@ pub const World = struct {
 
     pub fn setBodyPos(self: *World, body: zphy.BodyId, pos: [3]f32) void {
         self.body_iface.setPosition(body, pos, .activate);
+        for (self.links.items) |*link| {
+            if (link.body != body) continue;
+            if (link.previous_pos != null) link.previous_pos = pos;
+            break;
+        }
     }
 
     pub fn setBodyRot(self: *World, body: zphy.BodyId, rot: [4]f32) void {
@@ -387,6 +397,9 @@ pub const World = struct {
     }
 
     pub fn step(self: *World, dt: f32) !void {
+        for (self.links.items) |*link| {
+            if (link.previous_pos != null) link.previous_pos = self.posOf(link.body);
+        }
         try self.physics.update(dt, .{ .collision_steps = 1 });
     }
 
@@ -463,10 +476,18 @@ pub const World = struct {
 
     // Writes body transforms into the linked entities' transforms.
     pub fn sync(self: *World, store: *ecs.Store) void {
-        for (self.links.items) |link| {
+        self.syncInterpolated(store, 1, false);
+    }
+
+    pub fn syncInterpolated(self: *World, store: *ecs.Store, alpha: f32, reset: bool) void {
+        for (self.links.items) |*link| {
             const transform = store.transform(link.entity) orelse continue;
             transform.pos = self.posOf(link.body);
             transform.rot = self.rotOf(link.body);
+            if (link.previous_pos != null) {
+                if (reset) link.previous_pos = transform.pos;
+                transform.render_pos = lerpPos(link.previous_pos.?, transform.pos, alpha);
+            }
         }
     }
 
@@ -474,6 +495,12 @@ pub const World = struct {
         return self.links.items.len;
     }
 };
+
+fn lerpPos(previous: [3]f32, current: [3]f32, alpha: f32) [3]f32 {
+    var result: [3]f32 = undefined;
+    for (&result, previous, current) |*axis, prev, curr| axis.* = prev + (curr - prev) * alpha;
+    return result;
+}
 
 pub const CharacterDesc = struct {
     half_height: f32, // cylinder part of the capsule
@@ -555,11 +582,7 @@ pub const Character = struct {
     pub fn syncEntity(self: *const Character, store: *ecs.Store, alpha: f32) void {
         const t = store.transform(self.entity) orelse return;
         t.pos = self.pos();
-        var displayed: [3]f32 = undefined;
-        for (&displayed, self.previous_pos, t.pos) |*axis, prev, curr| {
-            axis.* = prev + (curr - prev) * alpha;
-        }
-        t.render_pos = displayed;
+        t.render_pos = lerpPos(self.previous_pos, t.pos, alpha);
     }
 };
 

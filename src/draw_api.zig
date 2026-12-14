@@ -16,7 +16,7 @@ pub fn register(env: [*c]j.JanetTable, q: *draw.Queue) fbl.Error!void {
     const mod = try fbl.module(env, "draw");
     j.janet_def(mod, "cube!", j.janet_wrap_cfunction(&cfunCube), "(fbl.draw/cube! pos he color) / (fbl.draw/cube! pos he color rot)\n\nQueue a solid cube: pos [x y z], he [hx hy hz] half-extents, color [r g b] or [r g b a] 0-255, optional rot quaternion [x y z w].");
     j.janet_def(mod, "cube-wires!", j.janet_wrap_cfunction(&cfunCubeWires), "(fbl.draw/cube-wires! pos he color) / + optional rot\n\nQueue a wire cube. Same argument shapes as fbl.draw/cube!.");
-    j.janet_def(mod, "sphere!", j.janet_wrap_cfunction(jz.cfun("sphere!", sphere)), "(fbl.draw/sphere! pos radius color)\n\nQueue a solid sphere.");
+    j.janet_def(mod, "sphere!", j.janet_wrap_cfunction(&cfunSphere), "(fbl.draw/sphere! pos radius color &opt position-source)\n\nQueue a solid sphere. With an entity id, pos is a world-axis offset from the entity's displayed position.");
     j.janet_def(mod, "sphere-wires!", j.janet_wrap_cfunction(jz.cfun("sphere-wires!", sphereWires)), "(fbl.draw/sphere-wires! pos radius color)\n\nQueue a wire sphere.");
     j.janet_def(mod, "capsule!", j.janet_wrap_cfunction(jz.cfun("capsule!", capsule)), "(fbl.draw/capsule! pos half-height radius color)\n\nQueue a solid capsule.");
     j.janet_def(mod, "cylinder!", j.janet_wrap_cfunction(jz.cfun("cylinder!", cylinder)), "(fbl.draw/cylinder! pos half-height radius color)\n\nQueue a solid cylinder.");
@@ -147,13 +147,23 @@ fn quatIfSet(v: j.Janet, comptime name: []const u8) [4]f32 {
     return q;
 }
 
-fn sphere(pos: j.Janet, radius: j.Janet, color: j.Janet) j.Janet {
-    return push(.{
+fn cfunSphere(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_arity(argc, 3, 4);
+    var item: draw.Item = .{
         .kind = .sphere,
-        .pos = readVec3(pos, "sphere!", "pos"),
-        .params = .{ readScalar(radius, "sphere!", "radius"), 0, 0 },
-        .color = readColor(color, "sphere!"),
-    });
+        .pos = readVec3(argv[0], "sphere!", "pos"),
+        .params = .{ readScalar(argv[1], "sphere!", "radius"), 0, 0 },
+        .color = readColor(argv[2], "sphere!"),
+    };
+    if (argc == 4) {
+        if (j.janet_checktype(argv[3], j.JANET_NUMBER) == 0)
+            j.janet_panic("fbl.draw/sphere!: position-source must be an entity id");
+        const id = j.janet_unwrap_number(argv[3]);
+        if (!(id >= 1 and id <= std.math.maxInt(u32) and id == @floor(id)))
+            j.janet_panic("fbl.draw/sphere!: position-source must be an entity id");
+        item.position_source = @enumFromInt(@as(u32, @intFromFloat(id)));
+    }
+    return push(item);
 }
 
 fn sphereWires(pos: j.Janet, radius: j.Janet, color: j.Janet) j.Janet {

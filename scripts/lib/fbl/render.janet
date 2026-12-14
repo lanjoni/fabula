@@ -14,6 +14,12 @@ Number of skinned glTF animations on the asset (0 when none)."
 Apply a skinned-asset animation pose. Fractional frames blend adjacent poses. The host wraps the frame at the animation's keyframe count."
   nil)
 
+(def anim-play!
+  "(fbl.render/anim-play! handle anim loop?)
+
+Play a clip using its authored duration. Pass true to loop. A one-shot clip holds its final pose."
+  nil)
+
 (def bake!
   "(fbl.render/bake! instances)
 

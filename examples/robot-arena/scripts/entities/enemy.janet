@@ -16,7 +16,7 @@
               :pos pos
               :mass 7 :friction 0 :restitution 0 :angular-damping 40})
         data (fbl.ent/data id)]
-    (put data :visual (visual/create! meshes pos))
+    (put data :visual (visual/create! meshes id))
     (put data :health 2)
     (put data :stun 0)
     (put data :cooldown 0)
@@ -60,7 +60,7 @@
             speed (config :agent-speed)]
         (fbl.phys/set-velocity! enemy [(* x speed) 0 (* z speed)])))
     (when (not (defeated? data))
-      (visual/update! (data :visual) pos target data))))
+      (visual/update! enemy pos target data))))
 
 (defn update!
   "Advance, draw, and remove enemies for the current frame."

@@ -14,20 +14,11 @@
 (def- punch-time 0.84)
 (def- punch-contact 0.30)
 
-(defn- aim! [model data pos]
-  (let [ray (fbl.camera/screen-ray)
-        origin (ray :pos)
-        dir (ray :dir)]
-    (when (< (dir 1) -0.001)
-      (let [dist (/ (- (pos 1) (origin 1)) (dir 1))]
-        (when (> dist 0)
-          (let [aim [(+ (origin 0) (* dist (dir 0))) (pos 1)
-                     (+ (origin 2) (* dist (dir 2)))]
-                [x z] (planar/direction pos aim)]
-            (when (or (not (zero? x)) (not (zero? z)))
-              (let [yaw (math/atan2 x z)]
-                (put data :facing [x z])
-                (fbl.ent/set-rot! model [0 (math/sin (/ yaw 2)) 0 (math/cos (/ yaw 2))])))))))))
+(defn- aim! [model data player]
+  (when-let [[x _ z] (fbl.camera/aim-direction player [0 1 0])]
+    (let [yaw (math/atan2 x z)]
+      (put data :facing [x z])
+      (fbl.ent/set-rot! model [0 (math/sin (/ yaw 2)) 0 (math/cos (/ yaw 2))]))))
 
 (defn- movement []
   (let [x (- (if (fbl.input/pressed? :right) 1 0) (if (fbl.input/pressed? :left) 1 0))
@@ -48,9 +39,9 @@
     (put data :health max-health)
     (put data :grace 0)
     (put data :facing [0 -1])
+    (put data :mesh mesh)
     (animation/start! data :idle)
     (put state :player player)
-    (put state :mesh mesh)
     (put state :model model)))
 
 (defn update!
@@ -71,7 +62,7 @@
       (animation/start! data :idle))
 
     (when (not= (data :clip) :die)
-      (aim! model data pos))
+      (aim! model data player))
     (when (nil? (state :result))
       (when (or walking (fbl.input/just-pressed? :jump) (fbl.input/just-pressed? :punch))
         (put state :started true))
@@ -95,4 +86,4 @@
     (let [speed (if (or (state :result) (= (data :clip) :damage)) 0
                   (* (config :walk-speed) (if (= (data :clip) :punch) 0.4 1)))]
       (fbl.phys/character-set-velocity! player [(* move-x speed) y-speed (* move-z speed)])
-      (animation/update! (state :mesh) data dt))))
+      (update data :clip-time + dt))))

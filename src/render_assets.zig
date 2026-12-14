@@ -119,7 +119,53 @@ pub const AnimHooks = struct {
     // wraps it modulo the animation's keyframe count (the demo
     // semantics).
     frame: *const fn (ctx: *anyopaque, handle: u32, anim: c_int, frame: f64) callconv(.c) void,
+    play: ?*const fn (ctx: *anyopaque, handle: u32, anim: c_int, loop: bool) bool = null,
 };
+
+pub const Playback = struct {
+    anim: usize,
+    loop: bool,
+    time: f64 = 0,
+    first_pose: bool = true,
+
+    pub fn advance(self: *Playback, dt: f64, duration: f64, pose_duration: f64) f64 {
+        if (self.first_pose) {
+            self.first_pose = false;
+            return 0;
+        }
+        self.time += dt;
+        self.time = if (self.loop and duration > 0) @mod(self.time, duration) else @min(self.time, duration);
+        if (pose_duration == 0) return 0;
+        const end_frame: f64 = @as(f32, @floatCast(pose_duration)) * 60.0;
+        const whole = @floor(end_frame);
+        const frame = (@min(self.time, pose_duration) / pose_duration) * end_frame;
+        if (frame > whole) return whole + (frame - whole) / (end_frame - whole);
+        return frame;
+    }
+};
+
+test "timed animation samples and wraps the authored endpoint" {
+    const duration = 57.5 / 60.0;
+    var loop: Playback = .{ .anim = 0, .loop = true };
+    try std.testing.expectEqual(@as(f64, 0), loop.advance(0, duration, duration));
+    try std.testing.expectApproxEqAbs(@as(f64, 57.5), loop.advance(57.25 / 60.0, duration, duration), 1e-10);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.25), loop.advance(0.5 / 60.0, duration, duration), 1e-10);
+    var once: Playback = .{ .anim = 1, .loop = false };
+    try std.testing.expectEqual(@as(f64, 0), once.advance(2, duration, duration));
+    try std.testing.expectEqual(@as(f64, 0), once.time);
+    try std.testing.expectApproxEqAbs(@as(f64, 58), once.advance(2, duration, duration), 1e-10);
+    try std.testing.expectEqual(duration, once.time);
+    try std.testing.expectEqual(@as(f64, 0), loop.advance(2, 0, 0));
+}
+
+test "timed animation holds the last joint pose until the clip ends" {
+    const duration = 2.0;
+    const pose_duration = 57.5 / 60.0;
+    var loop: Playback = .{ .anim = 0, .loop = true };
+    try std.testing.expectEqual(@as(f64, 0), loop.advance(0, duration, pose_duration));
+    try std.testing.expectEqual(@as(f64, 58), loop.advance(1.5, duration, pose_duration));
+    try std.testing.expectEqual(@as(f64, 0), loop.advance(0.5, duration, pose_duration));
+}
 
 pub const Entry = struct {
     doc: gltf_nodes.Doc,

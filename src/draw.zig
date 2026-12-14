@@ -1,4 +1,5 @@
 const std = @import("std");
+const ecs = @import("ecs.zig");
 
 // The fbl.draw queue (docs/protocol.md draw/): immediate-mode
 // primitives queued from Janet during update callbacks, flushed by the
@@ -25,6 +26,7 @@ pub const Kind = enum {
 pub const Item = struct {
     kind: Kind,
     pos: [3]f32 = .{ 0, 0, 0 },
+    position_source: ?ecs.Entity = null,
     // cube/cube-wires: half-extents [hx hy hz]; sphere/sphere-wires:
     // params[0] = radius; capsule/cylinder: params[0] = half-height,
     // params[1] = radius; plane: params[0] = hx, params[1] = hz;
