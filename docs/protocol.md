@@ -99,6 +99,12 @@ Create an entity with a required `origin` for bulk cleanup. Pass a
 mutable `props` table or a struct literal that the engine copies into a
 table. It can contain `:mesh` (a handle from `fbl.render/load-gltf`),
 `:pos [x y z]`, `:rot [x y z w]`, `:scale [x y z]`, and script-private keys.
+Set `:position-source` to an existing entity id to draw the mesh at that
+entity's displayed position plus `:pos`. Character controllers and moving
+rigid bodies supply a position interpolated between physics ticks.
+The offset stays in world axes, and
+`fbl.ent/get-pos` on the mesh entity returns the stored offset. If the
+source is removed, rendering uses the stored position alone.
 
 ### `(fbl.ent/destroy! id)`
 
@@ -264,8 +270,18 @@ has none.
 
 ### `(fbl.render/anim-frame! handle anim frame)`
 
-Apply an animation pose each frame. The script updates `frame`, and the
-host wraps it at the animation's keyframe count.
+Apply an animation pose each frame. The animation index is an integer.
+The host wraps the non-negative `frame` at the animation's keyframe
+count. Fractional frames blend adjacent poses.
+
+### `(fbl.render/anim-play! handle anim loop?)`
+
+Start a GLB or glTF clip from its first pose. Pass a clip index and a boolean.
+Playback uses elapsed render time and the clip's authored duration. A one-shot
+clip holds its final pose. A loop returns to its first pose at the end, so
+author matching poses for a seamless loop. Entities sharing one handle also
+share its playback state. Calling `anim-frame!` returns that handle to manual
+playback.
 
 ### `(fbl.render/gen-mesh! spec color?)` → mesh handle
 
@@ -375,6 +391,13 @@ With no coordinates, it uses the current pointer position. The ray
 matches raylib's `GetScreenToWorldRay` for the host's field of view and
 viewport. Scripts can intersect it with a ground plane for picking.
 
+### `(fbl.camera/aim-direction entity normal)`
+
+Project the pointer ray onto the plane through the entity's displayed
+position with the given world-space normal. Return a unit direction
+from the entity toward the intersection, or `nil` for a parallel ray,
+an intersection behind the camera, or a point at the entity.
+
 ## Drawing from scripts (`fbl.draw/`)
 
 Janet draw calls queue primitives for the current frame. Call them
@@ -390,9 +413,12 @@ Draw a solid cube. The optional `rot` is a quaternion `[x y z w]`.
 
 Draw a cube outline. It also accepts an optional rotation quaternion.
 
-### `(fbl.draw/sphere! pos radius color)` / `(fbl.draw/sphere-wires! pos radius color)`
+### `(fbl.draw/sphere! pos radius color &opt position-source)` / `(fbl.draw/sphere-wires! pos radius color)`
 
-Draw a solid sphere or a wireframe sphere.
+Draw a solid sphere or a wireframe sphere. With a `position-source` entity id,
+a solid sphere uses `pos` as a world-axis
+offset from that entity's displayed position. The sphere is skipped if the
+entity is removed before drawing.
 
 ### `(fbl.draw/capsule! pos half-height radius color)`
 

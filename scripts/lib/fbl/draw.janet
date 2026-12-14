@@ -51,9 +51,9 @@ Queue a solid ground plane."
   nil)
 
 (def sphere!
-  "(fbl.draw/sphere! pos radius color)
+  "(fbl.draw/sphere! pos radius color &opt position-source)
 
-Queue a solid sphere."
+Queue a solid sphere. With an entity id, pos is a world-axis offset from the entity's displayed position."
   nil)
 
 (def sphere-wires!

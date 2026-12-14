@@ -73,7 +73,6 @@
   (when-let [player (level-state :player)]
     (let [pos (fbl.ent/get-pos player)]
       (update-player! player)
-      (fbl.ent/set-pos! (level-state :player-view) pos)
       (update-markers! level-state pos)
       (level/update-shadow! level-state pos)
       (when (fbl.input/just-pressed? :enemy-lights) (level/toggle-enemy-lights! level-state))
@@ -81,8 +80,7 @@
         (let [enemy-pos (fbl.ent/get-pos (enemy :id))]
           (update-patrol! enemy enemy-pos (frame :delta))
           (when (level-state :enemy-lights)
-            (level/update-enemy-light! enemy enemy-pos (frame :delta)))
-          (fbl.ent/set-pos! (enemy :view) enemy-pos)))
+            (level/update-enemy-light! enemy enemy-pos (frame :delta)))))
       (when (fbl.input/just-pressed? :debug) (debug/toggle! level-state))
       (when (level-state :debug) (debug/draw! level-state pos (frame :delta))))
     (fbl.draw/text! (string "Level 1   Scores " (level-state :collected) "/" (length (level-state :scores)))

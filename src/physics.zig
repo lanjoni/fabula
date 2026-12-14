@@ -173,6 +173,7 @@ pub fn deinit() void {
 pub const Link = struct {
     body: zphy.BodyId,
     entity: ecs.Entity,
+    previous_pos: ?[3]f32 = null,
 };
 
 fn quatRotate(q: [4]f32, v: [3]f32) [3]f32 {
@@ -294,7 +295,11 @@ pub const World = struct {
         errdefer self.removeBody(body);
         const entity = try store.spawn(origin);
         store.transform(entity).?.pos = desc.pos;
-        const link = Link{ .body = body, .entity = entity };
+        const link = Link{
+            .body = body,
+            .entity = entity,
+            .previous_pos = if (desc.motion == .static) null else desc.pos,
+        };
         self.links.appendAssumeCapacity(link);
         return link;
     }
@@ -332,7 +337,7 @@ pub const World = struct {
         errdefer impl.destroy();
         const entity = try store.spawn(origin);
         store.transform(entity).?.pos = desc.pos;
-        character.* = .{ .world = self, .entity = entity, .impl = impl };
+        character.* = .{ .world = self, .entity = entity, .impl = impl, .previous_pos = desc.pos };
         self.characters.appendAssumeCapacity(character);
         return character;
     }
@@ -349,8 +354,8 @@ pub const World = struct {
     }
 
     // Writes each character's position into its linked entity transform.
-    pub fn syncCharacters(self: *World, store: *ecs.Store) void {
-        for (self.characters.items) |character| character.syncEntity(store);
+    pub fn syncCharacters(self: *World, store: *ecs.Store, alpha: f32) void {
+        for (self.characters.items) |character| character.syncEntity(store, alpha);
     }
 
     pub fn characterCount(self: *const World) usize {
@@ -380,6 +385,11 @@ pub const World = struct {
 
     pub fn setBodyPos(self: *World, body: zphy.BodyId, pos: [3]f32) void {
         self.body_iface.setPosition(body, pos, .activate);
+        for (self.links.items) |*link| {
+            if (link.body != body) continue;
+            if (link.previous_pos != null) link.previous_pos = pos;
+            break;
+        }
     }
 
     pub fn setBodyRot(self: *World, body: zphy.BodyId, rot: [4]f32) void {
@@ -387,6 +397,9 @@ pub const World = struct {
     }
 
     pub fn step(self: *World, dt: f32) !void {
+        for (self.links.items) |*link| {
+            if (link.previous_pos != null) link.previous_pos = self.posOf(link.body);
+        }
         try self.physics.update(dt, .{ .collision_steps = 1 });
     }
 
@@ -463,10 +476,18 @@ pub const World = struct {
 
     // Writes body transforms into the linked entities' transforms.
     pub fn sync(self: *World, store: *ecs.Store) void {
-        for (self.links.items) |link| {
+        self.syncInterpolated(store, 1, false);
+    }
+
+    pub fn syncInterpolated(self: *World, store: *ecs.Store, alpha: f32, reset: bool) void {
+        for (self.links.items) |*link| {
             const transform = store.transform(link.entity) orelse continue;
             transform.pos = self.posOf(link.body);
             transform.rot = self.rotOf(link.body);
+            if (link.previous_pos != null) {
+                if (reset) link.previous_pos = transform.pos;
+                transform.render_pos = lerpPos(link.previous_pos.?, transform.pos, alpha);
+            }
         }
     }
 
@@ -474,6 +495,12 @@ pub const World = struct {
         return self.links.items.len;
     }
 };
+
+fn lerpPos(previous: [3]f32, current: [3]f32, alpha: f32) [3]f32 {
+    var result: [3]f32 = undefined;
+    for (&result, previous, current) |*axis, prev, curr| axis.* = prev + (curr - prev) * alpha;
+    return result;
+}
 
 pub const CharacterDesc = struct {
     half_height: f32, // cylinder part of the capsule
@@ -491,12 +518,14 @@ pub const Character = struct {
     world: *World,
     entity: ecs.Entity,
     impl: *zphy.CharacterVirtual,
+    previous_pos: [3]f32,
 
     pub fn destroy(self: *Character) void {
         self.world.removeCharacter(self);
     }
 
     pub fn update(self: *Character, dt: f32) void {
+        self.previous_pos = self.pos();
         const g = self.world.physics.getGravity();
         const g2 = g[0] * g[0] + g[1] * g[1] + g[2] * g[2];
         if (g2 > 0) {
@@ -531,6 +560,7 @@ pub const Character = struct {
 
     pub fn setPos(self: *Character, p: [3]f32) void {
         self.impl.setPosition(p);
+        self.previous_pos = p;
     }
 
     pub fn velocity(self: *const Character) [3]f32 {
@@ -549,9 +579,10 @@ pub const Character = struct {
         return self.impl.getGroundState() == .on_ground;
     }
 
-    pub fn syncEntity(self: *const Character, store: *ecs.Store) void {
+    pub fn syncEntity(self: *const Character, store: *ecs.Store, alpha: f32) void {
         const t = store.transform(self.entity) orelse return;
         t.pos = self.pos();
+        t.render_pos = lerpPos(self.previous_pos, t.pos, alpha);
     }
 };
 
@@ -730,7 +761,7 @@ test "character lands, walks and jumps on a floor" {
 
     // Teardown keeps the sync true; the character has no rigid body.
     try testing.expectEqual(@as(u32, 1), world.physics.getNumBodies());
-    world.syncCharacters(&store);
+    world.syncCharacters(&store, 1);
     try testing.expectApproxEqAbs(landed[1], store.transform(character.entity).?.pos[1], 0.001);
 }
 

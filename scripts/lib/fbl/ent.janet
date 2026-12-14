@@ -29,7 +29,7 @@ Destroy one entity. Mesh references release; GPU resources free when a handle's 
 (def new!
   "(fbl.ent/new! origin props)
 
-Spawn an entity with the given origin (keyword/symbol/string) and props table/struct -> the entity id. Engine-managed prop keys: :mesh (a mesh handle from fbl.render/load-gltf), :pos [x y z], :rot [x y z w], :scale [x y z]. Any other keys become the entity's private data (see fbl.ent/data)."
+Spawn an entity with the given origin (keyword/symbol/string) and props table/struct -> the entity id. Engine-managed prop keys: :mesh (a mesh handle from fbl.render/load-gltf), :pos [x y z], :rot [x y z w], :scale [x y z], :position-source (an existing entity id). With :position-source, rendering adds the source's displayed position to :pos. Any other keys become the entity's private data (see fbl.ent/data)."
   nil)
 
 (def remove-by-origin!

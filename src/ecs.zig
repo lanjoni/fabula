@@ -32,6 +32,8 @@ pub const Transform = struct {
     pos: Vec3 = .{ 0, 0, 0 },
     rot: Quat = .{ 0, 0, 0, 1 },
     scale: Vec3 = .{ 1, 1, 1 },
+    render_pos: ?Vec3 = null,
+    position_source: ?Entity = null,
 };
 
 pub const Entry = struct {
@@ -138,6 +140,19 @@ pub const Store = struct {
     pub fn transform(self: *Store, e: Entity) ?*Transform {
         const i = self.index.get(e.id()) orelse return null;
         return &self.entries.items[i].transform;
+    }
+
+    pub fn renderTransform(self: *Store, t: Transform) Transform {
+        var result = t;
+        result.pos = t.render_pos orelse t.pos;
+        var link = t.position_source;
+        while (link) |id| {
+            const source = self.transform(id) orelse break;
+            const pos = source.render_pos orelse source.pos;
+            for (&result.pos, pos) |*axis, offset| axis.* += offset;
+            link = source.position_source;
+        }
+        return result;
     }
 
     pub const Ref = struct { id: Entity, transform: *Transform, origin: Origin };

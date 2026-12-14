@@ -24,6 +24,7 @@ pub fn register(env: [*c]j.JanetTable, s: *State) fbl.Error!void {
     j.janet_def(mod, "pos", j.janet_wrap_cfunction(&cfunPos), "(fbl.camera/pos) -> [x y z]\n\nThe active camera position (the mode's published pose).");
     j.janet_def(mod, "target", j.janet_wrap_cfunction(&cfunTarget), "(fbl.camera/target) -> [x y z]\n\nThe point the active camera looks at.");
     j.janet_def(mod, "screen-ray", j.janet_wrap_cfunction(&cfunScreenRay), "(fbl.camera/screen-ray) / (fbl.camera/screen-ray x y) -> {:pos [x y z] :dir [x y z]}\n\nRay through a screen pixel (default: the current pointer position): pos = camera position, dir = unprojected direction matching raylib's perspective GetScreenToWorldRay at the harness fovy (deg) and viewport. Plane intersections are script math from here.");
+    j.janet_def(mod, "aim-direction", j.janet_wrap_cfunction(&cfunAimDirection), "(fbl.camera/aim-direction entity normal) -> [x y z] or nil\n\nProject the mouse ray onto a plane through the entity's displayed position. Return the unit direction from that position to the intersection.");
     try fbl.merge(env, "camera");
 }
 
@@ -70,7 +71,7 @@ pub const State = struct {
     fn entityPos(self: *State, id: u32) ?[3]f32 {
         const st = self.ent orelse return null;
         const t = st.store.transform(@enumFromInt(id)) orelse return null;
-        return t.pos;
+        return st.store.renderTransform(t.*).pos;
     }
 
     // Per-frame pose publish: harness calls this with the frame dt.
@@ -168,6 +169,10 @@ fn numAt(props: j.Janet, name: [*:0]const u8, comptime fname: []const u8, defaul
 fn vec3At(props: j.Janet, name: [*:0]const u8, comptime fname: []const u8, default: [3]f32) [3]f32 {
     const v = j.janet_get(props, j.janet_ckeywordv(name));
     if (j.janet_checktype(v, j.JANET_NIL) != 0) return default;
+    return readVec3(v, std.mem.span(name), fname);
+}
+
+fn readVec3(v: j.Janet, name: []const u8, comptime fname: []const u8) [3]f32 {
     if (j.janet_checktype(v, j.JANET_TUPLE) == 0 and j.janet_checktype(v, j.JANET_ARRAY) == 0) {
         fbl.panicFmt(&msg_buf, "fbl.camera/{s}: :{s} must be a number tuple", .{ fname, name });
     }
@@ -186,6 +191,10 @@ fn vec3At(props: j.Janet, name: [*:0]const u8, comptime fname: []const u8, defau
 fn entityIdAt(props: j.Janet, name: [*:0]const u8, comptime fname: []const u8, default: u32) u32 {
     const v = j.janet_get(props, j.janet_ckeywordv(name));
     if (j.janet_checktype(v, j.JANET_NIL) != 0) return default;
+    return readEntityId(v, std.mem.span(name), fname);
+}
+
+fn readEntityId(v: j.Janet, name: []const u8, comptime fname: []const u8) u32 {
     if (j.janet_checktype(v, j.JANET_NUMBER) == 0) {
         fbl.panicFmt(&msg_buf, "fbl.camera/{s}: :{s} must be an entity id", .{ fname, name });
     }
@@ -357,6 +366,45 @@ fn cfunScreenRay(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     j.janet_struct_put(stv, kp, tuple3(.{ r[0], r[1], r[2] }));
     j.janet_struct_put(stv, kd, tuple3(.{ r[3], r[4], r[5] }));
     return j.janet_wrap_struct(j.janet_struct_end(stv));
+}
+
+fn cfunAimDirection(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 2);
+    const s = state();
+    const id = readEntityId(argv[0], "entity", "aim-direction");
+    const pos = s.entityPos(id) orelse j.janet_panic("fbl.camera/aim-direction: unknown entity");
+    const normal = readVec3(argv[1], "normal", "aim-direction");
+    const V = @Vector(3, f64);
+    const n: V = @floatCast(@as(@Vector(3, f32), normal));
+    const length = @sqrt(@reduce(.Add, n * n));
+    if (length == 0) j.janet_panic("fbl.camera/aim-direction: normal must be nonzero");
+    const unit = n / @as(V, @splat(length));
+    const ray = screenRayAt(s, s.pointer[0], s.pointer[1]);
+    const dir: V = .{ ray[3], ray[4], ray[5] };
+    const origin: V = .{ ray[0], ray[1], ray[2] };
+    const anchor: V = @floatCast(@as(@Vector(3, f32), pos));
+    const denominator = @reduce(.Add, dir * unit);
+    if (@abs(denominator) < 1e-6) return j.janet_wrap_nil();
+    const distance = @reduce(.Add, (anchor - origin) * unit) / denominator;
+    if (distance <= 0) return j.janet_wrap_nil();
+    const offset = origin - anchor + dir * @as(V, @splat(distance));
+    const reach = @sqrt(@reduce(.Add, offset * offset));
+    if (reach < 1e-5) return j.janet_wrap_nil();
+    const heading: @Vector(3, f32) = @floatCast(offset / @as(V, @splat(reach)));
+    return tuple3(heading);
+}
+
+test "aim uses the displayed side of a moving entity" {
+    const engine = try @import("engine.zig").Engine.boot(.{});
+    defer engine.shutdown();
+    _ = try engine.eval("(fbl.ent/new! :test {:pos [0.07 0 0]})");
+    engine.ent.store.transform(@enumFromInt(1)).?.render_pos = .{ 0, 0, 0 };
+    engine.cam.pos = .{ 0.035, 5, 5 };
+    engine.cam.target = .{ 0.035, 0, 0 };
+    engine.cam.pointer = .{ 480, 300 };
+    const direction = try engine.eval("(fbl.camera/aim-direction 1 [0 1 0])");
+    try std.testing.expectApproxEqAbs(@as(f64, 1), j.janet_unwrap_number(j.janet_unwrap_tuple(direction)[0]), 0.0001);
+    try std.testing.expect(try engine.evalBoolean("(nil? (fbl.camera/aim-direction 1 [1 0 0]))"));
 }
 
 // --- tests ---

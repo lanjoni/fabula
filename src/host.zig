@@ -254,7 +254,10 @@ const GltfStore = struct {
     const AnimSet = struct {
         ptr: [*]rl.ModelAnimation,
         count: c_int,
+        playback: ?render_assets.Playback = null,
     };
+
+    extern fn LoadGLTFAnimationsWithEndPose(path: [*:0]const u8, count: *c_int) [*c]rl.ModelAnimation;
 
     // One uploaded batch mesh, drawing with a material borrowed from
     // its source model; bounds recorded before the CPU copies free.
@@ -272,15 +275,43 @@ const GltfStore = struct {
         return a.count;
     }
 
-    fn animFrame(ctx: *anyopaque, handle: u32, anim: c_int, frame: c_int) callconv(.c) void {
+    fn animFrame(ctx: *anyopaque, handle: u32, anim: c_int, frame: f64) callconv(.c) void {
         const self: *GltfStore = @ptrCast(@alignCast(ctx));
         const model = self.models.get(handle) orelse return;
-        const a = self.anims.get(handle) orelse return;
+        const a = self.anims.getPtr(handle) orelse return;
         if (anim < 0 or anim >= a.count) return;
-        const kf = a.ptr[@intCast(anim)].keyframeCount;
-        if (kf <= 0) return;
-        // The demo's per-frame advance: frame wraps at the keyframes.
-        rl.UpdateModelAnimation(model.model, a.ptr[@intCast(anim)], @floatFromInt(@mod(frame, kf)));
+        var clip = a.ptr[@intCast(anim)];
+        if (clip.keyframeCount <= 0) return;
+        a.playback = null;
+        // The manual API keeps its original whole-frame wrap point.
+        const end = clip.poseDurationSeconds * 60.0;
+        if (end > @floor(end)) clip.keyframeCount -= 1;
+        const wrapped = @mod(frame, @as(f64, @floatFromInt(clip.keyframeCount)));
+        rl.UpdateModelAnimation(model.model, clip, @floatCast(wrapped));
+    }
+
+    fn animPlay(ctx: *anyopaque, handle: u32, anim: c_int, loop: bool) bool {
+        const self: *GltfStore = @ptrCast(@alignCast(ctx));
+        const a = self.anims.getPtr(handle) orelse return false;
+        if (anim < 0 or anim >= a.count) return false;
+        const index: usize = @intCast(anim);
+        if (a.ptr[index].keyframeCount <= 0) return false;
+        a.playback = .{ .anim = index, .loop = loop };
+        return true;
+    }
+
+    fn advanceAnimations(self: *GltfStore, dt: f64) void {
+        var it = self.anims.iterator();
+        while (it.next()) |entry| {
+            const a = entry.value_ptr;
+            const playback = if (a.playback) |*p| p else continue;
+            const model = self.models.get(entry.key_ptr.*) orelse continue;
+            const clip = a.ptr[playback.anim];
+            const frame = playback.advance(dt, clip.durationSeconds, clip.poseDurationSeconds);
+            rl.UpdateModelAnimation(model.model, clip, @floatCast(frame));
+            if ((!playback.loop or clip.durationSeconds == 0) and playback.time >= clip.durationSeconds)
+                a.playback = null;
+        }
     }
 
     // rlgl state fns compiled into raylib but absent from raylib.h
@@ -326,7 +357,7 @@ const GltfStore = struct {
         // Skinned assets with animations load them alongside the model
         // (the engine anim cfuns forward through the anim hooks).
         var anim_count: c_int = 0;
-        const anims = rl.LoadModelAnimations(path.ptr, &anim_count);
+        const anims = LoadGLTFAnimationsWithEndPose(path.ptr, &anim_count);
         if (anim_count > 0) {
             self.anims.put(fblAlloc(), handle, .{ .ptr = anims, .count = anim_count }) catch {
                 rl.UnloadModelAnimations(anims, anim_count);
@@ -557,8 +588,8 @@ fn drawMeshEntities(
         const handle = e.ent.meshes.get(@intCast(entry.id.id())) orelse continue;
         // Baked batches draw their uploaded batch meshes with the
         // borrowed source materials; models draw their meshes.
+        const m = eng.ecs.toMat(e.ent.store.renderTransform(entry.transform));
         if (store.bakes.getPtr(handle)) |blist| {
-            const m = eng.ecs.toMat(entry.transform);
             rlPushMatrix();
             rlMultMatrixf(@ptrCast(&m));
             for (blist.*) |*b| {
@@ -571,7 +602,6 @@ fn drawMeshEntities(
         }
         const asset = store.models.get(handle) orelse continue;
         const model = asset.model;
-        const m = eng.ecs.toMat(entry.transform);
         rlPushMatrix();
         rlMultMatrixf(@ptrCast(&m));
         var smi: usize = 0;
@@ -595,7 +625,7 @@ fn refreshMeshBounds(h: *Harness) void {
     var meshes = ent.meshes.iterator();
     while (meshes.next()) |mesh| {
         const transform = ent.store.transform(@enumFromInt(mesh.key_ptr.*)) orelse continue;
-        const matrix = eng.ecs.toMat(transform.*);
+        const matrix = eng.ecs.toMat(ent.store.renderTransform(transform.*));
         const handle = mesh.value_ptr.*;
         if (h.store.bakes.get(handle)) |batch| {
             for (batch) |part| {
@@ -739,9 +769,8 @@ fn frameOnce(h: *Harness, web_now: f64) void {
         @floatFromInt(rl.GetScreenHeight()),
     };
 
-    // Camera pose publish: the mode state owns it (orbit/follow/
-    // first-person); follow damp needs the frame dt.
-    e.cam.tick(@floatCast(dt));
+    const following = e.cam.mode == .follow;
+    if (!following) e.cam.tick(@floatCast(dt));
 
     // A per-frame script error must NOT skip the present: an aborted
     // frame here used to freeze the window (and starve FABULA_SHOT's
@@ -749,6 +778,9 @@ fn frameOnce(h: *Harness, web_now: f64) void {
     // renders and carries a red hint; engine-side logs carry details.
     var script_error = false;
     if (e.runFrame(dt)) |_| {} else |_| script_error = true;
+    store.advanceAnimations(dt);
+    // During input, follow-mode picking uses the camera the player last saw.
+    if (following or e.cam.mode == .follow) e.cam.tick(@floatCast(dt));
 
     // Protocol: just-pressed flags clear at end of frame, after the
     // update callbacks.
@@ -913,7 +945,15 @@ fn frameOnce(h: *Harness, web_now: f64) void {
                     rl.DrawCubeWires(toV3(item.pos), item.params[0] * 2, item.params[1] * 2, item.params[2] * 2, col);
                 }
             },
-            .sphere => rl.DrawSphere(toV3(item.pos), item.params[0], col),
+            .sphere => {
+                var pos = item.pos;
+                if (item.position_source) |id| {
+                    const source = e.ent.store.transform(id) orelse continue;
+                    const anchor = e.ent.store.renderTransform(source.*).pos;
+                    for (&pos, anchor) |*p, v| p.* += v;
+                }
+                rl.DrawSphere(toV3(pos), item.params[0], col);
+            },
             .sphere_wires => rl.DrawSphereWires(toV3(item.pos), item.params[0], 16, 16, col),
             .capsule => rl.DrawCapsule(
                 .{ .x = item.pos[0], .y = item.pos[1] - item.params[0], .z = item.pos[2] },
@@ -1074,7 +1114,7 @@ pub fn run(opts: Opts) !void {
         .bounds = GltfStore.bounds,
         .geometry = GltfStore.geometry,
     });
-    e.assets.setAnimHooks(.{ .ctx = @ptrCast(store), .count = GltfStore.animCount, .frame = GltfStore.animFrame });
+    e.assets.setAnimHooks(.{ .ctx = @ptrCast(store), .count = GltfStore.animCount, .frame = GltfStore.animFrame, .play = GltfStore.animPlay });
     e.assets.setGenHooks(.{ .ctx = @ptrCast(store), .gen = GltfStore.gen });
     e.assets.setBakeHooks(.{ .ctx = @ptrCast(store), .bake = GltfStore.bake });
 

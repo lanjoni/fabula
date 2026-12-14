@@ -2,6 +2,12 @@
 # tools/gen-fbl-stubs.janet (zig build gen-stubs). Do not edit by hand:
 # changes are overwritten. A running engine binds the real cfuns to
 # these names at boot; the surface is docs/protocol.md.
+(def aim-direction
+  "(fbl.camera/aim-direction entity normal) -> [x y z] or nil
+
+Project the mouse ray onto a plane through the entity's displayed position. Return the unit direction from that position to the intersection."
+  nil)
+
 (def orbit-rotate!
   "(fbl.camera/orbit-rotate! dx dy)
 

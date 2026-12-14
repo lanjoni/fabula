@@ -25,7 +25,7 @@ R=$WEBB_ROOT/vendor/raylib/src
 webb_raylib_objects() {
     local f
     for f in rcore rshapes rtextures rtext rmodels; do
-        if [ ! -f "$WEBB_TMP/$f.o" ]; then
+        if [ ! -f "$WEBB_TMP/$f.o" ] || [ "$R/$f.c" -nt "$WEBB_TMP/$f.o" ] || [ "$R/raylib.h" -nt "$WEBB_TMP/$f.o" ]; then
             emcc "$R/$f.c" -c -o "$WEBB_TMP/$f.o" \
                 -std=gnu99 -Os -fno-strict-aliasing \
                 -DPLATFORM_WEB -DGRAPHICS_API_OPENGL_ES2 \
