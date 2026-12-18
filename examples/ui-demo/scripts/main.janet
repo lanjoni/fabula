@@ -116,11 +116,11 @@
     (fbl.draw/text! "A wrapped paragraph aligned left with a TTF font, sized by the engine and drawn as one overlay item."
                     x y (sz 16) (palette :muted)
                     {:font font :width (sz 330) :line-height 1.35 :spacing (sz 1)}))
-  (let [[x y] (pt 250 162)]
+  (let [[x y] (pt 242 162)]
     (fbl.draw/text! "centered"
                     x y (sz 16) (palette :warm)
                     {:font font :align :center :spacing (sz 1)}))
-  (let [[x y] (pt 250 186)]
+  (let [[x y] (pt 438 186)]
     (fbl.draw/text! "right"
                     x y (sz 16) (palette :cool)
                     {:font font :align :right :spacing (sz 1)})))
