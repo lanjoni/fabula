@@ -276,9 +276,12 @@ pub const Pass = struct {
             .fovy = caster.fovy,
             .projection = rl.CAMERA_ORTHOGRAPHIC,
         });
-        rlSetMatrixProjection(@bitCast(proj));
-        const light_vp = rm.MatrixMultiply(@bitCast(rlGetMatrixModelview()), proj);
-        return @bitCast(light_vp);
+        const proj_rl: rl.Matrix = @as(*const rl.Matrix, @ptrCast(&proj)).*;
+        rlSetMatrixProjection(proj_rl);
+        const view = rlGetMatrixModelview();
+        const view_rm: rm.Matrix = @as(*const rm.Matrix, @ptrCast(&view)).*;
+        const light_vp = rm.MatrixMultiply(view_rm, proj);
+        return @as(*const rl.Matrix, @ptrCast(&light_vp)).*;
     }
 
     pub fn end(self: *const Pass) void {
@@ -366,7 +369,7 @@ test "knob: unset or any value but 0 keeps shadows on" {
 
 test "spot caster frames from the bulb through the target" {
     const c = Caster.fromSpot(.{ 6, 8, 0 }, .{ 0, 0, 0 }, 45.0, 24.0);
-    try std.testing.expectEqual(@intFromEnum(c.kind), 1); // perspective
+    try std.testing.expectEqual(@backingInt(c.kind), 1); // perspective
     const dir = norm(.{ -6, -8, 0 });
     for (c.dir, dir) |a, b| try std.testing.expectApproxEqAbs(b, a, 1e-6);
     // Far must exceed the lit range generously or the ground clips.

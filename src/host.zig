@@ -679,7 +679,7 @@ fn refreshMeshBounds(h: *Harness) void {
 
     var meshes = ent.meshes.iterator();
     while (meshes.next()) |mesh| {
-        const transform = ent.store.transform(@enumFromInt(mesh.key_ptr.*)) orelse continue;
+        const transform = ent.store.transform(@fromBackingInt(@intCast(mesh.key_ptr.*))) orelse continue;
         const matrix = eng.ecs.toMat(ent.store.renderTransform(transform.*));
         const handle = mesh.value_ptr.*;
         if (h.store.bakes.get(handle)) |batch| {
@@ -749,7 +749,7 @@ pub const Harness = struct {
     // fresh every frame.
     held_keys: [384]u32 = undefined,
     held_buttons: [8 + rl.GAMEPAD_BUTTON_RIGHT_THUMB]u32 = undefined,
-    axes: [16]f32 = .{0} ** 16,
+    axes: [16]f32 = @splat(0),
     capture_requested: bool = false,
 };
 
@@ -1109,7 +1109,7 @@ fn frameOnce(h: *Harness, web_now: f64) void {
     const measured_fps: i32 = if (is_web and h.sctl.web_fps > 0) h.sctl.web_fps else @intCast(@max(0, rl.GetFPS()));
     if (opts.show_fps or fpsDebugEnabled()) {
         var fps_buf: [16]u8 = undefined;
-        const fps_label = std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{measured_fps}) catch "FPS";
+        const fps_label = std.mem.printSentinel(&fps_buf, "FPS: {d}", .{measured_fps}, 0) catch "FPS";
         const fps_w = rl.MeasureText(fps_label.ptr, 18);
         const color = if (opts.show_fps) rl.RAYWHITE else rl.DARKGREEN;
         rl.DrawText(fps_label.ptr, rl.GetScreenWidth() - fps_w - 10, 10, 18, color);
@@ -1124,7 +1124,7 @@ fn frameOnce(h: *Harness, web_now: f64) void {
     if (e.reload) |rld| {
         if (rld.failMsg()) |msg| {
             var hint_buf: [640]u8 = undefined;
-            const hint = std.fmt.bufPrintZ(&hint_buf, "hot-reload failed: {s}", .{msg}) catch
+            const hint = std.mem.printSentinel(&hint_buf, "hot-reload failed: {s}", .{msg}, 0) catch
                 "hot-reload failed (see console)";
             rl.DrawText(hint.ptr, 10, opts.height - 52, 16, rl.RED);
         }

@@ -131,7 +131,7 @@ test "a bake log smaller than the message is truncated, not overrun" {
     defer zrecast.resetAllocator();
 
     // A canary either side, so an overrun by even one byte is visible.
-    var storage = [_]u8{0xAA} ** 32;
+    var storage = @as([32]u8, @splat(0xAA));
     const log = storage[8..16];
 
     const baked = zrecast.PolyMesh.bake(zrecast.defaultConfig(), unwalkableMesh(), null, log);
@@ -442,7 +442,7 @@ fn cookTiledDigest() ![64]u8 {
 /// well as the pipeline they sit in.
 fn cookAuthoredDigest() ![64]u8 {
     var authored = std.crypto.hash.sha2.Sha256.init(.{});
-    var table = [_]u16{0} ** c.max_areas;
+    var table: [c.max_areas]u16 = @splat(0);
     table[zrecast.area_walkable] = zrecast.poly_flag_walkable;
     table[@intCast(marked_area)] = marked_flag;
 
@@ -588,7 +588,7 @@ test "an image survives a round trip through the opposite byte order" {
     try std.testing.expectEqualSlices(u8, again.bytes, image.bytes);
 
     // Nonsense in either direction is refused rather than swapped.
-    var junk = [_]u8{0xAB} ** 256;
+    var junk = @as([256]u8, @splat(0xAB));
     try std.testing.expectError(
         zrecast.Error.BadFormat,
         zrecast.swapImageEndian(&junk, true),
@@ -2514,18 +2514,18 @@ test "bytes that are not a compressed layer never reach the tile cache" {
     // comparing the length against anything, then stores a compressed length
     // computed by subtraction — negative for a short buffer, and handed to
     // the host's codec as a plain int. Checked here before upstream sees it.
-    var stub = [_]u8{0} ** 8;
+    var stub = @as([8]u8, @splat(0));
     try std.testing.expectError(zrecast.Error.BadFormat, world.cache.addTile(&stub));
 
     // Long enough to be a header, but not one.
-    var wrong = [_]u8{0} ** 128;
+    var wrong = @as([128]u8, @splat(0));
     try std.testing.expectError(zrecast.Error.BadFormat, world.cache.addTile(&wrong));
 
     // The sharp case: a buffer carrying the right magic and version but too
     // short to be a header. Upstream tests the magic before it looks at the
     // length at all, so this is what reaches the subtraction that goes
     // negative and the read that runs off the end.
-    var short_but_labelled = [_]u8{0} ** 8;
+    var short_but_labelled = @as([8]u8, @splat(0));
     std.mem.writeInt(i32, short_but_labelled[0..4], c.tilecache_magic, .little);
     std.mem.writeInt(i32, short_but_labelled[4..8], c.tilecache_version, .little);
     try std.testing.expectError(
@@ -3375,7 +3375,7 @@ test "the area-to-flag table decides which polygons a filter admits" {
     try zrecast.setAllocator(gpa);
     defer zrecast.resetAllocator();
 
-    var table = [_]u16{0} ** c.max_areas;
+    var table: [c.max_areas]u16 = @splat(0);
     table[zrecast.area_walkable] = zrecast.poly_flag_walkable;
     table[@intCast(marked_area)] = marked_flag;
 
@@ -3522,7 +3522,7 @@ test "area authoring Recast could not read is refused before anything is baked" 
     }
 
     // A flag on area_null admits a polygon nothing may stand on.
-    var walkable_null = [_]u16{0} ** c.max_areas;
+    var walkable_null: [c.max_areas]u16 = @splat(0);
     walkable_null[zrecast.area_null] = zrecast.poly_flag_walkable;
     try std.testing.expectError(
         zrecast.Error.InvalidArgument,
@@ -5452,7 +5452,7 @@ test "a buffer that is not a tile image has no layout" {
     try zrecast.setAllocator(gpa);
     defer zrecast.resetAllocator();
 
-    var junk = [_]u8{0} ** 256;
+    var junk = @as([256]u8, @splat(0));
     try std.testing.expectError(error.BadFormat, zrecast.tileLayout(&junk));
     try std.testing.expectError(error.BadFormat, zrecast.tileLayout(junk[0..4]));
 }

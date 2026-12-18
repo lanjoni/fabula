@@ -659,7 +659,7 @@ pub fn detailTriEdgeFlags(tri_flags: u8, edge_index: u2) u8 {
 }
 
 test "obvious non-navmesh bytes are rejected" {
-    const garbage = "this is not a navigation mesh, not even a little bit" ** 4;
+    const garbage = "this is not a navigation mesh, not even a little bit" ++ "this is not a navigation mesh, not even a little bit" ++ "this is not a navigation mesh, not even a little bit" ++ "this is not a navigation mesh, not even a little bit";
     try std.testing.expectError(err.Error.BadFormat, validate(garbage));
     try std.testing.expectError(err.Error.BadFormat, validate(""));
     try std.testing.expectError(err.Error.BadFormat, NavMesh.initFromBytes(garbage));

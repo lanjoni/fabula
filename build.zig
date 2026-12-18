@@ -36,7 +36,7 @@ const raylib_sources = [_][]const u8{
 // vendor/x11-compat carries the Xcursor header (libXcursor 1.2.3), and
 // vendor/x11-headers covers XInput2.h/shape.h/Xresource.h.
 
-pub fn addRaylib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Step.Compile {
+pub fn addRaylib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.Optimize) *std.Build.Step.Compile {
     const module = b.createModule(.{
         .target = target,
         .optimize = optimize,

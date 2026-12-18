@@ -1789,7 +1789,7 @@ pub fn Vector3ToFloatV(arg_v: Vector3) callconv(.c) float3 {
     var buffer: float3 = float3{
         .v = [1]f32{
             @floatFromInt(@as(c_int, 0)),
-        } ++ [1]f32{0} ** 2,
+        } ++ @as([2]f32, @splat(0)),
     };
     _ = &buffer;
     buffer.v[@as(c_int, 0)] = v.x;
@@ -3115,7 +3115,7 @@ pub fn MatrixToFloatV(arg_mat: Matrix) callconv(.c) float16 {
     var result: float16 = float16{
         .v = [1]f32{
             @floatFromInt(@as(c_int, 0)),
-        } ++ [1]f32{0} ** 15,
+        } ++ @as([15]f32, @splat(0)),
     };
     _ = &result;
     result.v[@as(c_int, 0)] = mat.m0;
@@ -3910,7 +3910,7 @@ pub fn MatrixDecompose(arg_mat: Matrix, arg_translation: [*c]Vector3, arg_rotati
     _ = &matColumns;
     var shear: [3]f32 = [1]f32{
         @floatFromInt(@as(c_int, 0)),
-    } ++ [1]f32{0} ** 2;
+    } ++ @as([2]f32, @splat(0));
     _ = &shear;
     var scl: Vector3 = Vector3{
         .x = @floatFromInt(@as(c_int, 0)),

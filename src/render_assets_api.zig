@@ -84,7 +84,7 @@ fn cfunLoad(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     const path = s[0..@intCast(head.*.length)];
     const handle = st.load(path) catch |err| switch (err) {
         error.LoadFailed, error.ParseFailed => {
-            const msg = std.fmt.bufPrintZ(&err_buf, "fbl.render/load-gltf: cannot load {s}", .{path}) catch
+            const msg = std.mem.printSentinel(&err_buf, "fbl.render/load-gltf: cannot load {s}", .{path}, 0) catch
                 "fbl.render/load-gltf: cannot load asset";
             j.janet_panic(msg.ptr);
         },
@@ -207,7 +207,7 @@ fn genFail(spec: render_assets.GenSpec) j.Janet {
     // engine side has nothing more to say. Re-raise as a Janet panic.
     var buf: [96]u8 = undefined;
     const kind = @tagName(spec.kind);
-    const msg = std.fmt.bufPrintZ(&buf, "fbl.render/gen-mesh!: {s} generation failed (no host hook or GPU build failed)", .{kind}) catch
+    const msg = std.mem.printSentinel(&buf, "fbl.render/gen-mesh!: {s} generation failed (no host hook or GPU build failed)", .{kind}, 0) catch
         @as([:0]const u8, "fbl.render/gen-mesh!: generation failed");
     j.janet_panic(msg.ptr);
 }
@@ -478,10 +478,10 @@ fn keywordOf(key: []const u8) j.Janet {
     if (key.len < key_buf.len) {
         // janet_ckeywordv wants NUL-terminated bytes; copy without
         // keeping the allocation alive past the call.
-        const z = std.fmt.bufPrintZ(&key_buf, "{s}", .{key}) catch return j.janet_wrap_nil();
+        const z = std.mem.printSentinel(&key_buf, "{s}", .{key}, 0) catch return j.janet_wrap_nil();
         return j.janet_ckeywordv(z.ptr);
     }
-    const owned = fbl.allocator.dupeZ(u8, key) catch return j.janet_wrap_nil();
+    const owned = fbl.allocator.dupeSentinel(u8, key, 0) catch return j.janet_wrap_nil();
     defer fbl.allocator.free(owned);
     return j.janet_ckeywordv(owned.ptr);
 }
@@ -650,10 +650,11 @@ test "bake! validates entries and forwards to the hook" {
 
     const src = try st.load("assets/test/gltf/waterfallGuide18.gltf");
     var buf: [128]u8 = undefined;
-    const script = std.fmt.bufPrintZ(
+    const script = std.mem.printSentinel(
         &buf,
         "(fbl.render/bake! [{{:mesh {d} :pos [5 0 0]}} {{:mesh {d}}}])",
         .{ src, src },
+        0,
     ) catch unreachable;
     const baked_v = try engine.eval(script);
     const baked: u32 = @intFromFloat(j.janet_unwrap_number(baked_v));

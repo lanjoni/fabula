@@ -130,7 +130,7 @@ fn actionArg(st: *input.State, v: j.Janet, fname: [*:0]const u8) input.Action {
     const name = fbl.valueName(v) orelse j.janet_panicf("fbl.input/%s expects an action keyword", fname);
     if (st.lookup(name)) |a| return a;
     var buf: [128]u8 = undefined;
-    const msg = std.fmt.bufPrintZ(&buf, "{s}: unknown action :{s}", .{ fname, name }) catch
+    const msg = std.mem.printSentinel(&buf, "{s}: unknown action :{s}", .{ fname, name }, 0) catch
         "unknown input action";
     j.janet_panic(msg.ptr);
 }

@@ -163,7 +163,7 @@ fn cfunSphere(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
         const id = j.janet_unwrap_number(argv[3]);
         if (!(id >= 1 and id <= std.math.maxInt(u32) and id == @floor(id)))
             j.janet_panic("fbl.draw/sphere!: position-source must be an entity id");
-        item.position_source = @enumFromInt(@as(u32, @intFromFloat(id)));
+        item.position_source = @fromBackingInt(@intCast(@as(u32, @intFromFloat(id))));
     }
     return push(item);
 }
@@ -288,7 +288,7 @@ fn text(msg: j.Janet, x: j.Janet, y: j.Janet, size: j.Janet, color: j.Janet) j.J
     const bytes = s[0..@intCast(head.*.length)];
     // The queue owns text bytes: copy out of the janet GC heap onto the
     // host allocator with a trailing NUL for DrawText.
-    const copied = registered.?.allocator.dupeZ(u8, bytes) catch
+    const copied = registered.?.allocator.dupeSentinel(u8, bytes, 0) catch
         j.janet_panic("fbl.draw: out of memory queueing a draw");
     return push(.{
         .kind = .text,

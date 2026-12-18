@@ -2,7 +2,7 @@
 # Downstream game wasm bundle build (run from the GAME repo root):
 #
 #   zig build wasm          # via the game's build.zig wasm step, or:
-#   scripts/wasm-build --name my-game [--features phys,nav] [--optimize ReleaseSmall] [--release]
+#   scripts/wasm-build --name my-game [--features phys,nav] [--optimize small] [--release]
 #
 # Everything shared (raylib/janet objects, the engine module wiring,
 # the jolt/zrecast archive recipes, emcc shapes, hot-reload JS, the
@@ -12,15 +12,16 @@
 # expected: src/main.zig (thin main over the host harness), scripts/
 # (Janet game scripts), optional assets/ (preloaded at /assets).
 #
-# Tools: from FABULA_DIR (the engine checkout, e.g. the sibling repo
-# the package dependency points at) when set — pinned zig + emsdk —
-# else the shared bootstrap cache (~/.cache/fabula/tools, filled by
-# `zig build install-tools`), else a system zig/emcc on PATH.
+# Tools: zig comes from PATH (0.17.x). Emscripten comes from FABULA_DIR
+# (the engine checkout, e.g. the sibling repo the package dependency
+# points at) when set, else the shared bootstrap cache
+# (~/.cache/fabula/tools, filled by `zig build install-tools`), else a
+# system emcc on PATH.
 set -e
 
 NAME=""
 FEATURES=""
-OPTIMIZE=ReleaseSafe
+OPTIMIZE=safe
 RELEASE=0
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -28,7 +29,7 @@ while [ $# -gt 0 ]; do
         --features) FEATURES="$2"; shift 2 ;;
         --optimize)
             case "${2-}" in
-                Debug|ReleaseFast|ReleaseSafe|ReleaseSmall) OPTIMIZE="$2"; shift 2 ;;
+                debug|fast|safe|small|Debug|ReleaseFast|ReleaseSafe|ReleaseSmall) OPTIMIZE="$2"; shift 2 ;;
                 *) echo "wasm-build: --optimize expects a Zig optimization mode" >&2; exit 1 ;;
             esac
             ;;
@@ -41,10 +42,10 @@ if [ -z "$NAME" ]; then
     exit 1
 fi
 
-# Engine root: FABULA_DIR when set (tools + vendors), else this
-# script's own checkout — for a fetched git dependency the vendors
-# ship in the package cache, the pinned tools do not (too heavy to
-# package): fall back to a zig/emcc on PATH with a drift warning.
+# Engine root: FABULA_DIR when set (vendors), else this script's own
+# checkout — for a fetched git dependency the vendors ship in the
+# package cache, emsdk does not (too heavy to package): fall back to a
+# system emcc on PATH with a drift warning.
 SELF_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 ROOT=${FABULA_DIR:-$SELF_ROOT}
 if [ ! -d "$ROOT/vendor/raylib/src" ]; then
@@ -52,32 +53,28 @@ if [ ! -d "$ROOT/vendor/raylib/src" ]; then
     exit 1
 fi
 
-# Toolchain: the engine checkout's pinned tools (FABULA_DIR), the
-# shared bootstrap cache, or a warned system zig/emcc.
+# Toolchain: zig is always the system compiler. Emscripten comes from
+# the engine checkout (FABULA_DIR), the shared bootstrap cache, or a
+# warned system emcc.
+ZIG=$(command -v zig) || {
+    echo "wasm-build: zig not found; install Zig 0.17.x on PATH" >&2
+    exit 1
+}
 TOOLS_CACHE=${FABULA_TOOLS_DIR:-$HOME/.cache/fabula/tools}
-TOOLCHAIN=system
-if [ -x "$ROOT/tools/zig/zig" ] && [ -x "$ROOT/tools/emsdk/emsdk" ]; then
-    ZIG="$ROOT/tools/zig/zig"
+EMSDK=""
+if [ -x "$ROOT/tools/emsdk/emsdk" ]; then
     EMSDK="$ROOT/tools/emsdk"
-    TOOLCHAIN=pinned
-elif [ -x "$TOOLS_CACHE/zig/zig" ] && [ -x "$TOOLS_CACHE/emsdk/emsdk" ]; then
-    ZIG="$TOOLS_CACHE/zig/zig"
+elif [ -x "$TOOLS_CACHE/emsdk/emsdk" ]; then
     EMSDK="$TOOLS_CACHE/emsdk"
-    TOOLCHAIN=cache
-    echo "wasm-build: using the bootstrapped toolchain at $TOOLS_CACHE" >&2
+    echo "wasm-build: using the bootstrapped emsdk at $TOOLS_CACHE" >&2
 else
-    ZIG=$(command -v zig) || {
-        echo "wasm-build: no toolchain found: set FABULA_DIR to an engine checkout, run 'zig build install-tools' (or bash <fabula>/scripts/install-tools), or install zig + emsdk on PATH" >&2
+    command -v emcc >/dev/null 2>&1 || {
+        echo "wasm-build: no emscripten found: set FABULA_DIR to an engine checkout, run 'zig build install-tools', or install emsdk/emcc on PATH" >&2
         exit 1
     }
-    emcc=$(command -v emcc) || true
-    if [ -z "$emcc" ]; then
-        echo "wasm-build: no toolchain found: set FABULA_DIR to an engine checkout, run 'zig build install-tools' (or bash <fabula>/scripts/install-tools), or install zig + emsdk on PATH" >&2
-        exit 1
-    fi
-    echo "wasm-build: WARNING: using the system zig/emcc instead of the engine's pinned toolchain; bundle contracts are version-sensitive" >&2
+    echo "wasm-build: WARNING: using the system emcc instead of the engine's pinned emsdk; bundle contracts are version-sensitive" >&2
 fi
-if [ "$TOOLCHAIN" != system ]; then
+if [ -n "$EMSDK" ]; then
     . "$EMSDK/emsdk_env.sh" >/dev/null 2>&1
 fi
 export WEBB_ROOT="$ROOT"

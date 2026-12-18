@@ -24,8 +24,8 @@ fn resolveTarget(b: *std.Build) std.Build.ResolvedTarget {
 
 pub fn build(b: *std.Build) void {
     const zig_version = @import("builtin").zig_version;
-    if (zig_version.major != 0 or zig_version.minor != 16) {
-        std.debug.print("my-game requires Zig 0.16 (found {d}.{d}.{d})\n", .{
+    if (zig_version.major != 0 or zig_version.minor != 17) {
+        std.debug.print("my-game requires Zig 0.17 (found {d}.{d}.{d})\n", .{
             zig_version.major,
             zig_version.minor,
             zig_version.patch,
@@ -35,8 +35,8 @@ pub fn build(b: *std.Build) void {
 
     const target = resolveTarget(b);
     const optimize = b.standardOptimizeOption(.{});
-    const wasm_optimize = if (optimize == std.builtin.OptimizeMode.Debug and !b.user_input_options.contains("optimize"))
-        std.builtin.OptimizeMode.ReleaseSafe
+    const wasm_optimize = if (optimize == .debug and !b.user_input_options.contains("optimize"))
+        .safe
     else
         optimize;
 
@@ -65,7 +65,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
     const game_options = b.addOptions();
-    game_options.addOptionPath("fbl_lib", fabula.path("scripts/lib"));
+    game_options.addOptionPathDirectory("fbl_lib", fabula.path("scripts/lib"));
     exe.root_module.addOptions("game_options", game_options);
     b.installArtifact(exe);
 
@@ -90,9 +90,9 @@ pub fn build(b: *std.Build) void {
     }
     wasm_step.dependOn(&wasm_cmd.step);
 
-    // Bootstrap the pinned toolchain into the shared cache for
-    // machines with no engine checkout (the tools are not packaged).
-    const install_tools = b.step("install-tools", "Bootstrap the pinned zig + emsdk (~/.cache/fabula/tools)");
+    // Bootstrap Emscripten into the shared cache for machines with no
+    // engine checkout (the emsdk is not packaged; Zig comes from PATH).
+    const install_tools = b.step("install-tools", "Bootstrap emsdk (~/.cache/fabula/tools)");
     const install_tools_cmd = b.addSystemCommand(&.{"bash"});
     install_tools_cmd.addFileArg(fabula.path("scripts/install-tools"));
     install_tools.dependOn(&install_tools_cmd.step);

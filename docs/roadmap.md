@@ -392,12 +392,11 @@ uses.
 
 ## Later / optional
 
-- Bump everything to zig 0.17
+- [x] Bump everything to zig 0.17 (2026-12-18; Zig 0.17.1 on `PATH`, no
+      vendored compiler in `tools/`)
 - Native platform support beyond Linux. Web stays the everywhere
   target. Guarantee native mac next (raylib platform wiring, framework
-  linkage, a platform-aware toolchain bootstrap in
-  scripts/install-tools, and a hardware gate session per the usual
-  method). Windows eventually, explicitly harder and more optional
+  linkage, and a hardware gate session per the usual method). Windows eventually, explicitly harder and more optional
   (same shape, Apple is ahead of it).
 - Jolt version bumps as own sessions, gated by ABI drift tests
 - Consider vendors as forks and import as normal zig libs

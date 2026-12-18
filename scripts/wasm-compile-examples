@@ -13,14 +13,18 @@ if [ "$#" -ne 0 ]; then
     exit 1
 fi
 
-if [ ! -x tools/zig/zig ] || [ ! -f tools/emsdk/emsdk_env.sh ]; then
-    echo "Run tools/install.sh to install the pinned Zig and Emscripten tools." >&2
+if ! command -v zig >/dev/null 2>&1; then
+    echo "zig not found; install Zig 0.17.x on PATH." >&2
+    exit 1
+fi
+if [ ! -f tools/emsdk/emsdk_env.sh ]; then
+    echo "Run tools/install.sh to install the pinned Emscripten tools." >&2
     exit 1
 fi
 
 . tools/emsdk/emsdk_env.sh >/dev/null 2>&1
 export WEBB_ROOT=$PWD
-export WEBB_ZIG=$PWD/tools/zig/zig
+export WEBB_ZIG=$(command -v zig)
 . ./scripts/web-build
 webb_raylib_objects
 webb_janet_object
@@ -32,7 +36,7 @@ example() {
 
     if [ "$profile" = triangle ]; then
         webb_hotreload "examples/$name/scripts" 1
-        "$WEBB_ZIG" build-obj -OReleaseSafe -target wasm32-freestanding \
+        "$WEBB_ZIG" build-obj -Osafe -target wasm32-freestanding \
             --dep raylib_h -Mroot="examples/$name/main.zig" \
             -Mraylib_h=src/raylib_h.zig -femit-bin="$WEBB_TMP/$name.o"
         webb_link "$name" "$async" "$WEBB_TMP/$name.o" "${raylib[@]}"

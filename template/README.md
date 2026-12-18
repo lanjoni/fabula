@@ -1,8 +1,7 @@
 # My Fabula Game
 
-Use Zig 0.16. Newer versions such as 0.17 do not work. Start writing your
-game in `scripts/main.janet`. The Fabula version is pinned in
-`build.zig.zon`.
+Use Zig 0.17.1. Start writing your game in `scripts/main.janet`. The
+Fabula version is pinned in `build.zig.zon`.
 
 ## Native
 
@@ -15,11 +14,10 @@ The game reloads scripts on save. Connect a Janet REPL client to
 
 ## Web
 
-Run these commands with Zig 0.16 on your `PATH`. `zig build
-install-tools` downloads the pinned Zig and Emscripten for the wasm
-builder into `~/.cache/fabula/tools`. Your `PATH` Zig still runs the
-build, and `zig build wasm` uses the cached compiler and emsdk to build
-the bundle.
+Run these commands with Zig 0.17.1 on your `PATH`. `zig build
+install-tools` downloads the pinned Emscripten into
+`~/.cache/fabula/tools`; `zig build wasm` uses your `PATH` Zig and the
+cached emsdk to build the bundle.
 
 ```sh
 zig build install-tools
@@ -53,9 +51,9 @@ The starter cube uses the CC0 texture `assets/cube.png`.
 Use `-Dnetrepl=false` to disable hot reload and the native REPL.
 
 ```sh
-zig build -Doptimize=ReleaseSafe -Dnetrepl=false
+zig build -Doptimize=safe -Dnetrepl=false
 zig build -Dnetrepl=false wasm
 ```
 
-Web builds default to `ReleaseSafe`. Use
-`zig build -Doptimize=ReleaseSmall -Dnetrepl=false wasm` for a smaller bundle.
+Web builds default to `safe`. Use
+`zig build -Doptimize=small -Dnetrepl=false wasm` for a smaller bundle.

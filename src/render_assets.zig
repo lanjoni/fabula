@@ -334,7 +334,7 @@ pub const State = struct {
         try self.entries.ensureUnusedCapacity(self.allocator, 1);
         if (self.loader) |l| {
             var pbuf: [1024]u8 = undefined;
-            const zpath = std.fmt.bufPrintZ(&pbuf, "{s}", .{path}) catch return error.OutOfMemory;
+            const zpath = std.mem.printSentinel(&pbuf, "{s}", .{path}, 0) catch return error.OutOfMemory;
             if (!l.load(l.ctx, handle, zpath)) return error.LoadFailed;
         }
         self.entries.putAssumeCapacityNoClobber(handle, .{ .doc = doc, .refs = 0 });

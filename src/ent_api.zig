@@ -98,7 +98,7 @@ fn idOf(v: j.Janet, comptime fname: []const u8) ecs.Entity {
     const n = j.janet_unwrap_number(v);
     if (!(n >= 1 and @floor(n) == n and n <= std.math.maxInt(u32)))
         j.janet_panicf("fbl.ent/%s: unknown entity id", fname.ptr);
-    return @enumFromInt(@as(u32, @intFromFloat(n)));
+    return @fromBackingInt(@intCast(@as(u32, @intFromFloat(n))));
 }
 
 fn originOf(v: j.Janet) []const u8 {

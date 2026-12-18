@@ -261,7 +261,7 @@ pub const Engine = struct {
                 } else |err| {
                     fbl.allocator.destroy(sp);
                     var rbuf: [192]u8 = undefined;
-                    const msg = std.fmt.bufPrintZ(&rbuf, "fabula: netrepl unavailable: {} (port {d})\n", .{ err, opts.repl_port }) catch
+                    const msg = std.mem.printSentinel(&rbuf, "fabula: netrepl unavailable: {} (port {d})\n", .{ err, opts.repl_port }, 0) catch
                         "fabula: netrepl unavailable\n";
                     fbl.logLine(msg);
                 }
@@ -387,7 +387,7 @@ pub const Engine = struct {
         defer fbl.allocator.free(text);
         const len = std.math.cast(i32, text.len) orelse return error.OutOfMemory;
         var pbuf: [1024]u8 = undefined;
-        const zpath = std.fmt.bufPrintZ(&pbuf, "{s}", .{path}) catch return error.OutOfMemory;
+        const zpath = std.mem.printSentinel(&pbuf, "{s}", .{path}, 0) catch return error.OutOfMemory;
         var out: c.Janet = undefined;
         if (c.janet_dobytes(self.env, text.ptr, len, zpath.ptr, &out) != 0) {
             captureEvalError(path, out);

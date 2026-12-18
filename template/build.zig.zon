@@ -2,7 +2,7 @@
     .name = .my_game,
     .version = "0.0.1",
     .fingerprint = 0xe30c18d807aa6eea, // Changing this has security and trust implications.
-    .minimum_zig_version = "0.16.0",
+    .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .fabula = .{
             .url = "git+https://github.com/rafaeldelboni/fabula.git#5a51a9b91204694e3d5ff6df2fc68e9334ccb34e",
