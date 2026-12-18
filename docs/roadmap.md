@@ -380,25 +380,25 @@ uses.
       full-window blit, no letterbox) and the readback. Web: the
       rebuilt bundle boots in headless Chromium (no regression). A
       browser-side settings walkthrough stays for human review.
-- Packaging shape (sketched in docs/architecture.md): landed above.
-  engine-as-lib (build.zig.zon dependency) + game boilerplate template
-- Graphics settings example with a Janet menu for internal resolution 
-  and FPS caps. Keep render resolution separate from viewport size.
-  This can go inside existing example (Robot Arena)
-- Packaged example, a new repo using the engine as zig lib and port Robot Arena
-  to a new repository to use the engine.
-- Hot path: edit level in Blender -> re-export -> see changes via netrepl
-  or web hot reload without restarting the game
+- [x] Packaging shape (sketched in docs/architecture.md): landed above.
+      engine-as-lib (build.zig.zon dependency) + game boilerplate template
+- [x] Graphics settings example with a Janet menu for internal resolution 
+      and FPS caps. Keep render resolution separate from viewport size.
+      This can go inside existing example (Robot Arena)
+- [x] Packaged example, a new repo using the engine as zig lib and port Robot Arena
+      to a new repository to use the engine.
+- [x] Hot path: edit level in Blender -> re-export -> see changes via netrepl
+      or web hot reload without restarting the game
 
 ## Later / optional
 
+- Bump everything to zig 0.17
 - Native platform support beyond Linux. Web stays the everywhere
   target. Guarantee native mac next (raylib platform wiring, framework
   linkage, a platform-aware toolchain bootstrap in
   scripts/install-tools, and a hardware gate session per the usual
   method). Windows eventually, explicitly harder and more optional
   (same shape, Apple is ahead of it).
-- Bump everything to zig 0.17
 - Jolt version bumps as own sessions, gated by ABI drift tests
 - Consider vendors as forks and import as normal zig libs
 - SharedArrayBuffer threading on web (currently deferred)
