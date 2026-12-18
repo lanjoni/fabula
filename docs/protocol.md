@@ -56,7 +56,10 @@ pub fn main() !void {
 
 The `.scripts` option sets the directory for game imports and the
 default entry script, `main.janet`. Set `.unlit = true` to display mesh
-textures without scene lights or shadows. The [game template](../template/)
+textures without scene lights or shadows. Set `.resizable = true` to let
+the window resize; on web the canvas backing follows the browser
+viewport instead of CSS-scaling the initial size. Scale HUD layout from
+`(fbl.render/settings)` `:viewport`. The [game template](../template/)
 includes the entry point used by the web build.
 
 Most of a game's code is Janet: the main script (and the scenes it

@@ -3218,7 +3218,11 @@ Agents read this first; the latest entry is the current truth.
   DejaVuSansCondensed TTF (license file included) and a generated sprite
   sheet. The demo scales its 1100x720 layout from the viewport and
   centers it, so a maximized native window matches the web canvas CSS
-  fit. README examples moved below Docs and sorted by example name.
+  fit. `host.run` grew an opt-in `.resizable` flag (default false); with
+  it the web canvas backing follows the browser viewport instead of
+  CSS-scaling the initial size, so overlay text renders at display
+  resolution. Only ui-demo opts in, leaving other examples unchanged.
+  README examples moved below Docs and sorted by example name.
   Gates: engine tests (128 total, including ui state/layout, cfuns, and
   the ui-demo script with injected char input and viewport scaling),
   safe native build, native ui-demo screenshot, all 15 WASM bundles

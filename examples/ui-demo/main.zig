@@ -7,6 +7,7 @@ pub fn main() void {
         .width = 1100,
         .height = 720,
         .clear_color = .{ .r = 14, .g = 20, .b = 28, .a = 255 },
+        .resizable = true,
     }) catch @panic("ui-demo: run failed");
 }
 

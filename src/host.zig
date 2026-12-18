@@ -64,6 +64,10 @@ pub const Opts = struct {
     // the left button to an action (physics-shapes fires on click) pass
     // the right button (code 1) for the old right-drag-orbit UX.
     orbit_button: c_int = 0,
+    // Let the window resize. On web the canvas backing follows the
+    // browser viewport instead of CSS-scaling the initial size; scripts
+    // read the viewport from fbl.render/settings to scale their HUD.
+    resizable: bool = false,
 };
 
 // Internal render resolution + FPS cap host side (fbl.render/
@@ -1240,6 +1244,7 @@ pub fn run(opts: Opts) !void {
 
     // Window first: load-gltf runs from scripts and needs a live GL
     // context behind the loader hook.
+    if (opts.resizable) rl.SetConfigFlags(rl.FLAG_WINDOW_RESIZABLE);
     rl.InitWindow(opts.width, opts.height, opts.title.ptr);
     var owned_store: ?*GltfStore = null;
     var owned_shader: ?rl.Shader = null;
