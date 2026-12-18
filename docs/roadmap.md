@@ -390,6 +390,49 @@ uses.
 - [x] Hot path: edit level in Blender -> re-export -> see changes via netrepl
       or web hot reload without restarting the game
 
+## Phase 7 — Game-completeness features
+
+Audio is the only whole engine system missing. The other items are
+gameplay surfaces around systems that already work. Items 1–5 close
+the "ship a small game" gap; items 6–13 follow. The full 1:1 raylib
+API (619 functions) was reviewed and is not a roadmap goal.
+
+- [ ] Audio: compile `raudio.c` in the native and web builds, add the
+      audio system to the startup graph, expose Sound and Music handles,
+      positional playback, volume/pitch/pan, and streaming. Web audio
+      needs browser gesture unlock.
+- [ ] UI, text, and 2D: font loading (TTF), text measurement/wrap/align,
+      sprite and texture drawing, world-to-screen projection, filled 2D
+      primitives and splines, char input for menus.
+- [ ] Materials and visual effects: per-entity tint or material
+      override, alpha blending, normal/emissive/roughness maps, skybox
+      and fog, post-processing (tonemap/bloom/AA), custom shaders,
+      point/spot shadow options.
+- [ ] Physics gameplay hooks: contact and trigger events, sensors,
+      collision layers and filters, joints, shape casts, filtered
+      raycasts, more shapes, body rotation setter.
+- [ ] Save data and persistence: storage abstraction for native files
+      and browser storage (localStorage/IndexedDB).
+- [ ] Animation instances and blending: per-entity playback state, clip
+      crossfade/blending, animation events, speed control, morph targets.
+- [ ] Asset pipeline beyond glTF: Image and Texture handles, render
+      textures, runtime mesh buffers, procedural textures, lazy/async
+      loading with a preload manifest.
+- [ ] Entity and scene gameplay basics: entity query by origin/tag,
+      gameplay transform hierarchy, events, prefab spawn helper,
+      serialization.
+- [ ] Input completeness: touch and gestures, gamepad
+      rumble/mappings/connect events, mouse wheel for scripts, debug raw
+      input surface.
+- [ ] Navigation for crowds: Detour crowd and local avoidance, dynamic
+      obstacles/tile cache, off-mesh links.
+- [ ] Rendering scale and window config: instancing cfuns, LODs,
+      fullscreen/resize/vsync/MSAA, cursor shape, title, icon, clipboard.
+- [ ] Platform and browser interop: JS bridge for fetch, WebSocket,
+      storage, fullscreen.
+- [ ] Script DX: vector/quaternion/matrix library, game-script test
+      runner integration, profiler and debug-draw helpers.
+
 ## Later / optional
 
 - [x] Bump everything to zig 0.17 (2026-12-18; Zig 0.17.1 on `PATH`, no

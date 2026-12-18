@@ -3165,3 +3165,8 @@ Agents read this first; the latest entry is the current truth.
   zrecast suites), safe native build, 13 dev and release wasm bundles
   with web-guard, and the template path-dep native run/screenshot plus
   dev/release wasm builds.
+
+- 2026-12-18 — Added Phase 7 to docs/roadmap.md from the raylib API
+  gap review: game-completeness features, led by audio. Also recorded
+  that 1:1 raylib parity is not a roadmap goal. Docs-only change; no
+  code or tests touched.
