@@ -554,7 +554,9 @@ camera pose, field of view, and viewport.
 Janet draw calls queue primitives for the current frame. Call them
 from `:update` or `:create`. The host draws the overlay in call order
 alongside entities with a `:mesh`. Colors are `[r g b]` or `[r g b a]`
-with values from 0 to 255.
+with values from 0 to 255. Coordinates and text sizes are viewport
+pixels, not internal render resolution. Scale a layout from
+`(fbl.render/settings)` `:viewport` when the window size can change.
 
 ### `(fbl.draw/cube! pos he color)` / `(fbl.draw/cube! pos he color rot)`
 

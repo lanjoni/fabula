@@ -1039,3 +1039,34 @@ test "ui-demo script uses fonts, layout, sprites, 2D shapes, world-to-screen, an
     try std.testing.expectEqual(@as(usize, 0), engine.ui.textures.count());
     try std.testing.expectEqual(@as(usize, 0), engine.ent.store.entries.items.len);
 }
+
+test "ui-demo scales its layout with the viewport" {
+    var stub = ui.TestHooks{};
+    const engine = try Engine.boot(.{});
+    defer engine.shutdown();
+    engine.ui.setHooks(stub.hooks());
+    const st = engine.assets;
+    const G = struct {
+        fn gen(_: *anyopaque, _: u32, _: render_assets.GenSpec) bool {
+            return true;
+        }
+    };
+    st.setGenHooks(.{ .ctx = @ptrCast(st), .gen = G.gen });
+    engine.settings.setViewport(2200, 1440);
+
+    _ = try engine.evalFile("examples/ui-demo/scripts/main.janet");
+    try engine.runFrame(1.0 / 60.0);
+    engine.cam.tick(0.016);
+    try engine.runFrame(1.0 / 60.0);
+
+    var saw_title = false;
+    for (engine.draw.items.items) |item| {
+        if (item.kind == .text_ex and std.mem.eql(u8, item.text, "Fabula UI Demo")) {
+            saw_title = true;
+            try std.testing.expectApproxEqAbs(@as(f32, 60), item.pos[0], 0.01);
+            try std.testing.expectApproxEqAbs(@as(f32, 52), item.pos[1], 0.01);
+            try std.testing.expectApproxEqAbs(@as(f32, 60), item.params[0], 0.01);
+        }
+    }
+    try std.testing.expect(saw_title);
+}

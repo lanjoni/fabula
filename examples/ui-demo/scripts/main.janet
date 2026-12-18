@@ -6,6 +6,8 @@
 (import fbl/scene :as fbl.scene)
 
 (def asset-dir "examples/ui-demo/assets/")
+(def design-width 1100)
+(def design-height 720)
 (def sprite-delay 0.35)
 (def max-input 28)
 (def palette
@@ -24,6 +26,9 @@
 (var submitted "")
 (var sprite-time 0)
 (var sprite-frame 0)
+(var ui-scale 1)
+(var ui-off-x 0)
+(var ui-off-y 0)
 
 (fbl.input/configure!
   {:key->action {259 :backspace
@@ -38,6 +43,28 @@
         (set end (- end 1)))
       (string/slice s 0 end))))
 
+(defn update-ui-transform! []
+  (let [[vw vh] ((fbl.render/settings) :viewport)
+        s (min (/ vw design-width) (/ vh design-height))]
+    (set ui-scale s)
+    (set ui-off-x (* 0.5 (- vw (* design-width s))))
+    (set ui-off-y (* 0.5 (- vh (* design-height s))))))
+
+(defn px [x]
+  (+ ui-off-x (* ui-scale x)))
+
+(defn py [y]
+  (+ ui-off-y (* ui-scale y)))
+
+(defn sz [n]
+  (* ui-scale n))
+
+(defn pt [x y]
+  [(px x) (py y)])
+
+(defn pts [points]
+  (map (fn [p] (pt (p 0) (p 1))) points))
+
 (defn update-text! []
   (let [chars (fbl.input/chars)]
     (when (> (length chars) 0)
@@ -49,76 +76,102 @@
     (set submitted typed)))
 
 (defn draw-shapes! []
-  (fbl.draw/rectangle! [30 300 420 74] [22 34 48])
-  (fbl.draw/rectangle-wires! [30 300 420 74] (palette :border))
-  (fbl.draw/circle! [72 337] 22 (palette :warm))
-  (fbl.draw/circle-wires! [72 337] 28 (palette :ink))
-  (fbl.draw/ellipse! [140 337] [34 18] (palette :cool))
-  (fbl.draw/ellipse-wires! [140 337] [40 24] (palette :ink))
-  (fbl.draw/triangle! [206 360] [230 310] [254 360] [255 120 110])
-  (fbl.draw/triangle-wires! [206 360] [230 310] [254 360] (palette :ink))
-  (fbl.draw/polygon! [[296 312] [330 322] [338 352] [310 362] [282 344]] [140 220 150])
-  (fbl.draw/polygon-wires! [[296 312] [330 322] [338 352] [310 362] [282 344]] (palette :ink))
-  (fbl.draw/line-2d! [368 315] [430 362] (palette :warm) 3)
-  (fbl.draw/line-2d! [368 362] [430 315] (palette :cool) 3))
+  (let [[x y] (pt 30 300)]
+    (fbl.draw/rectangle! [x y (sz 420) (sz 74)] [22 34 48])
+    (fbl.draw/rectangle-wires! [x y (sz 420) (sz 74)] (palette :border)))
+  (let [[x y] (pt 72 337)]
+    (fbl.draw/circle! [x y] (sz 22) (palette :warm))
+    (fbl.draw/circle-wires! [x y] (sz 28) (palette :ink)))
+  (let [[x y] (pt 140 337)]
+    (fbl.draw/ellipse! [x y] [(sz 34) (sz 18)] (palette :cool))
+    (fbl.draw/ellipse-wires! [x y] [(sz 40) (sz 24)] (palette :ink)))
+  (let [a (pt 206 360)
+        b (pt 230 310)
+        c (pt 254 360)]
+    (fbl.draw/triangle! a b c [255 120 110])
+    (fbl.draw/triangle-wires! a b c (palette :ink)))
+  (let [shape (pts [[296 312] [330 322] [338 352] [310 362] [282 344]])]
+    (fbl.draw/polygon! shape [140 220 150])
+    (fbl.draw/polygon-wires! shape (palette :ink)))
+  (fbl.draw/line-2d! (pt 368 315) (pt 430 362) (palette :warm) (sz 3))
+  (fbl.draw/line-2d! (pt 368 362) (pt 430 315) (palette :cool) (sz 3)))
 
 (defn draw-text-samples! []
-  (let [measure (fbl.draw/text-size "measured box" 16 {:font font})
-        box-w (+ (measure :width) 20)
-        box-h (+ (measure :height) 12)]
-    (fbl.draw/rectangle! [30 390 box-w box-h] [32 52 70])
-    (fbl.draw/rectangle-wires! [30 390 box-w box-h] (palette :cool))
-    (fbl.draw/text! "measured box" 40 396 16 (palette :ink) {:font font}))
-  (fbl.draw/text! "Fabula UI Demo"
-                  30 26 30 (palette :ink)
-                  {:font font})
-  (fbl.draw/text! "A wrapped paragraph aligned left with a TTF font, sized by the engine and drawn as one overlay item."
-                  30 70 16 (palette :muted)
-                  {:font font :width 330 :line-height 1.35})
-  (fbl.draw/text! "centered"
-                  250 162 16 (palette :warm)
-                  {:font font :align :center})
-  (fbl.draw/text! "right"
-                  250 186 16 (palette :cool)
-                  {:font font :align :right}))
+  (let [text-size (sz 16)
+        measure (fbl.draw/text-size "measured box" text-size
+                                    {:font font :spacing (sz 1)})
+        box-w (+ (measure :width) (sz 20))
+        box-h (+ (measure :height) (sz 12))
+        [bx by] (pt 30 390)]
+    (fbl.draw/rectangle! [bx by box-w box-h] [32 52 70])
+    (fbl.draw/rectangle-wires! [bx by box-w box-h] (palette :cool))
+    (let [[tx ty] (pt 40 396)]
+      (fbl.draw/text! "measured box" tx ty text-size (palette :ink)
+                      {:font font :spacing (sz 1)})))
+  (let [[x y] (pt 30 26)]
+    (fbl.draw/text! "Fabula UI Demo"
+                    x y (sz 30) (palette :ink)
+                    {:font font :spacing (sz 1)}))
+  (let [[x y] (pt 30 70)]
+    (fbl.draw/text! "A wrapped paragraph aligned left with a TTF font, sized by the engine and drawn as one overlay item."
+                    x y (sz 16) (palette :muted)
+                    {:font font :width (sz 330) :line-height 1.35 :spacing (sz 1)}))
+  (let [[x y] (pt 250 162)]
+    (fbl.draw/text! "centered"
+                    x y (sz 16) (palette :warm)
+                    {:font font :align :center :spacing (sz 1)}))
+  (let [[x y] (pt 250 186)]
+    (fbl.draw/text! "right"
+                    x y (sz 16) (palette :cool)
+                    {:font font :align :right :spacing (sz 1)})))
 
 (defn draw-sprites! []
-  (fbl.draw/texture! sprites [30 470]
-                     {:size [128 64]
+  (fbl.draw/texture! sprites (pt 30 470)
+                     {:size [(sz 128) (sz 64)]
                       :rotation -8
-                      :origin [64 32]
+                      :origin [(sz 64) (sz 32)]
                       :color [255 255 255 235]})
-  (fbl.draw/text! "texture!" 176 492 16 (palette :muted) {:font font})
-  (fbl.draw/sprite! sprites sprite-frame [32 32] [176 520]
-                    {:scale 2 :origin [32 32] :rotation 0})
-  (fbl.draw/text! "sprite!" 280 532 16 (palette :muted) {:font font}))
+  (fbl.draw/text! "texture!" (px 176) (py 492) (sz 16) (palette :muted)
+                  {:font font :spacing (sz 1)})
+  (fbl.draw/sprite! sprites sprite-frame [32 32] (pt 176 520)
+                    {:scale (sz 2) :origin [(sz 32) (sz 32)] :rotation 0})
+  (fbl.draw/text! "sprite!" (px 280) (py 532) (sz 16) (palette :muted)
+                  {:font font :spacing (sz 1)}))
 
 (defn draw-input! []
-  (fbl.draw/rectangle! [30 600 420 44] [10 16 24])
-  (fbl.draw/rectangle-wires! [30 600 420 44] (palette :warm))
-  (fbl.draw/text! (string "Name: " typed "_")
-                  42 612 18 (palette :ink)
-                  {:font font})
-  (fbl.draw/text! (string "submitted: " (if (= "" submitted) "-" submitted))
-                  30 656 16 (palette :muted)
-                  {:font font})
-  (fbl.draw/text! "Type to edit. Backspace deletes. Enter submits."
-                  30 682 14 (palette :muted)
-                  {:font font}))
+  (let [[x y] (pt 30 600)]
+    (fbl.draw/rectangle! [x y (sz 420) (sz 44)] [10 16 24])
+    (fbl.draw/rectangle-wires! [x y (sz 420) (sz 44)] (palette :warm)))
+  (let [[x y] (pt 42 612)]
+    (fbl.draw/text! (string "Name: " typed "_")
+                    x y (sz 18) (palette :ink)
+                    {:font font :spacing (sz 1)}))
+  (let [[x y] (pt 30 656)]
+    (fbl.draw/text! (string "submitted: " (if (= "" submitted) "-" submitted))
+                    x y (sz 16) (palette :muted)
+                    {:font font :spacing (sz 1)}))
+  (let [[x y] (pt 30 682)]
+    (fbl.draw/text! "Type to edit. Backspace deletes. Enter submits."
+                    x y (sz 14) (palette :muted)
+                    {:font font :spacing (sz 1)})))
 
 (defn draw-world-marker! []
   (when (fbl.camera/world-to-screen [0 2.1 0])
     (let [projected (fbl.camera/world-to-screen [0 2.1 0])
           x ((projected :pos) 0)
           y ((projected :pos) 1)]
-      (fbl.draw/line-2d! [x y] [x (- y 34)] (palette :warm) 2)
-      (fbl.draw/line-2d! [x (- y 34)] [(- x 28) (- y 34)] (palette :warm) 1)
-      (fbl.draw/triangle! [x (- y 44)] [(- x 8) (- y 32)] [(+ x 8) (- y 32)] (palette :warm))
+      (fbl.draw/line-2d! [x y] [x (- y (sz 34))] (palette :warm) (sz 2))
+      (fbl.draw/line-2d! [x (- y (sz 34))] [(- x (sz 28)) (- y (sz 34))] (palette :warm) (sz 1))
+      (fbl.draw/triangle! [x (- y (sz 44))]
+                          [(- x (sz 8)) (- y (sz 32))]
+                          [(+ x (sz 8)) (- y (sz 32))]
+                          (palette :warm))
       (fbl.draw/text! "crate"
-                      (+ x 34) (- y 40) 16 (palette :warm)
-                      {:font font :align :left}))))
+                      (+ x (sz 34)) (- y (sz 40)) (sz 16) (palette :warm)
+                      {:font font :align :left :spacing (sz 1)}))))
 
 (defn create! []
+  (update-ui-transform!)
   (set font (fbl.render/load-font! (string asset-dir "ui-font.ttf") 36))
   (set sprites (fbl.render/load-texture! (string asset-dir "sprites.png")))
   (set cube (fbl.render/gen-mesh! {:kind :cube :size [1.4 1.4 1.4]} [255 214 140]))
@@ -127,6 +180,7 @@
 
 (defn update! [frame]
   (let [dt (frame :delta)]
+    (update-ui-transform!)
     (update-text!)
     (set sprite-time (+ sprite-time dt))
     (when (>= sprite-time sprite-delay)
@@ -135,13 +189,14 @@
     (fbl.draw/grid! 12 1)
     (fbl.draw/plane! [0 0 0] [5 5] [24 34 46])
     (draw-world-marker!)
-    (fbl.draw/rectangle! [16 16 452 256] (palette :panel))
-    (fbl.draw/rectangle-wires! [16 16 452 256] (palette :border))
+    (let [[x y] (pt 16 16)]
+      (fbl.draw/rectangle! [x y (sz 452) (sz 256)] (palette :panel))
+      (fbl.draw/rectangle-wires! [x y (sz 452) (sz 256)] (palette :border)))
     (draw-text-samples!)
     (draw-shapes!)
-    (fbl.draw/spline! [[30 452] [110 430] [190 460] [270 428] [350 452] [430 434]]
+    (fbl.draw/spline! (pts [[30 452] [110 430] [190 460] [270 428] [350 452] [430 434]])
                       (palette :cool)
-                      {:kind :catmull-rom :thickness 3})
+                      {:kind :catmull-rom :thickness (sz 3)})
     (draw-sprites!)
     (draw-input!)))
 

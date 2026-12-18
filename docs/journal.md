@@ -3216,8 +3216,11 @@ Agents read this first; the latest entry is the current truth.
   the harness drains Raylib's GetCharPressed queue each real frame.
   `examples/ui-demo` exercises every feature with a bundled
   DejaVuSansCondensed TTF (license file included) and a generated sprite
-  sheet. README examples moved below Docs and sorted by example name.
-  Gates: engine tests (127 total, including ui state/layout, cfuns, and
-  the ui-demo script with injected char input), safe native build,
-  native ui-demo screenshot, all 15 WASM bundles with web-guard, and a
-  headless Chromium screenshot of the ui-demo bundle.
+  sheet. The demo scales its 1100x720 layout from the viewport and
+  centers it, so a maximized native window matches the web canvas CSS
+  fit. README examples moved below Docs and sorted by example name.
+  Gates: engine tests (128 total, including ui state/layout, cfuns, and
+  the ui-demo script with injected char input and viewport scaling),
+  safe native build, native ui-demo screenshot, all 15 WASM bundles
+  with web-guard, and a headless Chromium screenshot of the ui-demo
+  bundle.

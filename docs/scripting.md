@@ -60,6 +60,11 @@ the player or enemies.
 - The game, HUD, menus, and debug views are scenes. Keep scene state in
   its own table and clean it up in `:destroy` when switching scenes.
 - Use `fbl.scene/set-delta-factor!` for slow motion or pause in a scene.
+- Drawing and text coordinates use viewport pixels. For a layout that
+  keeps its proportions when the window or canvas size changes, read
+  `(fbl.render/settings)` `:viewport` and scale from a design size. The
+  [UI demo](../examples/ui-demo/scripts/main.janet) uses a 1100x720
+  design frame centered in the viewport.
 
 ## Input
 
