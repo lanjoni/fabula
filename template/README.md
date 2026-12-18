@@ -1,7 +1,8 @@
 # My Fabula Game
 
-Use Zig 0.16. Start writing your game in `scripts/main.janet`.
-The Fabula version is pinned in `build.zig.zon`.
+Use Zig 0.16. Newer versions such as 0.17 do not work. Start writing your
+game in `scripts/main.janet`. The Fabula version is pinned in
+`build.zig.zon`.
 
 ## Native
 
