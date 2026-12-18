@@ -56,7 +56,10 @@ pub fn main() !void {
 
 The `.scripts` option sets the directory for game imports and the
 default entry script, `main.janet`. Set `.unlit = true` to display mesh
-textures without scene lights or shadows. The [game template](../template/)
+textures without scene lights or shadows. Set `.resizable = true` to let
+the window resize; on web the canvas backing follows the browser
+viewport instead of CSS-scaling the initial size. Scale HUD layout from
+`(fbl.render/settings)` `:viewport`. The [game template](../template/)
 includes the entry point used by the web build.
 
 Most of a game's code is Janet: the main script (and the scenes it
@@ -180,6 +183,13 @@ Request or release relative pointer capture. The query reports whether
 the pointer is currently captured. In a browser, click the canvas to
 capture the pointer. Escape releases it and another click captures it
 again while the request is enabled.
+
+### `(fbl.input/chars)`
+
+Return a UTF-8 string of the characters typed this frame, for menus and
+text fields. It is empty when nothing was typed. The buffer clears at the
+end of the frame like `just-pressed?`. Bind Backspace and Enter as input
+actions to edit and submit text.
 
 ## Audio (`fbl.audio/`)
 
@@ -347,6 +357,29 @@ resources when the last entity referencing the mesh is destroyed. Any
 remaining resources are released on shutdown. See the
 [scripting guide](scripting.md#assets).
 
+### `(fbl.render/load-font! path size)` → handle
+
+Load a TTF font at a base pixel size from 1 to 512 and return a font
+handle. Use the handle with `fbl.draw/text!` and `fbl.draw/text-size`.
+The default font stays available without a handle.
+
+### `(fbl.render/unload-font! handle)`
+
+Release a font handle.
+
+### `(fbl.render/load-texture! path)` → handle
+
+Load an image file as a texture and return a texture handle. Use it with
+`fbl.draw/texture!` and `fbl.draw/sprite!`.
+
+### `(fbl.render/unload-texture! handle)`
+
+Release a texture handle.
+
+### `(fbl.render/texture-size handle)`
+
+Return a texture handle's pixel size as `[w h]`.
+
 ### `(fbl.render/load-cubicmap! image atlas [w h d])`
 
 Build a textured mesh from an image with up to 65,536 pixels. Opaque
@@ -511,12 +544,22 @@ position with the given world-space normal. Return a unit direction
 from the entity toward the intersection, or `nil` for a parallel ray,
 an intersection behind the camera, or a point at the entity.
 
+### `(fbl.camera/world-to-screen pos)`
+
+Project a world point to viewport pixels. Returns
+`{:pos [x y] :visible bool}`, or `nil` when the point is behind the
+camera. `:visible` is true while the projected point is inside the
+viewport. It is the inverse of `fbl.camera/screen-ray` for the active
+camera pose, field of view, and viewport.
+
 ## Drawing from scripts (`fbl.draw/`)
 
 Janet draw calls queue primitives for the current frame. Call them
 from `:update` or `:create`. The host draws the overlay in call order
 alongside entities with a `:mesh`. Colors are `[r g b]` or `[r g b a]`
-with values from 0 to 255.
+with values from 0 to 255. Coordinates and text sizes are viewport
+pixels, not internal render resolution. Scale a layout from
+`(fbl.render/settings)` `:viewport` when the window size can change.
 
 ### `(fbl.draw/cube! pos he color)` / `(fbl.draw/cube! pos he color rot)`
 
@@ -549,18 +592,78 @@ Draw a 3D line segment, for example to show a path.
 
 Draw a plane or a debug grid.
 
-### `(fbl.draw/text! string x y size color)`
+### `(fbl.draw/text! string x y size color opts?)`
 
-Draw text in viewport coordinates.
+Draw text in viewport coordinates. The optional `opts` map accepts:
 
-### `(fbl.draw/circle-wires! [x y] radius color)`
+- `:font` — a handle from `fbl.render/load-font!` (the built-in font is
+  the default).
+- `:align` — `:left`, `:center`, or `:right`.
+- `:valign` — `:top`, `:middle`, or `:bottom`.
+- `:width` — wrap width in pixels. Words wrap at spaces; long words split
+  by character.
+- `:line-height` — line step multiplier (default `1.2`).
+- `:spacing` — letter spacing in pixels (default `1`).
 
-Draw a 2D circle outline in viewport pixels. The radius must be positive.
+Without `opts`, the five-argument form draws the built-in font at integer
+size.
+
+### `(fbl.draw/text-size string size opts?)`
+
+Measure text using the same size and layout options as
+`fbl.draw/text!` and return `{:width n :height n :lines n}`. Alignment
+and vertical alignment do not affect the size.
+
+### `(fbl.draw/circle! [x y] radius color)` / `(fbl.draw/circle-wires! [x y] radius color)`
+
+Draw a filled 2D circle or its outline in viewport pixels. The radius
+must be positive.
+
+### `(fbl.draw/ellipse! [x y] [rx ry] color)` / `(fbl.draw/ellipse-wires! [x y] [rx ry] color)`
+
+Draw a filled 2D ellipse or its outline in viewport pixels. Both radii
+must be positive.
+
+### `(fbl.draw/line-2d! from to color thickness?)`
+
+Draw a 2D line segment in viewport pixels. The optional thickness
+defaults to `1` and must be positive.
+
+### `(fbl.draw/triangle! a b c color)` / `(fbl.draw/triangle-wires! a b c color)`
+
+Draw a filled 2D triangle or its outline from three `[x y]` points.
+
+### `(fbl.draw/polygon! points color)` / `(fbl.draw/polygon-wires! points color)`
+
+Draw a filled convex polygon or a closed outline. `points` is a sequence
+of at least three `[x y]` points.
+
+### `(fbl.draw/spline! points color opts?)`
+
+Draw a 2D spline through `points`. `opts` accepts `:kind`
+(`:catmull-rom` default, `:linear`, `:basis`, `:bezier-quadratic`, or
+`:bezier-cubic`) and `:thickness` (default `2`). Catmull-rom and basis
+need four points, quadratic needs three, and linear needs two.
 
 ### `(fbl.draw/rectangle! [x y width height] color)` / `(fbl.draw/rectangle-wires! [x y width height] color)`
 
 Draw a filled rectangle or a one-pixel outline in viewport pixels. X and
 Y locate the top-left corner. Width and height must be positive.
+
+### `(fbl.draw/texture! handle pos opts?)`
+
+Draw a textured quad from a `fbl.render/load-texture!` handle. `pos` is
+the top-left corner in viewport pixels. `opts` accepts `:size [w h]`
+(default texture size), `:src [x y w h]` source rectangle, `:color` tint,
+`:rotation` in degrees, and `:origin [ox oy]` rotation offset from the
+top-left.
+
+### `(fbl.draw/sprite! handle frame cell pos opts?)`
+
+Draw one frame of a sprite sheet laid out left to right, top to bottom.
+`cell` is the `[w h]` size of one frame in pixels. `opts` accepts
+`:scale` (default `1`), `:color` tint, `:rotation` in degrees, and
+`:origin [ox oy]` rotation offset. Out-of-range frames throw.
 
 ## Game loop and lifecycle (`fbl.game/`)
 

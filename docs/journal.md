@@ -3198,3 +3198,37 @@ Agents read this first; the latest entry is the current truth.
   scene (the AudioContext starts suspended until a user gesture, as
   expected). CDP probe: dispatching a key press flips the AudioContext from
   suspended to running through the shell unlock listener.
+
+- 2026-12-18 — Phase 7 item 2: UI, text, and 2D. Engine UI state
+  (`src/ui.zig`, raylib-free) owns font and texture handles behind host
+  hooks (`src/ui_host.zig` for Raylib fonts/textures and glyph
+  measurement), and pure text layout for wrapping, measurement, and
+  alignment. New fbl.render cfuns load/unload fonts and textures and
+  report texture size; fbl.draw text! accepts an opts map (font, align,
+  valign, wrap width, line-height, spacing), text-size returns the
+  wrapped block size, and the new 2D surface covers filled/outline
+  circles, ellipses, triangles, polygons, 2D lines, splines (linear,
+  basis, catmull-rom, quadratic and cubic bezier), textures, and sprite
+  sheet frames. The draw queue owns copied text and point buffers.
+  fbl.camera/world-to-screen projects a world point with the same basis
+  and perspective as screen-ray (nil behind the camera, :visible inside
+  the viewport). fbl.input/chars returns UTF-8 typed text for menus;
+  the harness drains Raylib's GetCharPressed queue each real frame.
+  `examples/ui-demo` exercises every feature with a bundled
+  DejaVuSansCondensed TTF (license file included) and a generated sprite
+  sheet. The demo scales its 1100x720 layout from the viewport and
+  centers it, so a maximized native window matches the web canvas CSS
+  fit. `host.run` grew an opt-in `.resizable` flag (default false); with
+  it the web canvas backing follows the browser viewport instead of
+  CSS-scaling the initial size, so overlay text renders at display
+  resolution. Only ui-demo opts in, leaving other examples unchanged.
+  `scripts/wasm-compile-examples` now launches the selected bundles in
+  parallel and accepts example names to rebuild one bundle. The ui-demo
+  has F1-F4 internal render resolution presets (25/50/75/100%) so the 3D
+  scene can drop resolution while the HUD stays crisp at viewport
+  pixels. README examples moved below Docs and sorted by example name.
+  Gates: engine tests (128 total, including ui state/layout, cfuns, and
+  the ui-demo script with injected char input and viewport scaling),
+  safe native build, native ui-demo screenshot, all 15 WASM bundles
+  with web-guard, and a headless Chromium screenshot of the ui-demo
+  bundle.

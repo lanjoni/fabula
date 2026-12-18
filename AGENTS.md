@@ -26,3 +26,6 @@ Read these docs before doing anything. They are the project memory.
 - Keep comments minimal; put lasting explanations in `docs/`, not inline.
 - Do not create summary or status report files. `docs/journal.md` is the
   only progress record.
+- Do not add a README Credits entry for every asset generated for Fabula.
+  Third-party assets still need attribution; generated assets are covered
+  by the single CC0 line in the Fabula Credits section of `README.md`.

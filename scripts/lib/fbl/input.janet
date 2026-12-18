@@ -8,6 +8,12 @@
 Return the strongest signed gamepad axis value bound to an action, from -1 to 1."
   nil)
 
+(def chars
+  "(fbl.input/chars) -> string
+
+UTF-8 text entered this frame for menus and text fields. Empty when nothing was typed. Flags clear at the end of the frame like just-pressed."
+  nil)
+
 (def configure
   "(fbl.input/configure bindings)
 

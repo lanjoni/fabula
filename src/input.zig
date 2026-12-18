@@ -65,6 +65,8 @@ pub const State = struct {
     pointer_delta: [2]f32 = .{ 0, 0 },
     capture_requested: bool = false,
     pointer_captured: bool = false,
+    chars_buf: [64]u32 = undefined,
+    char_count: usize = 0,
 
     pub fn init(allocator: std.mem.Allocator) State {
         return .{ .allocator = allocator };
@@ -167,6 +169,7 @@ pub const State = struct {
         pointer_pos: ?[2]f32 = null,
         pointer_delta: [2]f32 = .{ 0, 0 },
         pointer_captured: bool = false,
+        chars: []const u32 = &.{},
     };
 
     // OR semantics: an action is held when any of its sources is pressed.
@@ -174,6 +177,13 @@ pub const State = struct {
         self.pointer_pos = p.pointer_pos;
         self.pointer_delta = p.pointer_delta;
         self.pointer_captured = p.pointer_captured;
+        self.char_count = 0;
+        for (p.chars) |cp| {
+            if (self.char_count == self.chars_buf.len) break;
+            if (cp == 0 or cp > 0x10FFFF or (cp >= 0xD800 and cp <= 0xDFFF)) continue;
+            self.chars_buf[self.char_count] = cp;
+            self.char_count += 1;
+        }
         @memset(self.desired[0..self.held_flags.len], false);
         @memset(self.axis_values, 0);
         var it = self.key_to_action.iterator();
@@ -232,6 +242,11 @@ pub const State = struct {
     // (docs/protocol.md: flags clear at end of frame).
     pub fn endFrame(self: *State) void {
         @memset(self.just_pressed, false);
+        self.char_count = 0;
+    }
+
+    pub fn chars(self: *const State) []const u32 {
+        return self.chars_buf[0..self.char_count];
     }
 };
 

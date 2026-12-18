@@ -3,6 +3,7 @@ const fbl = @import("fbl.zig");
 const jz = @import("jz.zig");
 const j = @import("janet_h.zig");
 const draw = @import("draw.zig");
+const ui = @import("ui.zig");
 
 // The fbl.draw/ cfuns (docs/protocol.md draw/): immediate-mode
 // primitives queued from Janet, flushed by the host harness at present
@@ -10,9 +11,11 @@ const draw = @import("draw.zig");
 // of numbers ([x y z] positions, [r g b] / [r g b a] colors 0-255).
 
 var registered: ?*draw.Queue = null;
+var registered_ui: ?*ui.State = null;
 
-pub fn register(env: [*c]j.JanetTable, q: *draw.Queue) fbl.Error!void {
+pub fn register(env: [*c]j.JanetTable, q: *draw.Queue, ui_state: *ui.State) fbl.Error!void {
     registered = q;
+    registered_ui = ui_state;
     const mod = try fbl.module(env, "draw");
     j.janet_def(mod, "cube!", j.janet_wrap_cfunction(&cfunCube), "(fbl.draw/cube! pos he color) / (fbl.draw/cube! pos he color rot)\n\nQueue a solid cube: pos [x y z], he [hx hy hz] half-extents, color [r g b] or [r g b a] 0-255, optional rot quaternion [x y z w].");
     j.janet_def(mod, "cube-wires!", j.janet_wrap_cfunction(&cfunCubeWires), "(fbl.draw/cube-wires! pos he color) / + optional rot\n\nQueue a wire cube. Same argument shapes as fbl.draw/cube!.");
@@ -23,8 +26,20 @@ pub fn register(env: [*c]j.JanetTable, q: *draw.Queue) fbl.Error!void {
     j.janet_def(mod, "line!", j.janet_wrap_cfunction(jz.cfun("line!", line)), "(fbl.draw/line! from to color)\n\nQueue a 3D line segment from to.");
     j.janet_def(mod, "plane!", j.janet_wrap_cfunction(jz.cfun("plane!", plane)), "(fbl.draw/plane! pos [hx hz] color)\n\nQueue a solid ground plane.");
     j.janet_def(mod, "grid!", j.janet_wrap_cfunction(jz.cfun("grid!", grid)), "(fbl.draw/grid! rows spacing)\n\nQueue the debug grid rows x rows.");
-    j.janet_def(mod, "text!", j.janet_wrap_cfunction(jz.cfun("text!", text)), "(fbl.draw/text! string x y size color)\n\nQueue 2D text at x y (screen pixels), font size in points.");
+    j.janet_def(mod, "text!", j.janet_wrap_cfunction(&cfunText), "(fbl.draw/text! string x y size color opts?) / (fbl.draw/text! string x y size color)\n\nQueue 2D text at x y (viewport pixels), font size in pixels. The optional opts map supports :font (a handle from fbl.render/load-font!, default built-in), :align (:left :center :right), :valign (:top :middle :bottom), :width (wrap width in pixels), :line-height (multiplier, default 1.2), and :spacing (letter spacing, default 1). With :width, words wrap to the width; long words split by character.");
+    j.janet_def(mod, "text-size", j.janet_wrap_cfunction(&cfunTextSize), "(fbl.draw/text-size string size opts?) -> {:width n :height n :lines n}\n\nMeasure text using the same size and opts as fbl.draw/text! (without align/valign). Returns the wrapped block width and height in pixels and the line count.");
     j.janet_def(mod, "circle-wires!", j.janet_wrap_cfunction(jz.cfun("circle-wires!", circleWires)), "(fbl.draw/circle-wires! center radius color)\n\nQueue a 2D circle outline in viewport pixels. The center is [x y] and the radius must be positive.");
+    j.janet_def(mod, "circle!", j.janet_wrap_cfunction(jz.cfun("circle!", circle)), "(fbl.draw/circle! center radius color)\n\nQueue a filled 2D circle in viewport pixels.");
+    j.janet_def(mod, "ellipse!", j.janet_wrap_cfunction(jz.cfun("ellipse!", ellipse)), "(fbl.draw/ellipse! center radii color)\n\nQueue a filled 2D ellipse. center is [x y] and radii is [rx ry] in viewport pixels.");
+    j.janet_def(mod, "ellipse-wires!", j.janet_wrap_cfunction(jz.cfun("ellipse-wires!", ellipseWires)), "(fbl.draw/ellipse-wires! center radii color)\n\nQueue a 2D ellipse outline.");
+    j.janet_def(mod, "line-2d!", j.janet_wrap_cfunction(&cfunLine2d), "(fbl.draw/line-2d! from to color thickness?)\n\nQueue a 2D line segment in viewport pixels. Optional thickness defaults to 1.");
+    j.janet_def(mod, "triangle!", j.janet_wrap_cfunction(jz.cfun("triangle!", triangle)), "(fbl.draw/triangle! a b c color)\n\nQueue a filled 2D triangle from three [x y] points.");
+    j.janet_def(mod, "triangle-wires!", j.janet_wrap_cfunction(jz.cfun("triangle-wires!", triangleWires)), "(fbl.draw/triangle-wires! a b c color)\n\nQueue a 2D triangle outline.");
+    j.janet_def(mod, "polygon!", j.janet_wrap_cfunction(jz.cfun("polygon!", polygon)), "(fbl.draw/polygon! points color)\n\nQueue a filled convex 2D polygon. points is a sequence of at least three [x y] points.");
+    j.janet_def(mod, "polygon-wires!", j.janet_wrap_cfunction(jz.cfun("polygon-wires!", polygonWires)), "(fbl.draw/polygon-wires! points color)\n\nQueue a closed 2D polygon outline.");
+    j.janet_def(mod, "spline!", j.janet_wrap_cfunction(&cfunSpline), "(fbl.draw/spline! points color opts?)\n\nQueue a 2D spline through points. opts supports :kind (:catmull-rom default, :linear, :basis, :bezier-quadratic, :bezier-cubic) and :thickness (default 2). Catmull-rom and basis need four points; quadratic needs three; cubic needs four.");
+    j.janet_def(mod, "texture!", j.janet_wrap_cfunction(&cfunTexture), "(fbl.draw/texture! handle pos opts?)\n\nQueue a textured quad. pos is [x y] top-left in viewport pixels. opts supports :size [w h] (default texture size), :src [x y w h] source rectangle, :color tint, :rotation degrees, and :origin [ox oy] rotation offset from the top-left.");
+    j.janet_def(mod, "sprite!", j.janet_wrap_cfunction(&cfunSprite), "(fbl.draw/sprite! handle frame cell pos opts?)\n\nQueue one frame of a sprite sheet laid out left-to-right, top-to-bottom. cell is [w h] frame pixels. opts supports :scale (default 1), :color tint, :rotation degrees, and :origin [ox oy] rotation offset.");
     j.janet_def(mod, "rectangle!", j.janet_wrap_cfunction(jz.cfun("rectangle!", rectangle)), "(fbl.draw/rectangle! bounds color)\n\nQueue a filled rectangle [x y width height] in viewport pixels.");
     j.janet_def(mod, "rectangle-wires!", j.janet_wrap_cfunction(jz.cfun("rectangle-wires!", rectangleWires)), "(fbl.draw/rectangle-wires! bounds color)\n\nQueue a one-pixel rectangle outline [x y width height] in viewport pixels.");
     // Re-merge so the merged prefix bindings see the cfuns just bound.
@@ -32,7 +47,10 @@ pub fn register(env: [*c]j.JanetTable, q: *draw.Queue) fbl.Error!void {
 }
 
 pub fn clearRegistered(q: *draw.Queue) void {
-    if (registered == q) registered = null;
+    if (registered == q) {
+        registered = null;
+        registered_ui = null;
+    }
 }
 
 var msg_buf: [256]u8 = undefined;
@@ -100,7 +118,11 @@ fn push(item: draw.Item) j.Janet {
     if (queue.push(item)) |_| {
         return j.janet_wrap_nil();
     } else |_| {
-        if (item.kind == .text) queue.allocator.free(item.text);
+        switch (item.kind) {
+            .text, .text_ex => queue.allocator.free(item.text),
+            .line2d, .triangle, .triangle_wires, .polygon, .polygon_wires, .spline => queue.allocator.free(item.points),
+            else => {},
+        }
         j.janet_panic("fbl.draw: out of memory queueing a draw");
     }
 }
@@ -276,25 +298,483 @@ fn rectangleWires(bounds: j.Janet, color: j.Janet) j.Janet {
     return queueRectangle(.rectangle_wires, "rectangle-wires!", bounds, color);
 }
 
-fn text(msg: j.Janet, x: j.Janet, y: j.Janet, size: j.Janet, color: j.Janet) j.Janet {
-    const pixels = [3]c_int{
-        readPixel(x, "text!", "x", std.math.minInt(c_int), std.math.maxInt(c_int)),
-        readPixel(y, "text!", "y", std.math.minInt(c_int), std.math.maxInt(c_int)),
-        readPixel(size, "text!", "size", 1, std.math.maxInt(c_int)),
+fn cfunText(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    if (argc != 5 and argc != 6) j.janet_arity(argc, 5, 6);
+    const msg = stringBytesOf(argv[0], "text!");
+    if (argc == 5) {
+        const pixels = [3]c_int{
+            readPixel(argv[1], "text!", "x", std.math.minInt(c_int), std.math.maxInt(c_int)),
+            readPixel(argv[2], "text!", "y", std.math.minInt(c_int), std.math.maxInt(c_int)),
+            readPixel(argv[3], "text!", "size", 1, std.math.maxInt(c_int)),
+        };
+        const rgba = readColor(argv[4], "text!");
+        const copied = registered.?.allocator.dupeSentinel(u8, msg, 0) catch
+            j.janet_panic("fbl.draw: out of memory queueing a draw");
+        return push(.{
+            .kind = .text,
+            .pixels = pixels,
+            .color = rgba,
+            .text = copied,
+        });
+    }
+    const x = readScalar(argv[1], "text!", "x");
+    const y = readScalar(argv[2], "text!", "y");
+    const size = readTextSize(argv[3], "text!");
+    const color = readColor(argv[4], "text!");
+    if (!fbl.isMap(argv[5])) j.janet_panic("fbl.draw/text!: opts must be a table or struct");
+    const opts = textOptions(argv[5], "text!");
+    if (!registered_ui.?.fontExists(opts.font))
+        j.janet_panic("fbl.draw/text!: unknown font handle");
+    const queue = registered.?;
+    var lines: std.ArrayListUnmanaged(ui.LayoutLine) = .empty;
+    defer lines.deinit(queue.allocator);
+    const layout = registered_ui.?.layoutText(queue.allocator, msg, .{
+        .font = opts.font,
+        .size = size,
+        .spacing = opts.spacing,
+        .line_height = opts.line_height,
+        .wrap_width = opts.width,
+    }, &lines) catch j.janet_panic("fbl.draw/text!: out of memory laying out text");
+    const y_offset: f32 = switch (opts.valign_dir) {
+        .top => 0,
+        .middle => -layout.height / 2,
+        .bottom => -layout.height,
     };
-    const rgba = readColor(color, "text!");
-    const s = j.janet_to_string(msg);
+    for (layout.lines, 0..) |row_text, index| {
+        const line_x = switch (opts.align_dir) {
+            .left => x,
+            .center => x - row_text.width / 2,
+            .right => x - row_text.width,
+        };
+        const line_y = y + y_offset + @as(f32, @floatFromInt(index)) * layout.line_step;
+        const copied = queue.allocator.dupeSentinel(u8, row_text.text, 0) catch
+            j.janet_panic("fbl.draw/text!: out of memory queueing a draw");
+        _ = push(.{
+            .kind = .text_ex,
+            .pos = .{ line_x, line_y, 0 },
+            .params = .{ size, opts.spacing, 0 },
+            .color = color,
+            .handle = opts.font,
+            .text = copied,
+        });
+    }
+    return j.janet_wrap_nil();
+}
+
+const TextOptions = struct {
+    font: u32 = 0,
+    align_dir: ui.Align = .left,
+    valign_dir: ui.VAlign = .top,
+    width: ?f32 = null,
+    line_height: f32 = 1.2,
+    spacing: f32 = 1,
+};
+
+fn cfunTextSize(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    if (argc != 2 and argc != 3) j.janet_arity(argc, 2, 3);
+    const msg = stringBytesOf(argv[0], "text-size");
+    const size = readTextSize(argv[1], "text-size");
+    var opts = TextOptions{};
+    if (argc == 3) {
+        if (!fbl.isMap(argv[2])) j.janet_panic("fbl.draw/text-size: opts must be a table or struct");
+        opts = textOptions(argv[2], "text-size");
+    }
+    if (!registered_ui.?.fontExists(opts.font))
+        j.janet_panic("fbl.draw/text-size: unknown font handle");
+    const queue = registered.?;
+    var lines: std.ArrayListUnmanaged(ui.LayoutLine) = .empty;
+    defer lines.deinit(queue.allocator);
+    const layout = registered_ui.?.layoutText(queue.allocator, msg, .{
+        .font = opts.font,
+        .size = size,
+        .spacing = opts.spacing,
+        .line_height = opts.line_height,
+        .wrap_width = opts.width,
+    }, &lines) catch j.janet_panic("fbl.draw/text-size: out of memory measuring text");
+    const kw = j.janet_ckeywordv;
+    const out = j.janet_struct_begin(3);
+    j.janet_struct_put(out, kw("width"), j.janet_wrap_number(layout.width));
+    j.janet_struct_put(out, kw("height"), j.janet_wrap_number(layout.height));
+    j.janet_struct_put(out, kw("lines"), j.janet_wrap_integer(@intCast(layout.lines.len)));
+    return j.janet_wrap_struct(j.janet_struct_end(out));
+}
+
+fn stringBytesOf(v: j.Janet, fname: []const u8) []const u8 {
+    const s = j.janet_to_string(v);
     const head = j.janet_string_head(s);
-    const bytes = s[0..@intCast(head.*.length)];
-    // The queue owns text bytes: copy out of the janet GC heap onto the
-    // host allocator with a trailing NUL for DrawText.
-    const copied = registered.?.allocator.dupeSentinel(u8, bytes, 0) catch
+    _ = fname;
+    return s[0..@intCast(head.*.length)];
+}
+
+fn readTextSize(v: j.Janet, fname: []const u8) f32 {
+    const size = readScalar(v, fname, "size");
+    if (!(size >= 1 and size <= 4096))
+        fbl.panicFmt(&msg_buf, "fbl.draw/{s}: size must be in 1..4096", .{fname});
+    return size;
+}
+
+fn optNum(props: j.Janet, key: [*:0]const u8, fname: []const u8, default: f32) f32 {
+    const v = j.janet_get(props, j.janet_ckeywordv(key));
+    if (j.janet_checktype(v, j.JANET_NIL) != 0) return default;
+    if (j.janet_checktype(v, j.JANET_NUMBER) == 0)
+        fbl.panicFmt(&msg_buf, "fbl.draw/{s}: :{s} must be a number", .{ fname, key });
+    const n: f32 = @floatCast(j.janet_unwrap_number(v));
+    if (!std.math.isFinite(n))
+        fbl.panicFmt(&msg_buf, "fbl.draw/{s}: :{s} must be finite", .{ fname, key });
+    return n;
+}
+
+fn textOptions(props: j.Janet, fname: []const u8) TextOptions {
+    var opts = TextOptions{};
+    const font_v = j.janet_get(props, j.janet_ckeywordv("font"));
+    if (j.janet_checktype(font_v, j.JANET_NIL) == 0) {
+        if (j.janet_checktype(font_v, j.JANET_NUMBER) == 0)
+            fbl.panicFmt(&msg_buf, "fbl.draw/{s}: :font must be a font handle", .{fname});
+        const n = j.janet_unwrap_number(font_v);
+        if (!(n >= 0 and @floor(n) == n and n <= std.math.maxInt(u32)))
+            fbl.panicFmt(&msg_buf, "fbl.draw/{s}: unknown font handle", .{fname});
+        opts.font = @intFromFloat(n);
+    }
+    const align_v = j.janet_get(props, j.janet_ckeywordv("align"));
+    if (j.janet_checktype(align_v, j.JANET_NIL) == 0) {
+        const name = fbl.valueName(align_v) orelse
+            fbl.panicFmt(&msg_buf, "fbl.draw/{s}: :align must be a keyword", .{fname});
+        if (std.mem.eql(u8, name, "left")) {
+            opts.align_dir = .left;
+        } else if (std.mem.eql(u8, name, "center")) {
+            opts.align_dir = .center;
+        } else if (std.mem.eql(u8, name, "right")) {
+            opts.align_dir = .right;
+        } else {
+            fbl.panicFmt(&msg_buf, "fbl.draw/{s}: :align must be :left, :center, or :right", .{fname});
+        }
+    }
+    const valign_v = j.janet_get(props, j.janet_ckeywordv("valign"));
+    if (j.janet_checktype(valign_v, j.JANET_NIL) == 0) {
+        const name = fbl.valueName(valign_v) orelse
+            fbl.panicFmt(&msg_buf, "fbl.draw/{s}: :valign must be a keyword", .{fname});
+        if (std.mem.eql(u8, name, "top")) {
+            opts.valign_dir = .top;
+        } else if (std.mem.eql(u8, name, "middle")) {
+            opts.valign_dir = .middle;
+        } else if (std.mem.eql(u8, name, "bottom")) {
+            opts.valign_dir = .bottom;
+        } else {
+            fbl.panicFmt(&msg_buf, "fbl.draw/{s}: :valign must be :top, :middle, or :bottom", .{fname});
+        }
+    }
+    const width_v = j.janet_get(props, j.janet_ckeywordv("width"));
+    if (j.janet_checktype(width_v, j.JANET_NIL) == 0) {
+        const width = optNum(props, "width", fname, 0);
+        if (!(width > 0)) fbl.panicFmt(&msg_buf, "fbl.draw/{s}: :width must be positive", .{fname});
+        opts.width = width;
+    }
+    const lh = optNum(props, "line-height", fname, opts.line_height);
+    if (!(lh > 0)) fbl.panicFmt(&msg_buf, "fbl.draw/{s}: :line-height must be positive", .{fname});
+    opts.line_height = lh;
+    const spacing = optNum(props, "spacing", fname, opts.spacing);
+    if (!(spacing >= 0)) fbl.panicFmt(&msg_buf, "fbl.draw/{s}: :spacing must be >= 0", .{fname});
+    opts.spacing = spacing;
+    return opts;
+}
+
+fn readVec2(v: j.Janet, name: []const u8, what: []const u8) [2]f32 {
+    if (seqLen(v) != 2)
+        fbl.panicFmt(&msg_buf, "fbl.draw/{s}: {s} must have 2 numbers", .{ name, what });
+    return .{
+        numberAt(v, 0, name, what),
+        numberAt(v, 1, name, what),
+    };
+}
+
+fn optVec2(props: j.Janet, key: [*:0]const u8, fname: []const u8, default: [2]f32) [2]f32 {
+    const v = j.janet_get(props, j.janet_ckeywordv(key));
+    if (j.janet_checktype(v, j.JANET_NIL) != 0) return default;
+    return readVec2(v, fname, std.mem.span(key));
+}
+
+fn optVec4(props: j.Janet, key: [*:0]const u8, fname: []const u8) ?[4]f32 {
+    const v = j.janet_get(props, j.janet_ckeywordv(key));
+    if (j.janet_checktype(v, j.JANET_NIL) != 0) return null;
+    if (seqLen(v) != 4)
+        fbl.panicFmt(&msg_buf, "fbl.draw/{s}: :{s} must have 4 numbers", .{ fname, key });
+    var out: [4]f32 = undefined;
+    for (&out, 0..) |*entry, i| entry.* = numberAt(v, @intCast(i), fname, std.mem.span(key));
+    return out;
+}
+
+fn optColor(props: j.Janet, fname: []const u8) [4]u8 {
+    const v = j.janet_get(props, j.janet_ckeywordv("color"));
+    if (j.janet_checktype(v, j.JANET_NIL) != 0) return .{ 255, 255, 255, 255 };
+    return readColor(v, fname);
+}
+
+fn ownPoints(points: []const [2]f32) []const [2]f32 {
+    const owned = registered.?.allocator.dupe([2]f32, points) catch
         j.janet_panic("fbl.draw: out of memory queueing a draw");
+    return owned;
+}
+
+fn pointListOf(v: j.Janet, name: []const u8, min_count: usize) []const [2]f32 {
+    const n = seqLen(v) orelse
+        fbl.panicFmt(&msg_buf, "fbl.draw/{s}: points must be an array or tuple", .{name});
+    if (n < @as(i32, @intCast(min_count)))
+        fbl.panicFmt(&msg_buf, "fbl.draw/{s}: needs at least {d} points", .{ name, min_count });
+    var i: i32 = 0;
+    while (i < n) : (i += 1) {
+        _ = readVec2(j.janet_get(v, j.janet_wrap_integer(i)), name, "points");
+    }
+    const owned = registered.?.allocator.alloc([2]f32, @intCast(n)) catch
+        j.janet_panic("fbl.draw: out of memory queueing a draw");
+    i = 0;
+    while (i < n) : (i += 1) {
+        owned[@intCast(i)] = readVec2(j.janet_get(v, j.janet_wrap_integer(i)), name, "points");
+    }
+    return owned;
+}
+
+fn readTextureHandle(v: j.Janet, fname: []const u8) struct { handle: u32, size: [2]f32 } {
+    if (j.janet_checktype(v, j.JANET_NUMBER) == 0)
+        fbl.panicFmt(&msg_buf, "fbl.draw/{s}: expects a texture handle", .{fname});
+    const n = j.janet_unwrap_number(v);
+    if (!(n >= 1 and @floor(n) == n and n <= std.math.maxInt(u32)))
+        fbl.panicFmt(&msg_buf, "fbl.draw/{s}: unknown texture handle", .{fname});
+    const handle: u32 = @intFromFloat(n);
+    const size = registered_ui.?.textureSize(handle) orelse
+        fbl.panicFmt(&msg_buf, "fbl.draw/{s}: unknown texture handle", .{fname});
+    return .{ .handle = handle, .size = size };
+}
+
+fn cfunLine2d(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    if (argc != 3 and argc != 4) j.janet_arity(argc, 3, 4);
+    const from = readVec2(argv[0], "line-2d!", "from");
+    const to = readVec2(argv[1], "line-2d!", "to");
+    const color = readColor(argv[2], "line-2d!");
+    const thickness = if (argc == 4) blk: {
+        const t = readScalar(argv[3], "line-2d!", "thickness");
+        if (!(t > 0)) fbl.panicFmt(&msg_buf, "fbl.draw/line-2d!: thickness must be positive", .{});
+        break :blk t;
+    } else 1;
+    const points = [_][2]f32{ from, to };
     return push(.{
-        .kind = .text,
-        .pixels = pixels,
-        .color = rgba,
-        .text = copied,
+        .kind = .line2d,
+        .params = .{ thickness, 0, 0 },
+        .color = color,
+        .points = ownPoints(&points),
+    });
+}
+
+fn circle(center: j.Janet, radius: j.Janet, color: j.Janet) j.Janet {
+    if (seqLen(center) != 2) j.janet_panic("fbl.draw/circle!: center must have 2 numbers");
+    const r = readScalar(radius, "circle!", "radius");
+    if (!(r > 0)) j.janet_panic("fbl.draw/circle!: radius must be positive");
+    return push(.{
+        .kind = .circle,
+        .pos = .{
+            numberAt(center, 0, "circle!", "center"),
+            numberAt(center, 1, "circle!", "center"),
+            0,
+        },
+        .params = .{ r, 0, 0 },
+        .color = readColor(color, "circle!"),
+    });
+}
+
+fn ellipseRaw(kind: draw.Kind, name: []const u8, center: j.Janet, radii: j.Janet, color: j.Janet) j.Janet {
+    if (seqLen(center) != 2) fbl.panicFmt(&msg_buf, "fbl.draw/{s}: center must have 2 numbers", .{name});
+    if (seqLen(radii) != 2) fbl.panicFmt(&msg_buf, "fbl.draw/{s}: radii must be [rx ry]", .{name});
+    const rx = numberAt(radii, 0, name, "radii");
+    const ry = numberAt(radii, 1, name, "radii");
+    if (!(rx > 0 and ry > 0)) fbl.panicFmt(&msg_buf, "fbl.draw/{s}: radii must be positive", .{name});
+    return push(.{
+        .kind = kind,
+        .pos = .{
+            numberAt(center, 0, name, "center"),
+            numberAt(center, 1, name, "center"),
+            0,
+        },
+        .params = .{ rx, ry, 0 },
+        .color = readColor(color, name),
+    });
+}
+
+fn ellipse(center: j.Janet, radii: j.Janet, color: j.Janet) j.Janet {
+    return ellipseRaw(.ellipse, "ellipse!", center, radii, color);
+}
+
+fn ellipseWires(center: j.Janet, radii: j.Janet, color: j.Janet) j.Janet {
+    return ellipseRaw(.ellipse_wires, "ellipse-wires!", center, radii, color);
+}
+
+fn triangleRaw(kind: draw.Kind, name: []const u8, a: j.Janet, b: j.Janet, c: j.Janet, color: j.Janet) j.Janet {
+    const points = [_][2]f32{
+        readVec2(a, name, "a"),
+        readVec2(b, name, "b"),
+        readVec2(c, name, "c"),
+    };
+    return push(.{
+        .kind = kind,
+        .color = readColor(color, name),
+        .points = ownPoints(&points),
+    });
+}
+
+fn triangle(a: j.Janet, b: j.Janet, c: j.Janet, color: j.Janet) j.Janet {
+    return triangleRaw(.triangle, "triangle!", a, b, c, color);
+}
+
+fn triangleWires(a: j.Janet, b: j.Janet, c: j.Janet, color: j.Janet) j.Janet {
+    return triangleRaw(.triangle_wires, "triangle-wires!", a, b, c, color);
+}
+
+fn polygon(points: j.Janet, color: j.Janet) j.Janet {
+    return push(.{
+        .kind = .polygon,
+        .color = readColor(color, "polygon!"),
+        .points = pointListOf(points, "polygon!", 3),
+    });
+}
+
+fn polygonWires(points: j.Janet, color: j.Janet) j.Janet {
+    return push(.{
+        .kind = .polygon_wires,
+        .color = readColor(color, "polygon-wires!"),
+        .points = pointListOf(points, "polygon-wires!", 3),
+    });
+}
+
+fn cfunSpline(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    if (argc != 2 and argc != 3) j.janet_arity(argc, 2, 3);
+    // raylib spline kind index: 0 linear, 1 basis, 2 catmull-rom, 3 quadratic, 4 cubic.
+    var subkind: c_int = 2;
+    var min_points: usize = 4;
+    var thickness: f32 = 2;
+    if (argc == 3) {
+        if (!fbl.isMap(argv[2])) j.janet_panic("fbl.draw/spline!: opts must be a table or struct");
+        const props = argv[2];
+        const kind_v = j.janet_get(props, j.janet_ckeywordv("kind"));
+        if (j.janet_checktype(kind_v, j.JANET_NIL) == 0) {
+            const name = fbl.valueName(kind_v) orelse
+                j.janet_panic("fbl.draw/spline!: :kind must be a keyword");
+            if (std.mem.eql(u8, name, "linear")) {
+                subkind = 0;
+                min_points = 2;
+            } else if (std.mem.eql(u8, name, "basis")) {
+                subkind = 1;
+                min_points = 4;
+            } else if (std.mem.eql(u8, name, "catmull-rom")) {
+                subkind = 2;
+                min_points = 4;
+            } else if (std.mem.eql(u8, name, "bezier-quadratic")) {
+                subkind = 3;
+                min_points = 3;
+            } else if (std.mem.eql(u8, name, "bezier-cubic")) {
+                subkind = 4;
+                min_points = 4;
+            } else {
+                j.janet_panic("fbl.draw/spline!: unknown :kind");
+            }
+        }
+        thickness = optNum(props, "thickness", "spline!", thickness);
+        if (!(thickness > 0)) j.janet_panic("fbl.draw/spline!: :thickness must be positive");
+    }
+    const color = readColor(argv[1], "spline!");
+    const points = pointListOf(argv[0], "spline!", min_points);
+    return push(.{
+        .kind = .spline,
+        .params = .{ thickness, 0, 0 },
+        .pixels = .{ subkind, 0, 0 },
+        .color = color,
+        .points = points,
+    });
+}
+
+fn cfunTexture(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    if (argc != 2 and argc != 3) j.janet_arity(argc, 2, 3);
+    const tex = readTextureHandle(argv[0], "texture!");
+    const pos = readVec2(argv[1], "texture!", "pos");
+    var opts: ?j.Janet = null;
+    if (argc == 3) {
+        if (!fbl.isMap(argv[2])) j.janet_panic("fbl.draw/texture!: opts must be a table or struct");
+        opts = argv[2];
+    }
+    var dest = tex.size;
+    var src: [4]f32 = .{ 0, 0, tex.size[0], tex.size[1] };
+    var color: [4]u8 = .{ 255, 255, 255, 255 };
+    var rotation: f32 = 0;
+    var origin: [2]f32 = .{ 0, 0 };
+    if (opts) |props| {
+        if (j.janet_checktype(j.janet_get(props, j.janet_ckeywordv("size")), j.JANET_NIL) == 0) {
+            dest = optVec2(props, "size", "texture!", dest);
+            if (!(dest[0] > 0 and dest[1] > 0)) j.janet_panic("fbl.draw/texture!: :size must be positive");
+        }
+        if (optVec4(props, "src", "texture!")) |s| {
+            if (!(s[2] > 0 and s[3] > 0)) j.janet_panic("fbl.draw/texture!: :src must have positive width and height");
+            if (s[0] < 0 or s[1] < 0 or s[0] + s[2] > tex.size[0] + 0.01 or s[1] + s[3] > tex.size[1] + 0.01)
+                j.janet_panic("fbl.draw/texture!: :src rectangle is outside the texture");
+            src = s;
+        }
+        color = optColor(props, "texture!");
+        rotation = optNum(props, "rotation", "texture!", rotation);
+        origin = optVec2(props, "origin", "texture!", origin);
+    }
+    return push(.{
+        .kind = .texture,
+        .pos = .{ pos[0], pos[1], 0 },
+        .params = .{ dest[0], dest[1], rotation },
+        .src = src,
+        .origin = origin,
+        .color = color,
+        .handle = tex.handle,
+    });
+}
+
+fn cfunSprite(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    if (argc != 4 and argc != 5) j.janet_arity(argc, 4, 5);
+    const tex = readTextureHandle(argv[0], "sprite!");
+    if (j.janet_checktype(argv[1], j.JANET_NUMBER) == 0)
+        j.janet_panic("fbl.draw/sprite!: frame must be a non-negative integer");
+    const frame_n = j.janet_unwrap_number(argv[1]);
+    if (!(frame_n >= 0 and @floor(frame_n) == frame_n and frame_n <= std.math.maxInt(i32)))
+        j.janet_panic("fbl.draw/sprite!: frame must be a non-negative integer");
+    const frame: i64 = @intFromFloat(frame_n);
+    const cell = readVec2(argv[2], "sprite!", "cell");
+    if (!(cell[0] > 0 and cell[1] > 0)) j.janet_panic("fbl.draw/sprite!: cell must be positive");
+    const pos = readVec2(argv[3], "sprite!", "pos");
+    var opts: ?j.Janet = null;
+    if (argc == 5) {
+        if (!fbl.isMap(argv[4])) j.janet_panic("fbl.draw/sprite!: opts must be a table or struct");
+        opts = argv[4];
+    }
+    const cols: i64 = @intFromFloat(@floor(tex.size[0] / cell[0]));
+    const rows: i64 = @intFromFloat(@floor(tex.size[1] / cell[1]));
+    if (cols < 1 or rows < 1 or frame >= cols * rows)
+        j.janet_panic("fbl.draw/sprite!: frame is outside the sprite sheet");
+    const src: [4]f32 = .{
+        @as(f32, @floatFromInt(@mod(frame, cols))) * cell[0],
+        @as(f32, @floatFromInt(@divTrunc(frame, cols))) * cell[1],
+        cell[0],
+        cell[1],
+    };
+    var scale: f32 = 1;
+    var color: [4]u8 = .{ 255, 255, 255, 255 };
+    var rotation: f32 = 0;
+    var origin: [2]f32 = .{ 0, 0 };
+    if (opts) |props| {
+        scale = optNum(props, "scale", "sprite!", scale);
+        if (!(scale > 0)) j.janet_panic("fbl.draw/sprite!: :scale must be positive");
+        color = optColor(props, "sprite!");
+        rotation = optNum(props, "rotation", "sprite!", rotation);
+        origin = optVec2(props, "origin", "sprite!", origin);
+    }
+    return push(.{
+        .kind = .texture,
+        .pos = .{ pos[0], pos[1], 0 },
+        .params = .{ cell[0] * scale, cell[1] * scale, rotation },
+        .src = src,
+        .origin = origin,
+        .color = color,
+        .handle = tex.handle,
     });
 }
 
@@ -334,4 +814,89 @@ test "draw cfuns queue geometry and text" {
 
     engine.draw.clear();
     try std.testing.expectEqual(@as(usize, 0), engine.draw.len());
+}
+
+test "draw 2D primitives, splines, textures, and text layout queue items" {
+    var stub = ui.TestHooks{ .char_width = 8, .line_height = 10 };
+    const engine = try @import("engine.zig").Engine.boot(.{});
+    defer engine.shutdown();
+    engine.ui.setHooks(stub.hooks());
+    _ = try engine.eval("(do (fbl.render/load-font! \"fonts/demo.ttf\" 24) (fbl.render/load-texture! \"sprites/sheet.png\") nil)");
+
+    // Validation failures do not leave half queued items.
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/circle! [10 10] 0 [255 0 0])"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/ellipse! [10 10] [1 0] [255 0 0])"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/polygon! [[0 0] [1 0]] [255 0 0])"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/spline! [[0 0] [10 10] [20 0]] [255 0 0] {:kind :catmull-rom})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/texture! 1 [0 0])"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/texture! 2 [0 0] {:src [0 0 100 10]})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/sprite! 2 9 [32 32] [0 0])"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/text! \"hi\" 10 10 16 [255 255 255] {:font 99})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.draw/text-size \"hi\" 16 {:align :bogus})"));
+
+    _ = try engine.eval("(fbl.draw/line-2d! [0 0] [10 10] [255 255 255] 3)");
+    _ = try engine.eval("(fbl.draw/circle! [10 10] 4 [255 0 0])");
+    _ = try engine.eval("(fbl.draw/ellipse! [20 20] [5 3] [0 255 0])");
+    _ = try engine.eval("(fbl.draw/ellipse-wires! [20 20] [5 3] [0 255 0])");
+    _ = try engine.eval("(fbl.draw/triangle! [0 0] [10 0] [5 8] [0 0 255])");
+    _ = try engine.eval("(fbl.draw/triangle-wires! [0 0] [10 0] [5 8] [0 0 255])");
+    _ = try engine.eval("(fbl.draw/polygon! [[0 0] [10 0] [10 10] [0 10]] [50 60 70])");
+    _ = try engine.eval("(fbl.draw/polygon-wires! [[0 0] [10 0] [10 10] [0 10]] [50 60 70])");
+    _ = try engine.eval("(fbl.draw/spline! [[0 0] [10 10] [20 0] [30 10]] [255 200 0] {:kind :catmull-rom :thickness 3})");
+    _ = try engine.eval("(fbl.draw/spline! [[0 0] [10 10] [20 0]] [255 200 0] {:kind :bezier-quadratic})");
+    _ = try engine.eval("(fbl.draw/texture! 2 [20 30] {:size [64 64] :rotation 15 :origin [32 32] :color [255 0 0 200]})");
+    _ = try engine.eval("(fbl.draw/sprite! 2 1 [32 32] [10 20] {:scale 2})");
+    _ = try engine.eval("(fbl.draw/text! \"one two three\" 100 50 16 [255 255 255] {:font 1 :width 40 :align :center :valign :middle})");
+
+    const items = engine.draw.items.items;
+    var saw_spline = false;
+    var saw_texture = false;
+    var sprite_count: usize = 0;
+    var text_x: f32 = 0;
+    var text_count: usize = 0;
+    for (items) |item| switch (item.kind) {
+        .line2d => try std.testing.expectEqual(@as(f32, 3), item.params[0]),
+        .circle => try std.testing.expectEqual(@as(f32, 4), item.params[0]),
+        .ellipse => try std.testing.expectEqual(@as(f32, 5), item.params[0]),
+        .ellipse_wires => {},
+        .triangle => try std.testing.expectEqual(@as(usize, 3), item.points.len),
+        .triangle_wires => {},
+        .polygon => try std.testing.expectEqual(@as(usize, 4), item.points.len),
+        .polygon_wires => {},
+        .spline => {
+            saw_spline = true;
+            try std.testing.expect(item.points.len >= 3);
+        },
+        .texture => {
+            saw_texture = true;
+            if (item.src[0] == 32 and item.src[1] == 0 and item.src[2] == 32) {
+                sprite_count += 1;
+                try std.testing.expectEqual(@as(f32, 64), item.params[0]);
+                try std.testing.expectEqual(@as(u32, 2), item.handle);
+            } else {
+                try std.testing.expectEqual(@as(f32, 64), item.params[0]);
+                try std.testing.expectEqual(@as(u32, 2), item.handle);
+                try std.testing.expectEqual(@as(u8, 200), item.color[3]);
+            }
+        },
+        .text_ex => {
+            text_count += 1;
+            try std.testing.expectEqual(@as(u32, 1), item.handle);
+            try std.testing.expectEqual(@as(f32, 1), item.params[1]);
+            text_x = item.pos[0];
+        },
+        else => {},
+    };
+    try std.testing.expect(saw_spline);
+    try std.testing.expect(saw_texture);
+    try std.testing.expectEqual(@as(usize, 1), sprite_count);
+    // "one two three" wrapped at 40px with 8px chars yields three centered lines.
+    try std.testing.expectEqual(@as(usize, 3), text_count);
+    try std.testing.expectApproxEqAbs(@as(f32, 100 - 20), text_x, 0.001);
+
+    const size = try engine.eval("(fbl.draw/text-size \"one two three\" 16 {:font 1 :width 40 :line-height 2})");
+    const kw = j.janet_ckeywordv;
+    try std.testing.expectEqual(@as(c_int, 3), j.janet_unwrap_integer(j.janet_get(size, kw("lines"))));
+    try std.testing.expectApproxEqAbs(@as(f64, 40), j.janet_unwrap_number(j.janet_get(size, kw("width"))), 0.001);
+    try std.testing.expectApproxEqAbs(@as(f64, 50), j.janet_unwrap_number(j.janet_get(size, kw("height"))), 0.001);
 }

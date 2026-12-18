@@ -62,10 +62,22 @@ Update a light's props (same keys as light-add!; light-set! per frame drives mov
 Build a textured mesh from a black and white image with cell size [w h d]. Returns {:mesh handle :width w :height h :cells bytes}. Cells are row-major bytes, 1 for walls and 0 for passages."
   nil)
 
+(def load-font!
+  "(fbl.render/load-font! path size)
+
+Load a TTF font at a base pixel size and return a font handle. Use the handle with fbl.draw/text! and fbl.draw/text-size. Release it with fbl.render/unload-font!."
+  nil)
+
 (def load-gltf
   "(fbl.render/load-gltf path)
 
 Load a glTF/GLB asset and return an opaque mesh handle. Node data (names, transforms, glTF extras) is available through fbl.render/gltf-nodes. GPU resources release when the last entity using the mesh is destroyed."
+  nil)
+
+(def load-texture!
+  "(fbl.render/load-texture! path)
+
+Load an image file as a texture and return a texture handle. Use it with fbl.draw/texture! and fbl.draw/sprite!. Release it with fbl.render/unload-texture!."
   nil)
 
 (def mesh-bounds
@@ -108,5 +120,23 @@ Snapshot of the render rig as the host feeds it: window size, internal render re
   "(fbl.render/stats)
 
 Snapshot of the last rendered frame: {:fps n :draw-calls n :triangles n :meshes n}."
+  nil)
+
+(def texture-size
+  "(fbl.render/texture-size handle)
+
+Return a texture handle's pixel size as [w h]."
+  nil)
+
+(def unload-font!
+  "(fbl.render/unload-font! handle)
+
+Release a font handle."
+  nil)
+
+(def unload-texture!
+  "(fbl.render/unload-texture! handle)
+
+Release a texture handle."
   nil)
 
