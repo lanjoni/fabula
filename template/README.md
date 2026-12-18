@@ -14,6 +14,12 @@ The game reloads scripts on save. Connect a Janet REPL client to
 
 ## Web
 
+Run these commands with Zig 0.16 on your `PATH`. `zig build
+install-tools` downloads the pinned Zig and Emscripten for the wasm
+builder into `~/.cache/fabula/tools`. Your `PATH` Zig still runs the
+build, and `zig build wasm` uses the cached compiler and emsdk to build
+the bundle.
+
 ```sh
 zig build install-tools
 zig build wasm
