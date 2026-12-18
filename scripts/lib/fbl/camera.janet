@@ -50,3 +50,9 @@ The point the active camera looks at."
 Update the current mode's knobs (same keys as set-mode!)."
   nil)
 
+(def world-to-screen
+  "(fbl.camera/world-to-screen pos) -> {:pos [x y] :visible bool} or nil
+
+Project a world point to viewport pixels. Returns nil when the point is behind the camera. :visible is true while the projected point is inside the viewport."
+  nil)
+

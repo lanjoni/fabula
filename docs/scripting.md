@@ -65,6 +65,8 @@ the player or enemies.
 
 Query actions only. Key/gamepad mappings are data in one place. If you
 find raw key codes in gameplay code, move them to the input config.
+Menus read typed text with `fbl.input/chars` and bind edit keys such as
+Backspace and Enter as actions.
 
 ## Live tuning (netrepl)
 
@@ -132,6 +134,10 @@ relative path:
   `load-gltf` loads textures from the model's material; keep files the
   model points to next to it in `assets/`.
 - `fbl.render/load-cubicmap!` takes a map image and an atlas image.
+- `fbl.render/load-font!` reads a TTF font for UI text. Use the handle with
+  `fbl.draw/text!` or `fbl.draw/text-size`, and unload it in `:destroy`.
+- `fbl.render/load-texture!` reads an image for `fbl.draw/texture!` and
+  `fbl.draw/sprite!` sprite sheets.
 - `fbl.audio/load-sound!` and `fbl.audio/load-music!` read audio files
   with the same relative paths. Browser audio starts after the first
   click, tap, or key press; the web shell unlocks it automatically.

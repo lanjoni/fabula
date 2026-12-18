@@ -8,6 +8,12 @@
 Queue a solid capsule."
   nil)
 
+(def circle!
+  "(fbl.draw/circle! center radius color)
+
+Queue a filled 2D circle in viewport pixels."
+  nil)
+
 (def circle-wires!
   "(fbl.draw/circle-wires! center radius color)
 
@@ -32,6 +38,18 @@ Queue a wire cube. Same argument shapes as fbl.draw/cube!."
 Queue a solid cylinder."
   nil)
 
+(def ellipse!
+  "(fbl.draw/ellipse! center radii color)
+
+Queue a filled 2D ellipse. center is [x y] and radii is [rx ry] in viewport pixels."
+  nil)
+
+(def ellipse-wires!
+  "(fbl.draw/ellipse-wires! center radii color)
+
+Queue a 2D ellipse outline."
+  nil)
+
 (def grid!
   "(fbl.draw/grid! rows spacing)
 
@@ -44,10 +62,28 @@ Queue the debug grid rows x rows."
 Queue a 3D line segment from to."
   nil)
 
+(def line-2d!
+  "(fbl.draw/line-2d! from to color thickness?)
+
+Queue a 2D line segment in viewport pixels. Optional thickness defaults to 1."
+  nil)
+
 (def plane!
   "(fbl.draw/plane! pos [hx hz] color)
 
 Queue a solid ground plane."
+  nil)
+
+(def polygon!
+  "(fbl.draw/polygon! points color)
+
+Queue a filled convex 2D polygon. points is a sequence of at least three [x y] points."
+  nil)
+
+(def polygon-wires!
+  "(fbl.draw/polygon-wires! points color)
+
+Queue a closed 2D polygon outline."
   nil)
 
 (def rectangle!
@@ -74,9 +110,45 @@ Queue a solid sphere. With an entity id, pos is a world-axis offset from the ent
 Queue a wire sphere."
   nil)
 
-(def text!
-  "(fbl.draw/text! string x y size color)
+(def spline!
+  "(fbl.draw/spline! points color opts?)
 
-Queue 2D text at x y (screen pixels), font size in points."
+Queue a 2D spline through points. opts supports :kind (:catmull-rom default, :linear, :basis, :bezier-quadratic, :bezier-cubic) and :thickness (default 2). Catmull-rom and basis need four points; quadratic needs three; cubic needs four."
+  nil)
+
+(def sprite!
+  "(fbl.draw/sprite! handle frame cell pos opts?)
+
+Queue one frame of a sprite sheet laid out left-to-right, top-to-bottom. cell is [w h] frame pixels. opts supports :scale (default 1), :color tint, :rotation degrees, and :origin [ox oy] rotation offset."
+  nil)
+
+(def text!
+  "(fbl.draw/text! string x y size color opts?) / (fbl.draw/text! string x y size color)
+
+Queue 2D text at x y (viewport pixels), font size in pixels. The optional opts map supports :font (a handle from fbl.render/load-font!, default built-in), :align (:left :center :right), :valign (:top :middle :bottom), :width (wrap width in pixels), :line-height (multiplier, default 1.2), and :spacing (letter spacing, default 1). With :width, words wrap to the width; long words split by character."
+  nil)
+
+(def text-size
+  "(fbl.draw/text-size string size opts?) -> {:width n :height n :lines n}
+
+Measure text using the same size and opts as fbl.draw/text! (without align/valign). Returns the wrapped block width and height in pixels and the line count."
+  nil)
+
+(def texture!
+  "(fbl.draw/texture! handle pos opts?)
+
+Queue a textured quad. pos is [x y] top-left in viewport pixels. opts supports :size [w h] (default texture size), :src [x y w h] source rectangle, :color tint, :rotation degrees, and :origin [ox oy] rotation offset from the top-left."
+  nil)
+
+(def triangle!
+  "(fbl.draw/triangle! a b c color)
+
+Queue a filled 2D triangle from three [x y] points."
+  nil)
+
+(def triangle-wires!
+  "(fbl.draw/triangle-wires! a b c color)
+
+Queue a 2D triangle outline."
   nil)
 

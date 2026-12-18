@@ -17,6 +17,8 @@ const render_assets = eng.render_assets;
 const render_batch = eng.render_batch;
 const audio_host_mod = @import("audio_host.zig");
 const AudioHost = audio_host_mod.AudioHost;
+const ui_host_mod = @import("ui_host.zig");
+const UiHost = ui_host_mod.UiHost;
 
 extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
 // Web main loop: frames run from rAF callbacks, so the
@@ -192,6 +194,10 @@ fn toV3(v: eng.camera.Vec3) rl.Vector3 {
 
 fn toColor(c: [4]u8) rl.Color {
     return .{ .r = c[0], .g = c[1], .b = c[2], .a = c[3] };
+}
+
+fn toV2(p: [2]f32) rl.Vector2 {
+    return .{ .x = p[0], .y = p[1] };
 }
 
 // The hookup's caster as a renderer caster: directional rig frames the
@@ -721,6 +727,7 @@ pub const Harness = struct {
     e: eng.Engine,
     store: *GltfStore,
     audio_host: *AudioHost,
+    ui_host: *UiHost,
     lit: rl.Shader,
     sctl: *SettingsHost,
     did_frame: bool = false,
@@ -769,7 +776,7 @@ fn setPointerCapture(enabled: bool) void {
 fn webFrame(timestamp_ms: f64, h: *Harness) callconv(.c) bool {
     frameOnce(h, timestamp_ms / 1000.0);
     if (!h.e.shouldQuit()) return true;
-    shutdown(h.e, h.store, h.lit, h, h.sctl, h.audio_host);
+    shutdown(h.e, h.store, h.lit, h, h.sctl, h.audio_host, h.ui_host);
     return false;
 }
 
@@ -812,6 +819,16 @@ fn frameOnce(h: *Harness, web_now: f64) void {
     const mouse = rl.GetMousePosition();
     const mouse_pos: [2]f32 = .{ mouse.x, mouse.y };
     const elapsed: ?f64 = if (is_web) h.sctl.webFrameDelta(web_now) else rl.GetFrameTime();
+    var char_buf: [64]u32 = undefined;
+    var char_count: usize = 0;
+    if (elapsed != null) {
+        while (char_count < char_buf.len) {
+            const cp = rl.GetCharPressed();
+            if (cp == 0) break;
+            char_buf[char_count] = @intCast(cp);
+            char_count += 1;
+        }
+    }
     const mouse_delta = rl.GetMouseDelta();
     var pointer_delta: [2]f32 = .{ mouse_delta.x, mouse_delta.y };
     const pointer_captured = if (is_web) blk: {
@@ -827,6 +844,7 @@ fn frameOnce(h: *Harness, web_now: f64) void {
         .pointer_pos = if (!pointer_captured and rl.IsCursorOnScreen()) mouse_pos else null,
         .pointer_delta = pointer_delta,
         .pointer_captured = pointer_captured,
+        .chars = char_buf[0..char_count],
     });
 
     const frame_delta = elapsed orelse return;
@@ -1050,7 +1068,7 @@ fn frameOnce(h: *Harness, web_now: f64) void {
             .plane => rl.DrawPlane(toV3(item.pos), .{ .x = item.params[0] * 2, .y = item.params[1] * 2 }, col),
             .grid => rl.DrawGrid(item.pixels[0], item.params[0]),
             .line => rl.DrawLine3D(toV3(item.pos), toV3(item.params), col),
-            .text, .circle_wires, .rectangle, .rectangle_wires => {}, // 2D overlay pass below
+            .text, .text_ex, .texture, .circle_wires, .circle, .ellipse, .ellipse_wires, .line2d, .triangle, .triangle_wires, .polygon, .polygon_wires, .spline, .rectangle, .rectangle_wires => {}, // 2D overlay pass below
         }
     }
     rl.EndMode3D();
@@ -1098,12 +1116,80 @@ fn frameOnce(h: *Harness, web_now: f64) void {
 
     // 2D overlay pass.
     for (e.draw.items.items) |item| {
+        const col = toColor(item.color);
         switch (item.kind) {
-            .text => rl.DrawText(item.text.ptr, item.pixels[0], item.pixels[1], item.pixels[2], toColor(item.color)),
-            .circle_wires => rl.DrawCircleLinesV(.{ .x = item.pos[0], .y = item.pos[1] }, item.params[0], toColor(item.color)),
+            .text => rl.DrawText(item.text.ptr, item.pixels[0], item.pixels[1], item.pixels[2], col),
+            .text_ex => {
+                const font = if (item.handle == 0)
+                    rl.GetFontDefault()
+                else
+                    h.ui_host.fonts.get(item.handle) orelse continue;
+                rl.DrawTextEx(font, item.text.ptr, .{ .x = item.pos[0], .y = item.pos[1] }, item.params[0], item.params[1], col);
+            },
+            .texture => {
+                const texture = h.ui_host.textures.get(item.handle) orelse continue;
+                const src: rl.Rectangle = if (item.src[2] > 0)
+                    .{ .x = item.src[0], .y = item.src[1], .width = item.src[2], .height = item.src[3] }
+                else
+                    .{ .x = 0, .y = 0, .width = @floatFromInt(texture.width), .height = @floatFromInt(texture.height) };
+                // raylib treats dest.x/y as the pivot and subtracts origin
+                // for the top-left; shift so our pos stays the top-left and
+                // rotation turns around pos + origin.
+                rl.DrawTexturePro(
+                    texture,
+                    src,
+                    .{
+                        .x = item.pos[0] + item.origin[0],
+                        .y = item.pos[1] + item.origin[1],
+                        .width = item.params[0],
+                        .height = item.params[1],
+                    },
+                    .{ .x = item.origin[0], .y = item.origin[1] },
+                    item.params[2],
+                    col,
+                );
+            },
+            .circle => rl.DrawCircleV(toV2(.{ item.pos[0], item.pos[1] }), item.params[0], col),
+            .circle_wires => rl.DrawCircleLinesV(.{ .x = item.pos[0], .y = item.pos[1] }, item.params[0], col),
+            .ellipse => rl.DrawEllipseV(toV2(.{ item.pos[0], item.pos[1] }), item.params[0], item.params[1], col),
+            .ellipse_wires => rl.DrawEllipseLinesV(toV2(.{ item.pos[0], item.pos[1] }), item.params[0], item.params[1], col),
+            .line2d => {
+                if (item.points.len >= 2) rl.DrawLineEx(toV2(item.points[0]), toV2(item.points[1]), item.params[0], col);
+            },
+            .triangle, .triangle_wires => {
+                if (item.points.len < 3) continue;
+                if (item.kind == .triangle) {
+                    rl.DrawTriangle(toV2(item.points[0]), toV2(item.points[1]), toV2(item.points[2]), col);
+                } else {
+                    rl.DrawTriangleLines(toV2(item.points[0]), toV2(item.points[1]), toV2(item.points[2]), col);
+                }
+            },
+            .polygon => {
+                if (item.points.len < 3) continue;
+                const pts: [*c]const rl.Vector2 = @ptrCast(item.points.ptr);
+                rl.DrawTriangleFan(pts, @intCast(item.points.len), col);
+            },
+            .polygon_wires => {
+                if (item.points.len < 3) continue;
+                for (item.points, 0..) |point, i| {
+                    const next = item.points[(i + 1) % item.points.len];
+                    rl.DrawLineV(toV2(point), toV2(next), col);
+                }
+            },
+            .spline => {
+                const pts: [*c]const rl.Vector2 = @ptrCast(item.points.ptr);
+                const count: c_int = @intCast(item.points.len);
+                switch (item.pixels[0]) {
+                    0 => rl.DrawSplineLinear(pts, count, item.params[0], col),
+                    1 => rl.DrawSplineBasis(pts, count, item.params[0], col),
+                    2 => rl.DrawSplineCatmullRom(pts, count, item.params[0], col),
+                    3 => rl.DrawSplineBezierQuadratic(pts, count, item.params[0], col),
+                    else => rl.DrawSplineBezierCubic(pts, count, item.params[0], col),
+                }
+            },
             .rectangle, .rectangle_wires => {
                 const rect: rl.Rectangle = .{ .x = item.pos[0], .y = item.pos[1], .width = item.params[0], .height = item.params[1] };
-                if (item.kind == .rectangle) rl.DrawRectangleRec(rect, toColor(item.color)) else rl.DrawRectangleLinesEx(rect, 1, toColor(item.color));
+                if (item.kind == .rectangle) rl.DrawRectangleRec(rect, col) else rl.DrawRectangleLinesEx(rect, 1, col);
             },
             else => {},
         }
@@ -1160,7 +1246,8 @@ pub fn run(opts: Opts) !void {
     var owned_harness: ?*Harness = null;
     var owned_sctl: ?*SettingsHost = null;
     var owned_audio: ?*AudioHost = null;
-    defer shutdown(e, owned_store, owned_shader, owned_harness, owned_sctl, owned_audio);
+    var owned_ui: ?*UiHost = null;
+    defer shutdown(e, owned_store, owned_shader, owned_harness, owned_sctl, owned_audio, owned_ui);
     if (!rl.IsWindowReady()) return error.WindowInitFailed;
     rl.InitAudioDevice();
     if (!rl.IsAudioDeviceReady()) eng.fbl.logLine("fabula: audio device unavailable\n");
@@ -1202,6 +1289,10 @@ pub fn run(opts: Opts) !void {
     audio_host.* = AudioHost.init();
     owned_audio = audio_host;
     e.audio.setHooks(audio_host.hooks());
+    const ui_host = try fblAlloc().create(UiHost);
+    ui_host.* = UiHost.init();
+    owned_ui = ui_host;
+    e.ui.setHooks(ui_host.hooks());
     e.assets.setLoader(.{
         .ctx = @ptrCast(store),
         .load = GltfStore.load,
@@ -1228,6 +1319,7 @@ pub fn run(opts: Opts) !void {
         .e = e,
         .store = store,
         .audio_host = audio_host,
+        .ui_host = ui_host,
         .lit = lit,
         .sctl = sctl,
         .shadow_on = !opts.unlit and render_shadow.knobEnabled(),
@@ -1254,8 +1346,12 @@ pub fn run(opts: Opts) !void {
     }
 }
 
-fn shutdown(e: eng.Engine, store: ?*GltfStore, shader: ?rl.Shader, harness: ?*Harness, sctl: ?*SettingsHost, audio_host: ?*AudioHost) void {
+fn shutdown(e: eng.Engine, store: ?*GltfStore, shader: ?rl.Shader, harness: ?*Harness, sctl: ?*SettingsHost, audio_host: ?*AudioHost, ui_host: ?*UiHost) void {
     e.shutdown();
+    if (ui_host) |u| {
+        u.deinit();
+        fblAlloc().destroy(u);
+    }
     if (audio_host) |a| {
         a.deinit();
         fblAlloc().destroy(a);

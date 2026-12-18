@@ -405,9 +405,14 @@ After each step implemented add a example related to the new features added.
       `src/audio_api.zig` + `src/audio_host.zig`, startup graph
       default defs validated at boot, `scripts/web-audio.js` gesture
       unlock, `examples/audio-demo`; details in docs/journal.md)
-- [ ] UI, text, and 2D: font loading (TTF), text measurement/wrap/align,
+- [x] UI, text, and 2D: font loading (TTF), text measurement/wrap/align,
       sprite and texture drawing, world-to-screen projection, filled 2D
-      primitives and splines, char input for menus.
+      primitives and splines, char input for menus. (2026-12-18;
+      `src/ui.zig` + `src/ui_api.zig` + `src/ui_host.zig`: fbl.render
+      load-font!/unload-font!/load-texture!/unload-texture!/texture-size,
+      fbl.draw text! opts/text-size, texture!/sprite!, filled 2D shapes
+      and splines, fbl.camera/world-to-screen, fbl.input/chars;
+      `examples/ui-demo`; details in docs/journal.md)
 - [ ] Save data and persistence: storage abstraction for native files
       and browser storage (localStorage/IndexedDB).
 - [ ] Materials and visual effects: per-entity tint or material

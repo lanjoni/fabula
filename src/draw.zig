@@ -23,6 +23,17 @@ pub const Kind = enum {
     circle_wires,
     rectangle,
     rectangle_wires,
+    line2d,
+    circle,
+    ellipse,
+    ellipse_wires,
+    triangle,
+    triangle_wires,
+    polygon,
+    polygon_wires,
+    spline,
+    texture,
+    text_ex,
 };
 
 pub const Item = struct {
@@ -39,11 +50,19 @@ pub const Item = struct {
     // Optional rotation for cube/cube-wires (quaternion [x y z w]);
     // identity draws axis-aligned.
     rot: [4]f32 = .{ 0, 0, 0, 1 },
-    // Text bytes with a trailing NUL for raylib's DrawText. .text
-    // items own their bytes (allocated with the queue's allocator and
-    // freed by clear()); producers pass copies, never GC-managed Janet
-    // bytes.
+    // Text bytes with a trailing NUL for raylib's DrawText/DrawTextEx.
+    // .text and .text_ex items own their bytes (allocated with the
+    // queue's allocator and freed by clear()); producers pass copies,
+    // never GC-managed Janet bytes.
     text: [:0]const u8 = "",
+    // Font or texture handle. 0 is the default font for .text_ex.
+    handle: u32 = 0,
+    // Texture source rect [x y w h]; w <= 0 means full texture.
+    src: [4]f32 = .{ 0, 0, 0, 0 },
+    // Texture rotation origin offset from the destination top-left.
+    origin: [2]f32 = .{ 0, 0 },
+    // Owned 2D point list for line2d/triangle/polygon/spline items.
+    points: []const [2]f32 = &.{},
 };
 
 pub const Queue = struct {
@@ -65,10 +84,14 @@ pub const Queue = struct {
     }
 
     // Host harness flush: read items then drop everything (frees owned
-    // text copies too).
+    // text and point copies too).
     pub fn clear(self: *Queue) void {
         for (self.items.items) |item| {
-            if (item.kind == .text) self.allocator.free(item.text);
+            switch (item.kind) {
+                .text, .text_ex => self.allocator.free(item.text),
+                .line2d, .triangle, .triangle_wires, .polygon, .polygon_wires, .spline => self.allocator.free(item.points),
+                else => {},
+            }
         }
         self.items.clearRetainingCapacity();
     }
@@ -90,6 +113,17 @@ test "push and clear items; text copies are owned" {
     try std.testing.expectEqualStrings("hello", q.items.items[1].text);
     try std.testing.expectEqual(@as(u8, 0), q.items.items[1].text[q.items.items[1].text.len]);
 
+    q.clear();
+    try std.testing.expectEqual(@as(usize, 0), q.len());
+}
+
+test "clear frees owned point lists and extended text" {
+    var q = Queue.init(std.testing.allocator);
+    defer q.deinit();
+    const pts = try std.testing.allocator.dupe([2]f32, &.{ .{ 0, 0 }, .{ 2, 0 }, .{ 2, 2 } });
+    try q.push(.{ .kind = .polygon, .points = pts });
+    try q.push(.{ .kind = .text_ex, .text = try std.testing.allocator.dupeSentinel(u8, "hi", 0) });
+    try q.push(.{ .kind = .texture });
     q.clear();
     try std.testing.expectEqual(@as(usize, 0), q.len());
 }

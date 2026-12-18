@@ -24,6 +24,8 @@ pub const phys_api = @import("phys_api.zig");
 pub const nav_api = @import("nav_api.zig");
 pub const draw = @import("draw.zig");
 pub const draw_api = @import("draw_api.zig");
+pub const ui = @import("ui.zig");
+pub const ui_api = @import("ui_api.zig");
 pub const game_api = @import("game_api.zig");
 pub const camera_api = @import("camera_api.zig");
 pub const light_api = @import("light_api.zig");
@@ -97,6 +99,7 @@ pub const Engine = struct {
     scene: *scene_api.State,
     audio: *audio.State,
     draw: *draw.Queue,
+    ui: *ui.State,
     game: *game_api.State,
     cam: *camera_api.State,
     ent: *ent_api.State,
@@ -162,6 +165,13 @@ pub const Engine = struct {
             dq.deinit();
             fbl.allocator.destroy(dq);
         }
+        const uis = try fbl.allocator.create(ui.State);
+        uis.* = ui.State.init(fbl.allocator);
+        errdefer {
+            ui_api.clearRegistered(uis);
+            uis.deinit();
+            fbl.allocator.destroy(uis);
+        }
         const gm = try fbl.allocator.create(game_api.State);
         gm.* = game_api.State.init(fbl.allocator);
         errdefer {
@@ -198,7 +208,7 @@ pub const Engine = struct {
         try render_settings_api.register(env, rst);
         try scene_api.register(env, sc);
         try audio_api.register(env, au);
-        try draw_api.register(env, dq);
+        try draw_api.register(env, dq, uis);
         try game_api.register(env, gm);
         try ent_api.register(env, en);
         try camera_api.register(env, cm);
@@ -245,6 +255,7 @@ pub const Engine = struct {
             try nav_api.register(env, nv);
         }
         try render_assets_api.register(env, ra);
+        try ui_api.register(env, uis);
         var out_reload: ?*reload.State = null;
         errdefer if (out_reload) |rld| {
             reload.clearRegistered(rld);
@@ -283,7 +294,7 @@ pub const Engine = struct {
                 }
             }
         }
-        const out = Engine{ .env = env, .input = st, .render = rs, .settings = rst, .scene = sc, .audio = au, .draw = dq, .game = gm, .cam = cm, .ent = en, .assets = ra, .lights = lg, .phys = out_phys, .nav = out_nav, .repl = out_repl, .reload = out_reload };
+        const out = Engine{ .env = env, .input = st, .render = rs, .settings = rst, .scene = sc, .audio = au, .draw = dq, .ui = uis, .game = gm, .cam = cm, .ent = en, .assets = ra, .lights = lg, .phys = out_phys, .nav = out_nav, .repl = out_repl, .reload = out_reload };
         return out;
     }
 
@@ -304,6 +315,9 @@ pub const Engine = struct {
         draw_api.clearRegistered(self.draw);
         self.draw.deinit();
         fbl.allocator.destroy(self.draw);
+        ui_api.clearRegistered(self.ui);
+        self.ui.deinit();
+        fbl.allocator.destroy(self.ui);
         game_api.clearRegistered(self.game);
         self.game.deinit();
         fbl.allocator.destroy(self.game);
@@ -958,4 +972,70 @@ test "the reload failure message is sticky and heals" {
     _ = try engine.eval("(spit \"assets/test/reload/scripts/main.janet\" orig-main)");
     try engine.runFrame(1.0 / 60.0);
     try std.testing.expect(rld.failMsg() == null);
+}
+
+test "ui-demo script uses fonts, layout, sprites, 2D shapes, world-to-screen, and char input" {
+    var stub = ui.TestHooks{};
+    const engine = try Engine.boot(.{});
+    defer engine.shutdown();
+    engine.ui.setHooks(stub.hooks());
+    const st = engine.assets;
+    const G = struct {
+        fn gen(_: *anyopaque, _: u32, _: render_assets.GenSpec) bool {
+            return true;
+        }
+    };
+    st.setGenHooks(.{ .ctx = @ptrCast(st), .gen = G.gen });
+
+    _ = try engine.evalFile("examples/ui-demo/scripts/main.janet");
+    try engine.runFrame(1.0 / 60.0);
+    engine.cam.tick(0.016);
+    engine.input.poll(.{ .keys = &.{}, .chars = &.{ 'H', 'i' } });
+    try engine.runFrame(1.0 / 60.0);
+
+    var saw_texture = false;
+    var saw_spline = false;
+    var saw_polygon = false;
+    var saw_circle = false;
+    var saw_marker_text = false;
+    var saw_typed = false;
+    for (engine.draw.items.items) |item| {
+        switch (item.kind) {
+            .texture => saw_texture = true,
+            .spline => saw_spline = true,
+            .polygon => saw_polygon = true,
+            .circle => saw_circle = true,
+            .text_ex => {
+                if (std.mem.eql(u8, item.text, "crate")) saw_marker_text = true;
+                if (std.mem.indexOf(u8, item.text, "Name: Hi_") != null) saw_typed = true;
+            },
+            else => {},
+        }
+    }
+    try std.testing.expect(saw_texture);
+    try std.testing.expect(saw_spline);
+    try std.testing.expect(saw_polygon);
+    try std.testing.expect(saw_circle);
+    try std.testing.expect(saw_marker_text);
+    try std.testing.expect(saw_typed);
+    try std.testing.expectEqual(@as(usize, 1), engine.ui.fonts.count());
+    try std.testing.expectEqual(@as(usize, 1), engine.ui.textures.count());
+
+    // Backspace action and Enter submit update the displayed text.
+    engine.input.poll(.{ .keys = &.{259} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    var saw_after_backspace = false;
+    for (engine.draw.items.items) |item| {
+        if (item.kind == .text_ex and std.mem.indexOf(u8, item.text, "Name: H_") != null)
+            saw_after_backspace = true;
+    }
+    try std.testing.expect(saw_after_backspace);
+
+    _ = try engine.eval("(fbl.scene/pop!)");
+    try engine.runFrame(1.0 / 60.0);
+    try std.testing.expectEqual(@as(usize, 0), engine.ui.fonts.count());
+    try std.testing.expectEqual(@as(usize, 0), engine.ui.textures.count());
+    try std.testing.expectEqual(@as(usize, 0), engine.ent.store.entries.items.len);
 }

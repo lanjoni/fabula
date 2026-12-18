@@ -344,6 +344,27 @@ pub fn build(b: *std.Build) void {
     const run_audio_demo_step = b.step("run-audio-demo", "Run the native audio demo");
     run_audio_demo_step.dependOn(&audio_demo_run.step);
 
+    // UI demo: TTF font loading, wrapped/aligned text, sprites and
+    // textures, 2D primitives and splines, world-to-screen markers, and
+    // char input over the shared harness.
+    const ui_demo_mod = b.createModule(.{
+        .root_source_file = b.path("examples/ui-demo/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "host", .module = host_mod },
+        },
+    });
+    const ui_demo_exe = b.addExecutable(.{
+        .name = "fabula-ui-demo",
+        .root_module = ui_demo_mod,
+    });
+    b.installArtifact(ui_demo_exe);
+
+    const ui_demo_run = b.addRunArtifact(ui_demo_exe);
+    const run_ui_demo_step = b.step("run-ui-demo", "Run the native UI demo");
+    run_ui_demo_step.dependOn(&ui_demo_run.step);
+
     // Dark room of boxes under a sweeping spot, pure Janet over
     // the harness — the Zig side is one host.run call.
     const shadow_boxes_mod = b.createModule(.{

@@ -44,6 +44,7 @@ pub fn register(env: [*c]j.JanetTable, s: *input.State) fbl.Error!void {
     j.janet_def(mod, "axis", j.janet_wrap_cfunction(jz.cfun("axis", axis)), "(fbl.input/axis action)\n\nReturn the strongest signed gamepad axis value bound to an action, from -1 to 1.");
     j.janet_def(mod, "pointer-captured?", j.janet_wrap_cfunction(jz.cfun("pointer-captured?", pointerCaptured)), "(fbl.input/pointer-captured?)\n\nReturn true while the window has captured the pointer.");
     j.janet_def(mod, "set-pointer-capture!", j.janet_wrap_cfunction(jz.cfun("set-pointer-capture!", setPointerCapture)), "(fbl.input/set-pointer-capture! enabled?)\n\nRequest or release relative pointer capture. In the browser, click the canvas to capture the pointer.");
+    j.janet_def(mod, "chars", j.janet_wrap_cfunction(jz.cfun("chars", chars)), "(fbl.input/chars) -> string\n\nUTF-8 text entered this frame for menus and text fields. Empty when nothing was typed. Flags clear at the end of the frame like just-pressed.");
     // Re-merge so the merged prefix bindings see the cfuns just bound.
     try fbl.merge(env, "input");
 }
@@ -168,6 +169,39 @@ fn pointerCaptured() bool {
     return registered.?.pointer_captured;
 }
 
+fn chars() j.Janet {
+    const st = registered.?;
+    var buf: [64 * 4]u8 = undefined;
+    var n: usize = 0;
+    for (st.chars()) |cp| {
+        n += encodeUtf8(cp, buf[n..]);
+    }
+    return j.janet_wrap_string(j.janet_string(&buf, @intCast(n)));
+}
+
+fn encodeUtf8(cp: u32, out: []u8) usize {
+    if (cp < 0x80) {
+        out[0] = @intCast(cp);
+        return 1;
+    }
+    if (cp < 0x800) {
+        out[0] = @intCast(0xC0 | (cp >> 6));
+        out[1] = @intCast(0x80 | (cp & 0x3F));
+        return 2;
+    }
+    if (cp < 0x10000) {
+        out[0] = @intCast(0xE0 | (cp >> 12));
+        out[1] = @intCast(0x80 | ((cp >> 6) & 0x3F));
+        out[2] = @intCast(0x80 | (cp & 0x3F));
+        return 3;
+    }
+    out[0] = @intCast(0xF0 | (cp >> 18));
+    out[1] = @intCast(0x80 | ((cp >> 12) & 0x3F));
+    out[2] = @intCast(0x80 | ((cp >> 6) & 0x3F));
+    out[3] = @intCast(0x80 | (cp & 0x3F));
+    return 4;
+}
+
 fn setPointerCapture(enabled: bool) void {
     registered.?.capture_requested = enabled;
 }
@@ -205,4 +239,18 @@ test "relative pointer capture and signed axes reach Janet" {
     ));
     engine.input.poll(.{ .keys = &.{} });
     try std.testing.expect(try engine.evalBoolean("(= 0 (fbl.input/axis :strafe))"));
+}
+
+test "chars cfun returns typed UTF-8 text and clears at end of frame" {
+    const engine = try @import("engine.zig").Engine.boot(.{});
+    defer engine.shutdown();
+    engine.input.poll(.{ .keys = &.{} });
+    try std.testing.expect(try engine.evalBoolean("(= \"\" (fbl.input/chars))"));
+    engine.input.poll(.{ .keys = &.{}, .chars = &.{ 72, 105, 0xE9 } });
+    try std.testing.expect(try engine.evalBoolean("(= \"Hi\xC3\xA9\" (fbl.input/chars))"));
+    engine.input.endFrame();
+    try std.testing.expect(try engine.evalBoolean("(= \"\" (fbl.input/chars))"));
+    // Invalid codepoints from a device feed are dropped.
+    engine.input.poll(.{ .keys = &.{}, .chars = &.{ 0, 0xD800, 0x110000, 65 } });
+    try std.testing.expect(try engine.evalBoolean("(= \"A\" (fbl.input/chars))"));
 }

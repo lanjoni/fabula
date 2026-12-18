@@ -25,6 +25,7 @@ pub fn register(env: [*c]j.JanetTable, s: *State) fbl.Error!void {
     j.janet_def(mod, "target", j.janet_wrap_cfunction(&cfunTarget), "(fbl.camera/target) -> [x y z]\n\nThe point the active camera looks at.");
     j.janet_def(mod, "screen-ray", j.janet_wrap_cfunction(&cfunScreenRay), "(fbl.camera/screen-ray) / (fbl.camera/screen-ray x y) -> {:pos [x y z] :dir [x y z]}\n\nRay through a screen pixel (default: the current pointer position): pos = camera position, dir = unprojected direction matching raylib's perspective GetScreenToWorldRay at the harness fovy (deg) and viewport. Plane intersections are script math from here.");
     j.janet_def(mod, "aim-direction", j.janet_wrap_cfunction(&cfunAimDirection), "(fbl.camera/aim-direction entity normal) -> [x y z] or nil\n\nProject the mouse ray onto a plane through the entity's displayed position. Return the unit direction from that position to the intersection.");
+    j.janet_def(mod, "world-to-screen", j.janet_wrap_cfunction(&cfunWorldToScreen), "(fbl.camera/world-to-screen pos) -> {:pos [x y] :visible bool} or nil\n\nProject a world point to viewport pixels. Returns nil when the point is behind the camera. :visible is true while the projected point is inside the viewport.");
     try fbl.merge(env, "camera");
 }
 
@@ -418,6 +419,76 @@ fn cfunAimDirection(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     return tuple3(heading);
 }
 
+pub const Projected = struct {
+    x: f32,
+    y: f32,
+    visible: bool,
+};
+
+// Inverse of screenRayAt: same camera basis and perspective projection,
+// so a point on a screen pixel's ray projects back to that pixel.
+pub fn worldToScreenAt(s: *const State, point: [3]f32) ?Projected {
+    const pos = s.pos;
+    const tgt = s.target;
+    var fwd = [3]f32{ tgt[0] - pos[0], tgt[1] - pos[1], tgt[2] - pos[2] };
+    var fl = fwd[0] * fwd[0] + fwd[1] * fwd[1] + fwd[2] * fwd[2];
+    if (fl < 1e-8) {
+        fwd = .{ 0, 0, -1 };
+    } else {
+        fl = @sqrt(fl);
+        fwd = .{ fwd[0] / fl, fwd[1] / fl, fwd[2] / fl };
+    }
+    var right = [3]f32{
+        fwd[1] * s.up[2] - fwd[2] * s.up[1],
+        fwd[2] * s.up[0] - fwd[0] * s.up[2],
+        fwd[0] * s.up[1] - fwd[1] * s.up[0],
+    };
+    var rl = right[0] * right[0] + right[1] * right[1] + right[2] * right[2];
+    if (rl < 1e-6) {
+        right = .{ 1, 0, 0 };
+        rl = 1;
+    }
+    rl = @sqrt(rl);
+    right = .{ right[0] / rl, right[1] / rl, right[2] / rl };
+    const up = [3]f32{
+        right[1] * fwd[2] - right[2] * fwd[1],
+        right[2] * fwd[0] - right[0] * fwd[2],
+        right[0] * fwd[1] - right[1] * fwd[0],
+    };
+    const rel = [3]f32{ point[0] - pos[0], point[1] - pos[1], point[2] - pos[2] };
+    const depth = rel[0] * fwd[0] + rel[1] * fwd[1] + rel[2] * fwd[2];
+    if (depth <= 1e-4) return null;
+    const w = @max(s.viewport[0], 1);
+    const h = @max(s.viewport[1], 1);
+    const t = @tan(s.fovy_degrees * std.math.pi / 180.0 / 2.0);
+    const aspect = w / h;
+    const ndc_x = (rel[0] * right[0] + rel[1] * right[1] + rel[2] * right[2]) / (depth * t * aspect);
+    const ndc_y = (rel[0] * up[0] + rel[1] * up[1] + rel[2] * up[2]) / (depth * t);
+    const px = (ndc_x + 1.0) * 0.5 * w;
+    const py = (1.0 - ndc_y) * 0.5 * h;
+    return .{ .x = px, .y = py, .visible = px >= 0 and px <= w and py >= 0 and py <= h };
+}
+
+fn tuple2(v: [2]f32) j.Janet {
+    const tuple = j.janet_tuple_begin(2);
+    tuple[0] = j.janet_wrap_number(v[0]);
+    tuple[1] = j.janet_wrap_number(v[1]);
+    return j.janet_wrap_tuple(j.janet_tuple_end(tuple));
+}
+
+fn cfunWorldToScreen(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 1);
+    const s = state();
+    const point = readVec3(argv[0], "pos", "world-to-screen");
+    const projected = worldToScreenAt(s, point) orelse return j.janet_wrap_nil();
+    const kp = j.janet_ckeywordv("pos");
+    const kv = j.janet_ckeywordv("visible");
+    const out = j.janet_struct_begin(2);
+    j.janet_struct_put(out, kp, tuple2(.{ projected.x, projected.y }));
+    j.janet_struct_put(out, kv, j.janet_wrap_boolean(@intFromBool(projected.visible)));
+    return j.janet_wrap_struct(j.janet_struct_end(out));
+}
+
 test "aim uses the displayed side of a moving entity" {
     const engine = try @import("engine.zig").Engine.boot(.{});
     defer engine.shutdown();
@@ -514,4 +585,33 @@ test "camera cfuns: modes, props, published pose and screen-ray" {
     try testing.expectApproxEqAbs(-@sqrt(@as(f32, 0.5)), rolled_ray[3], 0.0001);
     try testing.expectApproxEqAbs(@as(f32, 0), rolled_ray[4], 0.0001);
     try testing.expectApproxEqAbs(@sqrt(@as(f32, 0.5)), rolled_ray[5], 0.0001);
+}
+
+test "world-to-screen projects points and matches the screen-ray inverse" {
+    const engine = try test_engine.Engine.boot(.{});
+    defer engine.shutdown();
+    const s = engine.cam;
+    _ = try engine.eval("(fbl.camera/set-mode! :first-person {:pos [0 0 0] :yaw 0 :pitch 0 :fov 50})");
+    s.viewport = .{ 960, 600 };
+    s.tick(0);
+    const center = try engine.eval("(fbl.camera/world-to-screen [0 0 10])");
+    const cpos = j.janet_unwrap_tuple(j.janet_get(center, j.janet_ckeywordv("pos")));
+    try testing.expectApproxEqAbs(@as(f64, 480), j.janet_unwrap_number(cpos[0]), 0.001);
+    try testing.expectApproxEqAbs(@as(f64, 300), j.janet_unwrap_number(cpos[1]), 0.001);
+    try testing.expect(try engine.evalBoolean("((fbl.camera/world-to-screen [0 0 10]) :visible)"));
+    try testing.expect(try engine.evalBoolean("(nil? (fbl.camera/world-to-screen [0 0 -5]))"));
+    // Facing +z with up +y, screen-right is -x.
+    const right = try engine.eval("(get-in (fbl.camera/world-to-screen [-1 0 10]) [:pos 0])");
+    try testing.expect(j.janet_unwrap_number(right) > 480);
+    const off = try engine.eval("(fbl.camera/world-to-screen [-100 0 10])");
+    try testing.expect(j.janet_truthy(j.janet_get(off, j.janet_ckeywordv("visible"))) == 0);
+
+    // A point on a corner ray projects back to that corner.
+    const ray = screenRayAt(s, 120, 80);
+    const point = [3]f32{ ray[0] + ray[3] * 8, ray[1] + ray[4] * 8, ray[2] + ray[5] * 8 };
+    const back = worldToScreenAt(s, point).?;
+    try testing.expectApproxEqAbs(@as(f32, 120), back.x, 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 80), back.y, 0.01);
+    try testing.expect(back.visible);
+    try testing.expectError(error.EvalFailed, engine.eval("(fbl.camera/world-to-screen [0 0])"));
 }
