@@ -19,8 +19,8 @@
 (fbl.scene/register!
   {:world {:create (fn []
                      (set cube (fbl.ent/new! :world
-                                             {:mesh (fbl.render/gen-mesh! {:kind :cube :size [1 1 1]}
-                                                                          [0.5 0.7 1.0])
+                                             {:mesh (fbl.render/gen-mesh! {:kind :cube :size [1 1 1]
+                                                                           :texture "assets/cube.png"})
                                               :pos [0 0 0]})))
            :update (fn [frame]
                      (set spin (+ spin (* 0.7 (frame :delta))))

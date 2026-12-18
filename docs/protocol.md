@@ -271,9 +271,12 @@ Returns `[x y z]` on the navmesh or `nil`.
 
 ### `(fbl.render/load-gltf path)` → handle
 
-Load a glTF or GLB asset. The engine frees GPU resources when the last
-entity referencing the mesh is destroyed. Any remaining resources are
-released on shutdown.
+Load a glTF or GLB asset. The path is relative to the game root on
+native and to the virtual file system on web. Textures and other files
+referenced by the model load from the same folder. The engine frees GPU
+resources when the last entity referencing the mesh is destroyed. Any
+remaining resources are released on shutdown. See the
+[scripting guide](scripting.md#assets).
 
 ### `(fbl.render/load-cubicmap! image atlas [w h d])`
 
@@ -330,9 +333,11 @@ Generate a primitive mesh from a spec map.
 
 Resolutions are whole numbers. Plane resolution starts at one. Sphere
 and cylinder resolutions start at three. Tessellation must fit in the
-renderer’s 16-bit vertex index space. The optional `color` is an albedo
-tint with values from 0 to 1 and defaults to white. The returned handle
-works as an entity's `:mesh` and supports lighting and shadows.
+renderer’s 16-bit vertex index space. Optional `:texture` is an image
+path, such as `"assets/cube.png"`, applied to the albedo and freed with
+the mesh. The optional `color` is an albedo tint with values from 0 to
+1 and defaults to white. The returned handle works as an entity's
+`:mesh` and supports lighting and shadows.
 
 ### `(fbl.render/bake! instances)` → mesh handle
 

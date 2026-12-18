@@ -437,6 +437,15 @@ const GltfStore = struct {
         if (!rl.IsModelValid(model_v)) return false;
         var model = model_v;
         model.materials[0].maps[@intCast(rl.MATERIAL_MAP_ALBEDO)].color = tint(spec.color);
+        if (spec.texture) |path| {
+            const texture = rl.LoadTexture(path.ptr);
+            if (!rl.IsTextureValid(texture)) {
+                rl.UnloadTexture(texture);
+                unloadModel(model);
+                return false;
+            }
+            model.materials[0].maps[@intCast(rl.MATERIAL_MAP_ALBEDO)].texture = texture;
+        }
         model.materials[0].shader = self.lit;
         self.models.put(fblAlloc(), handle, LoadedModel.init(model)) catch {
             unloadModel(model);

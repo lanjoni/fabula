@@ -24,6 +24,23 @@ Open `my-game.html` from the local server. Physics and navigation are
 enabled by default. Remove unused features from `--features` in
 `build.zig` to reduce the bundle size.
 
+## Assets
+
+Put game files in `assets/` and load them with a path from the game
+root:
+
+```janet
+(fbl.render/gen-mesh! {:kind :cube :size [1 1 1]
+                       :texture "assets/cube.png"})
+```
+
+Native builds read the folder from disk. `zig build wasm` preloads it
+into the web bundle, so the same path works on both targets. Rebuild
+the bundle after changing an asset. glTF models load the same way with
+`fbl.render/load-gltf`.
+
+The starter cube uses the CC0 texture `assets/cube.png`.
+
 ## Release
 
 Use `-Dnetrepl=false` to disable hot reload and the native REPL.

@@ -98,6 +98,7 @@ and checks from development sessions.
   [raylib asset license](https://github.com/raysan5/raylib/blob/master/examples/models/resources/models/gltf/LICENSE).
 - **Waterfall scene** from the [Crocotile 3D tutorial](https://crocotile3d.com/guide/waterfall/waterfall.html).
   The redistribution terms for the tutorial asset are unconfirmed.
+- **Template cube texture** created for Fabula. CC0 1.0.
 
 ### Libraries
 
