@@ -21,10 +21,10 @@ mkdir -p "$WEBB_TMP"
 R=$WEBB_ROOT/vendor/raylib/src
 
 # Cache-friendly raylib core objects (rmodels: glTF loading + primitive
-# meshes through the harness hooks).
+# meshes through the harness hooks; raudio: miniaudio Web Audio backend).
 webb_raylib_objects() {
     local f
-    for f in rcore rshapes rtextures rtext rmodels; do
+    for f in rcore rshapes rtextures rtext rmodels raudio; do
         if [ ! -f "$WEBB_TMP/$f.o" ] || [ "$R/$f.c" -nt "$WEBB_TMP/$f.o" ] || [ "$R/raylib.h" -nt "$WEBB_TMP/$f.o" ]; then
             emcc "$R/$f.c" -c -o "$WEBB_TMP/$f.o" \
                 -std=gnu99 -Os -fno-strict-aliasing \
@@ -350,7 +350,8 @@ ZRECAST_SRC=(
 # poll its sources). WEBB_POSTJS then feeds webb_link.
 webb_hotreload() {
     local scripts_root=$1 release=$2
-    WEBB_PAGE_ARGS=(--post-js "$WEBB_ROOT/scripts/web-viewport.js")
+    WEBB_PAGE_ARGS=(--post-js "$WEBB_ROOT/scripts/web-viewport.js"
+                    --post-js "$WEBB_ROOT/scripts/web-audio.js")
     WEBB_POSTJS=()
     if [ "$release" = 1 ]; then
         return

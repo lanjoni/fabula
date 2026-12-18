@@ -9,6 +9,8 @@ pub const janet = @import("janet_h.zig");
 pub const jz = @import("jz.zig");
 pub const input = @import("input.zig");
 pub const input_api = @import("input_api.zig");
+pub const audio = @import("audio.zig");
+pub const audio_api = @import("audio_api.zig");
 pub const render_stats = @import("render_stats.zig");
 pub const render_stats_api = @import("render_stats_api.zig");
 pub const render_settings = @import("render_settings.zig");
@@ -46,7 +48,7 @@ test {
     std.testing.refAllDecls(@This());
 }
 
-pub const Error = error{ JanetInitFailed, EvalFailed, OutOfMemory, PhysicsInitFailed };
+pub const Error = error{ JanetInitFailed, EvalFailed, OutOfMemory, PhysicsInitFailed, StartupInvalid };
 
 // Last eval failure message, captured for the netrepl's error replies
 // (one environment at a time; the engine is single-threaded).
@@ -93,6 +95,7 @@ pub const Engine = struct {
     render: *render_stats.State,
     settings: *render_settings.State,
     scene: *scene_api.State,
+    audio: *audio.State,
     draw: *draw.Queue,
     game: *game_api.State,
     cam: *camera_api.State,
@@ -111,6 +114,11 @@ pub const Engine = struct {
     reload: ?*reload.State = null,
 
     pub fn boot(opts: BootOpts) Error!Engine {
+        const startup = systems.resolve(fbl.allocator, &systems.default_defs) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return error.StartupInvalid,
+        };
+        fbl.allocator.free(startup);
         if (c.janet_init() != 0) return error.JanetInitFailed;
         errdefer c.janet_deinit();
         const env = c.janet_core_env(null) orelse return error.JanetInitFailed;
@@ -139,6 +147,13 @@ pub const Engine = struct {
             scene_api.clearRegistered(sc);
             sc.deinit();
             fbl.allocator.destroy(sc);
+        }
+        const au = try fbl.allocator.create(audio.State);
+        au.* = audio.State.init(fbl.allocator);
+        errdefer {
+            audio_api.clearRegistered(au);
+            au.deinit();
+            fbl.allocator.destroy(au);
         }
         const dq = try fbl.allocator.create(draw.Queue);
         dq.* = draw.Queue.init(fbl.allocator);
@@ -182,6 +197,7 @@ pub const Engine = struct {
         try render_stats_api.register(env, rs);
         try render_settings_api.register(env, rst);
         try scene_api.register(env, sc);
+        try audio_api.register(env, au);
         try draw_api.register(env, dq);
         try game_api.register(env, gm);
         try ent_api.register(env, en);
@@ -267,7 +283,7 @@ pub const Engine = struct {
                 }
             }
         }
-        const out = Engine{ .env = env, .input = st, .render = rs, .settings = rst, .scene = sc, .draw = dq, .game = gm, .cam = cm, .ent = en, .assets = ra, .lights = lg, .phys = out_phys, .nav = out_nav, .repl = out_repl, .reload = out_reload };
+        const out = Engine{ .env = env, .input = st, .render = rs, .settings = rst, .scene = sc, .audio = au, .draw = dq, .game = gm, .cam = cm, .ent = en, .assets = ra, .lights = lg, .phys = out_phys, .nav = out_nav, .repl = out_repl, .reload = out_reload };
         return out;
     }
 
@@ -282,6 +298,9 @@ pub const Engine = struct {
         scene_api.clearRegistered(self.scene);
         self.scene.deinit();
         fbl.allocator.destroy(self.scene);
+        audio_api.clearRegistered(self.audio);
+        self.audio.deinit();
+        fbl.allocator.destroy(self.audio);
         draw_api.clearRegistered(self.draw);
         self.draw.deinit();
         fbl.allocator.destroy(self.draw);
@@ -354,11 +373,13 @@ pub const Engine = struct {
             last_error_len = 0;
             try rld.tick(self);
         }
+        self.audio.setListener(.{ .pos = self.cam.pos, .target = self.cam.target, .up = self.cam.up });
         const game_result = self.game.tick(self.game.frame, dt_raw);
         const scene_result = self.scene.step(self.game.frame, dt_raw);
         if (comptime features.phys) {
             if (self.phys) |p| p.stepFrame(dt_raw);
         }
+        self.audio.tick();
         try game_result;
         try scene_result;
     }

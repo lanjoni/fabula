@@ -15,6 +15,8 @@ const lit_shader = eng.lit_shader;
 const render_shadow = eng.render_shadow;
 const render_assets = eng.render_assets;
 const render_batch = eng.render_batch;
+const audio_host_mod = @import("audio_host.zig");
+const AudioHost = audio_host_mod.AudioHost;
 
 extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
 // Web main loop: frames run from rAF callbacks, so the
@@ -718,6 +720,7 @@ pub const Harness = struct {
     opts: Opts,
     e: eng.Engine,
     store: *GltfStore,
+    audio_host: *AudioHost,
     lit: rl.Shader,
     sctl: *SettingsHost,
     did_frame: bool = false,
@@ -766,7 +769,7 @@ fn setPointerCapture(enabled: bool) void {
 fn webFrame(timestamp_ms: f64, h: *Harness) callconv(.c) bool {
     frameOnce(h, timestamp_ms / 1000.0);
     if (!h.e.shouldQuit()) return true;
-    shutdown(h.e, h.store, h.lit, h, h.sctl);
+    shutdown(h.e, h.store, h.lit, h, h.sctl, h.audio_host);
     return false;
 }
 
@@ -1156,8 +1159,11 @@ pub fn run(opts: Opts) !void {
     var owned_shader: ?rl.Shader = null;
     var owned_harness: ?*Harness = null;
     var owned_sctl: ?*SettingsHost = null;
-    defer shutdown(e, owned_store, owned_shader, owned_harness, owned_sctl);
+    var owned_audio: ?*AudioHost = null;
+    defer shutdown(e, owned_store, owned_shader, owned_harness, owned_sctl, owned_audio);
     if (!rl.IsWindowReady()) return error.WindowInitFailed;
+    rl.InitAudioDevice();
+    if (!rl.IsAudioDeviceReady()) eng.fbl.logLine("fabula: audio device unavailable\n");
     // Web uses the rAF loop for pacing, so disable raylib's frame delay.
     const boot_cap = targetFps();
     if (is_web) {
@@ -1192,6 +1198,10 @@ pub fn run(opts: Opts) !void {
     const store = try fblAlloc().create(GltfStore);
     store.* = .{ .lit = lit };
     owned_store = store;
+    const audio_host = try fblAlloc().create(AudioHost);
+    audio_host.* = AudioHost.init();
+    owned_audio = audio_host;
+    e.audio.setHooks(audio_host.hooks());
     e.assets.setLoader(.{
         .ctx = @ptrCast(store),
         .load = GltfStore.load,
@@ -1217,6 +1227,7 @@ pub fn run(opts: Opts) !void {
         .opts = opts,
         .e = e,
         .store = store,
+        .audio_host = audio_host,
         .lit = lit,
         .sctl = sctl,
         .shadow_on = !opts.unlit and render_shadow.knobEnabled(),
@@ -1243,8 +1254,12 @@ pub fn run(opts: Opts) !void {
     }
 }
 
-fn shutdown(e: eng.Engine, store: ?*GltfStore, shader: ?rl.Shader, harness: ?*Harness, sctl: ?*SettingsHost) void {
+fn shutdown(e: eng.Engine, store: ?*GltfStore, shader: ?rl.Shader, harness: ?*Harness, sctl: ?*SettingsHost, audio_host: ?*AudioHost) void {
     e.shutdown();
+    if (audio_host) |a| {
+        a.deinit();
+        fblAlloc().destroy(a);
+    }
     if (harness) |h| {
         if (h.capture_requested) setPointerCapture(false);
         if (h.shadow_pass) |*pass| pass.deinit();
@@ -1261,5 +1276,6 @@ fn shutdown(e: eng.Engine, store: ?*GltfStore, shader: ?rl.Shader, harness: ?*Ha
         fblAlloc().destroy(s);
     }
     if (shader) |lit| rl.UnloadShader(lit);
+    if (rl.IsAudioDeviceReady()) rl.CloseAudioDevice();
     if (rl.IsWindowReady()) rl.CloseWindow();
 }

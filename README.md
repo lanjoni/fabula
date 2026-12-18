@@ -31,6 +31,7 @@ Janet examples include a network REPL and hot reload.
 | [glTF Viewer](https://rafaeldelboni.github.io/fabula/examples/fabula-gltf-view.html) | `run-gltf-view` | Loading and framing a glTF scene with lighting and shadows |
 | [Batch Viewer](https://rafaeldelboni.github.io/fabula/examples/fabula-batch-view.html) | `run-batch-view` | Static geometry batching reduces 528 objects to two draw calls per frame |
 | [Shadowmap](https://rafaeldelboni.github.io/fabula/examples/fabula-shadowmap.html) | `run-shadowmap` | Directional shadows with a moving light and an animated robot |
+| [Audio Demo](https://rafaeldelboni.github.io/fabula/examples/fabula-audio-demo.html) | `run-audio-demo` | Sounds, positional playback, music streaming, and volume/pitch/pan from Janet |
 | [Shadow Boxes](https://rafaeldelboni.github.io/fabula/examples/fabula-shadow-boxes.html) | `run-shadow-boxes` | A spotlight casts shadows in a room lit from Janet |
 | [Physics Shapes](https://rafaeldelboni.github.io/fabula/examples/fabula-physics-shapes.html) | `run-physics-shapes` | Jolt physics with boxes, capsules, and spheres you can launch |
 | [Navigation Agents](https://rafaeldelboni.github.io/fabula/examples/fabula-nav-agents.html) | `run-nav-agents` | Agents use a Recast navigation mesh to find paths around a wall |

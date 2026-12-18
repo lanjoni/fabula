@@ -13,6 +13,20 @@ pub const Def = struct {
     depends: []const []const u8 = &.{},
 };
 
+// Engine systems started by the host harness. Validation runs before
+// anything boots; the resolved order is dependency-first (window ->
+// audio/renderer/input -> game).
+pub const default_defs = [_]Def{
+    .{ .name = "window" },
+    .{ .name = "input", .depends = &.{"window"} },
+    .{ .name = "renderer", .depends = &.{"window"} },
+    .{ .name = "audio", .depends = &.{"window"} },
+    .{ .name = "physics" },
+    .{ .name = "nav" },
+    .{ .name = "netrepl" },
+    .{ .name = "game", .depends = &.{ "input", "renderer", "audio", "physics", "nav" } },
+};
+
 pub fn resolve(allocator: std.mem.Allocator, defs: []const Def) Error![]const []const u8 {
     for (defs, 0..) |a, i| {
         for (defs[i + 1 ..]) |b| {
@@ -95,4 +109,20 @@ test "resolve rejects missing and cyclic dependencies" {
     const empty = try resolve(std.testing.allocator, &.{});
     defer std.testing.allocator.free(empty);
     try std.testing.expectEqual(@as(usize, 0), empty.len);
+}
+
+test "default startup graph includes audio and resolves dependency-first" {
+    const got = try resolve(std.testing.allocator, &default_defs);
+    defer std.testing.allocator.free(got);
+    var seen_window = false;
+    var seen_audio = false;
+    for (got) |name| {
+        if (std.mem.eql(u8, name, "window")) seen_window = true;
+        if (std.mem.eql(u8, name, "audio")) {
+            try std.testing.expect(seen_window);
+            seen_audio = true;
+        }
+    }
+    try std.testing.expect(seen_audio);
+    try std.testing.expectEqual(@as(usize, default_defs.len), got.len);
 }

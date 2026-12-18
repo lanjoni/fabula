@@ -112,7 +112,7 @@ if [ "$nav" = 1 ]; then archives+=("$WEBB_TMP/zrecast.a"); extra_flags+=(-sDEFAU
 # frame path must not cross a JS boundary).
 webb_link "$NAME" 0 "$WEBB_TMP/$NAME.o" "$WEBB_TMP/janet.o" "${archives[@]}" \
     "$WEBB_TMP/rcore.o" "$WEBB_TMP/rshapes.o" "$WEBB_TMP/rtextures.o" "$WEBB_TMP/rtext.o" \
-    "$WEBB_TMP/rmodels.o" \
+    "$WEBB_TMP/rmodels.o" "$WEBB_TMP/raudio.o" \
     "${PRELOADS[@]}" \
     -sSTACK_SIZE=8388608 \
     "${extra_flags[@]}"

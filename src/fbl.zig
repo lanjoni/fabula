@@ -6,7 +6,7 @@ const std = @import("std");
 const j = @import("janet_h.zig");
 
 pub const namespaces = [_][]const u8{
-    "scene",  "ent",  "input",  "phys", "nav",
+    "scene",  "ent",  "input",  "phys", "nav",   "audio",
     "render", "draw", "camera", "game", "level",
 };
 
