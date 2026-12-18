@@ -10,6 +10,8 @@ example batch-view "Batch Viewer" "Static geometry batching reduces 528 objects 
     --preload-file assets/test/gltf/waterfallGuide18.gltf@/waterfallGuide18.gltf -sSTACK_SIZE=8388608
 example shadowmap "Shadowmap" "Directional shadows with a moving light and an animated robot" 0 script \
     --preload-file assets/examples/robot.glb@/robot.glb -sSTACK_SIZE=8388608
+example audio-demo "Audio Demo" "Sounds, positional playback, music streaming, and volume/pitch/pan from Janet" 0 script \
+    --preload-file examples/audio-demo/assets@/examples/audio-demo/assets
 example shadow-boxes "Shadow Boxes" "A spotlight casts shadows in a room lit from Janet" 0 script -sSTACK_SIZE=8388608
 example physics-shapes "Physics Shapes" "Jolt physics with boxes, capsules, and spheres you can launch" 0 phys -sSTACK_SIZE=8388608
 example nav-agents "Navigation Agents" "Agents use a Recast navigation mesh to find paths around a wall" 0 nav -sSTACK_SIZE=8388608

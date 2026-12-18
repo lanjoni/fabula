@@ -181,6 +181,75 @@ the pointer is currently captured. In a browser, click the canvas to
 capture the pointer. Escape releases it and another click captures it
 again while the request is enabled.
 
+## Audio (`fbl.audio/`)
+
+Sound handles play short files loaded into memory. Music handles stream
+from disk and refill every frame while playing. Handles are integers;
+unload! releases the device resources. Files load from the game root on
+native and the virtual file system on web (WAV, OGG, MP3, QOA). Browser
+audio starts after the first click, tap, or key press (gesture unlock).
+
+### `(fbl.audio/load-sound! path)` → handle
+### `(fbl.audio/load-music! path)` → handle
+
+Load a sound or open a streaming music file. Both throw on a missing
+file or an unavailable audio device.
+
+### `(fbl.audio/unload! handle)`
+
+Stop and release a sound or music handle.
+
+### `(fbl.audio/play-sound! handle props?)`
+
+Start a sound. Optional `props` update its playback settings first:
+`:volume` (default 1), `:pitch` (default 1), `:pan` from -1 to 1,
+`:pos [x y z]` for positional playback (`false` clears it), and `:range`
+(default 20). Positional playback attenuates linearly to zero at
+`:range` and pans on the camera's right vector. While it plays, the mix
+follows the active camera.
+
+### `(fbl.audio/stop-sound! handle)` / `(fbl.audio/pause-sound! handle)` / `(fbl.audio/resume-sound! handle)`
+
+Stop, pause, or resume a sound. Stop rewinds it.
+
+### `(fbl.audio/sound-playing? handle)`
+
+Return true while the sound is playing. Paused sounds report false.
+
+### `(fbl.audio/set-sound! handle props)`
+
+Update a sound's playback settings without starting it. Accepts the same
+props as `play-sound!`; `:pos false` clears positional playback.
+
+### `(fbl.audio/play-music! handle)` / `(fbl.audio/stop-music! handle)` / `(fbl.audio/pause-music! handle)` / `(fbl.audio/resume-music! handle)`
+
+Control a streaming music handle. Music loops by default.
+
+### `(fbl.audio/music-playing? handle)`
+
+Return true while a music stream is playing.
+
+### `(fbl.audio/set-music! handle props)`
+
+Update a music stream: `:volume`, `:pitch`, `:pan`, and `:loop`
+(boolean, default true).
+
+### `(fbl.audio/seek-music! handle seconds)`
+
+Seek a music stream to a non-negative time in seconds.
+
+### `(fbl.audio/music-time handle)`
+
+Return `{:played seconds :length seconds}` for a music stream.
+
+### `(fbl.audio/set-master-volume! volume)` / `(fbl.audio/master-volume)`
+
+Set or read the master volume from 0 to 1.
+
+### `(fbl.audio/ready?)`
+
+Return true when the audio device is initialized.
+
 ## Jolt physics (`fbl.phys/`)
 
 One props table per component kind, builder style. Invalid props throw.

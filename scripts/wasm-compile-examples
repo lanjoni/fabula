@@ -64,7 +64,7 @@ example() {
     webb_zig_obj "$name" "examples/$name/main.zig" "$features" "$phys" "$nav"
     webb_hotreload "examples/$name/scripts" "$RELEASE"
     webb_link "$name" "$async" "$WEBB_TMP/$name.o" "$WEBB_TMP/janet.o" "${archives[@]}" \
-        "${raylib[@]}" "$WEBB_TMP/rmodels.o" -- \
+        "${raylib[@]}" "$WEBB_TMP/rmodels.o" "$WEBB_TMP/raudio.o" -- \
         --preload-file "$WEBB_ROOT/scripts/lib@/scripts/lib" \
         --preload-file "examples/$name/scripts@/examples/$name/scripts" \
         "$@" "${cxx[@]}"

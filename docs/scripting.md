@@ -132,6 +132,9 @@ relative path:
   `load-gltf` loads textures from the model's material; keep files the
   model points to next to it in `assets/`.
 - `fbl.render/load-cubicmap!` takes a map image and an atlas image.
+- `fbl.audio/load-sound!` and `fbl.audio/load-music!` read audio files
+  with the same relative paths. Browser audio starts after the first
+  click, tap, or key press; the web shell unlocks it automatically.
 - Assets travel inside the web bundle. Keep them small: the bundle
   budget is 20 MB.
 

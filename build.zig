@@ -29,6 +29,7 @@ const raylib_sources = [_][]const u8{
     "src/rmodels.c",
     "src/rtextures.c",
     "src/rtext.c",
+    "src/raudio.c",
     "src/rglfw.c",
 };
 
@@ -69,6 +70,9 @@ pub fn addRaylib(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
     // name them via addHostLibPath.
     module.linkSystemLibrary("GL", .{});
     module.linkSystemLibrary("X11", .{});
+    module.linkSystemLibrary("m", .{});
+    module.linkSystemLibrary("pthread", .{});
+    module.linkSystemLibrary("dl", .{});
     addHostLibPath(module, target);
     return lib;
 }
@@ -319,6 +323,26 @@ pub fn build(b: *std.Build) void {
     const hello_main_run = b.addRunArtifact(hello_main_exe);
     const run_hello_main_step = b.step("run-hello-main", "Run the harness gate (Janet boot + fbl bridge)");
     run_hello_main_step.dependOn(&hello_main_run.step);
+
+    // Audio demo: sound and music handles, positional playback, and
+    // streaming over the shared harness; the Zig side is one host.run call.
+    const audio_demo_mod = b.createModule(.{
+        .root_source_file = b.path("examples/audio-demo/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "host", .module = host_mod },
+        },
+    });
+    const audio_demo_exe = b.addExecutable(.{
+        .name = "fabula-audio-demo",
+        .root_module = audio_demo_mod,
+    });
+    b.installArtifact(audio_demo_exe);
+
+    const audio_demo_run = b.addRunArtifact(audio_demo_exe);
+    const run_audio_demo_step = b.step("run-audio-demo", "Run the native audio demo");
+    run_audio_demo_step.dependOn(&audio_demo_run.step);
 
     // Dark room of boxes under a sweeping spot, pure Janet over
     // the harness — the Zig side is one host.run call.

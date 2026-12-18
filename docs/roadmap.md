@@ -398,10 +398,13 @@ the "ship a small game" gap; items 6–13 follow. The full 1:1 raylib
 API (619 functions) was reviewed and is not a roadmap goal.
 After each step implemented add a example related to the new features added.
 
-- [ ] Audio: compile `raudio.c` in the native and web builds, add the
+- [x] Audio: compile `raudio.c` in the native and web builds, add the
       audio system to the startup graph, expose Sound and Music handles,
       positional playback, volume/pitch/pan, and streaming. Web audio
-      needs browser gesture unlock.
+      needs browser gesture unlock (2026-12-18; `src/audio.zig` +
+      `src/audio_api.zig` + `src/audio_host.zig`, startup graph
+      default defs validated at boot, `scripts/web-audio.js` gesture
+      unlock, `examples/audio-demo`; details in docs/journal.md)
 - [ ] UI, text, and 2D: font loading (TTF), text measurement/wrap/align,
       sprite and texture drawing, world-to-screen projection, filled 2D
       primitives and splines, char input for menus.

@@ -3170,3 +3170,31 @@ Agents read this first; the latest entry is the current truth.
   gap review: game-completeness features, led by audio. Also recorded
   that 1:1 raylib parity is not a roadmap goal. Docs-only change; no
   code or tests touched.
+
+- 2026-12-18 — Phase 7 item 1: audio. Vendored raudio.c is compiled
+  into the native raylib library and the web object set
+  (rcore/rshapes/rtextures/rtext/rmodels/raudio, still no Asyncify
+  requirement: raylib uses miniaudio's ScriptProcessor backend, not the
+  worklet path). Engine audio state (`src/audio.zig` +
+  `src/audio_api.zig`) stays raylib-free behind host hooks
+  (`src/audio_host.zig`), and fbl.audio exposes sound and streaming
+  music handles, play/stop/pause/resume, volume/pitch/pan, master
+  volume, music seek/time, and ready?. Positional playback mixes against
+  the active camera pose each frame (linear falloff to :range, pan on the
+  camera right vector). Music streams refill every frame. The startup
+  graph (`src/systems.zig`) now carries default system defs including
+  audio and is validated before Engine.boot. Web gesture unlock: the
+  bundle shell (`scripts/web-audio.js`) resumes the suspended AudioContext
+  on the first pointerdown, keydown, or touchstart, alongside miniaudio's
+  own click/touchend listener. New `examples/audio-demo` loads a ping
+  and a seamless music loop, plays center and positional pings, toggles
+  music, and adjusts master volume; assets are 148 KB total. Gates:
+  engine tests cover audio state/hooks, cfuns (positional mix, props
+  validation, streaming tick, unload), and the audio-demo script through
+  injected input; native audio-demo boots with PulseAudio, loads both
+  WAV files, and saves a screenshot; all wasm bundles rebuilt green with
+  web-guard; headless Chromium boots the audio-demo bundle, initializes
+  the Web Audio backend, loads the preloaded assets, and renders the
+  scene (the AudioContext starts suspended until a user gesture, as
+  expected). CDP probe: dispatching a key press flips the AudioContext from
+  suspended to running through the shell unlock listener.
