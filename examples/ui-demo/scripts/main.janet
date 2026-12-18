@@ -29,10 +29,17 @@
 (var ui-scale 1)
 (var ui-off-x 0)
 (var ui-off-y 0)
+(var render-scale 1)
+(var render-locked false)
+(var last-viewport nil)
 
 (fbl.input/configure!
   {:key->action {259 :backspace
-                 257 :submit}})
+                 257 :submit
+                 290 :res-25
+                 291 :res-50
+                 292 :res-75
+                 293 :res-100}})
 
 (defn drop-last-char [s]
   (if (= 0 (length s))
@@ -49,6 +56,21 @@
     (set ui-scale s)
     (set ui-off-x (* 0.5 (- vw (* design-width s))))
     (set ui-off-y (* 0.5 (- vh (* design-height s))))))
+
+(defn apply-render-scale! []
+  (let [[vw vh] ((fbl.render/settings) :viewport)]
+    (fbl.render/set-resolution! [(max 1 (math/round (* vw render-scale)))
+                                 (max 1 (math/round (* vh render-scale)))])))
+
+(defn set-render-scale! [scale]
+  (set render-scale scale)
+  (set render-locked true)
+  (apply-render-scale!))
+
+(defn update-render-resolution! [viewport]
+  (when (and render-locked (not= viewport last-viewport))
+    (apply-render-scale!))
+  (set last-viewport viewport))
 
 (defn px [x]
   (+ ui-off-x (* ui-scale x)))
@@ -123,7 +145,14 @@
   (let [[x y] (pt 438 186)]
     (fbl.draw/text! "right"
                     x y (sz 16) (palette :cool)
-                    {:font font :align :right :spacing (sz 1)})))
+                    {:font font :align :right :spacing (sz 1)}))
+  (let [[x y] (pt 30 232)
+        settings (fbl.render/settings)
+        resolution (settings :resolution)]
+    (fbl.draw/text! (string "render " (resolution 0) "x" (resolution 1)
+                            "   F1 25%   F2 50%   F3 75%   F4 100%")
+                    x y (sz 14) (palette :muted)
+                    {:font font :spacing (sz 1)})))
 
 (defn draw-sprites! []
   (fbl.draw/texture! sprites (pt 30 470)
@@ -179,9 +208,15 @@
   (fbl.camera/set-mode! :orbit {:center [0 1 0] :distance 9 :yaw 0.65 :pitch 0.4}))
 
 (defn update! [frame]
-  (let [dt (frame :delta)]
+  (let [dt (frame :delta)
+        viewport ((fbl.render/settings) :viewport)]
+    (update-render-resolution! viewport)
     (update-ui-transform!)
     (update-text!)
+    (when (fbl.input/just-pressed? :res-25) (set-render-scale! 0.25))
+    (when (fbl.input/just-pressed? :res-50) (set-render-scale! 0.5))
+    (when (fbl.input/just-pressed? :res-75) (set-render-scale! 0.75))
+    (when (fbl.input/just-pressed? :res-100) (set-render-scale! 1.0))
     (set sprite-time (+ sprite-time dt))
     (when (>= sprite-time sprite-delay)
       (set sprite-time 0)
@@ -209,7 +244,10 @@
   (set cube nil)
   (set crate nil)
   (set typed "")
-  (set submitted ""))
+  (set submitted "")
+  (set render-scale 1)
+  (set render-locked false)
+  (set last-viewport nil))
 
 (fbl.scene/register! {:demo {:create create! :update update! :destroy destroy!}}
                     {:start-only [:demo]})

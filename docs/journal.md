@@ -3223,8 +3223,10 @@ Agents read this first; the latest entry is the current truth.
   CSS-scaling the initial size, so overlay text renders at display
   resolution. Only ui-demo opts in, leaving other examples unchanged.
   `scripts/wasm-compile-examples` now launches the selected bundles in
-  parallel and accepts example names to rebuild one bundle. README
-  examples moved below Docs and sorted by example name.
+  parallel and accepts example names to rebuild one bundle. The ui-demo
+  has F1-F4 internal render resolution presets (25/50/75/100%) so the 3D
+  scene can drop resolution while the HUD stays crisp at viewport
+  pixels. README examples moved below Docs and sorted by example name.
   Gates: engine tests (128 total, including ui state/layout, cfuns, and
   the ui-demo script with injected char input and viewport scaling),
   safe native build, native ui-demo screenshot, all 15 WASM bundles
