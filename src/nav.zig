@@ -208,7 +208,7 @@ pub const Nav = struct {
             while (poly_i < info.poly_count) : (poly_i += 1) {
                 const pref = try self.mesh.tilePolyRef(tile, @intCast(poly_i));
                 const poly = try self.mesh.polyInfo(pref);
-                if (poly.type != @intFromEnum(zrecast.PolyType.ground) or poly.vert_count < 3) continue;
+                if (poly.type != @backingInt(zrecast.PolyType.ground) or poly.vert_count < 3) continue;
                 var k: usize = 1;
                 while (k + 1 < poly.vert_count) : (k += 1) {
                     try tris.appendSlice(allocator, &.{

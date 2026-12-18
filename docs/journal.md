@@ -3139,3 +3139,29 @@ Agents read this first; the latest entry is the current truth.
   path on native and web and the web preload behavior. Verified with
   engine tests, ReleaseSafe native build, template native build with
   screenshot, and template wasm build loaded in headless Chromium.
+
+- 2026-12-18 — Moved the engine to Zig 0.17.1 and dropped the vendored
+  compiler. Zig comes from `PATH`; `build.zig.zon` and the template
+  require 0.17.1, CI installs it with `mlugg/setup-zig`, and
+  `scripts/install-tools` only bootstraps the pinned emsdk (the
+  obsolete stub mirror is gone). Migration changes: `@splat` replaces
+  `**`; `std.mem.printSentinel` and `Allocator.dupeSentinel` replace
+  `bufPrintZ`/`dupeZ`; `@typeInfo` is struct-of-arrays; Fn reflection
+  uses `param_types`/`attrs.callconv`; `@Tuple` replaces
+  `std.meta.Tuple`; the template uses `addOptionPathDirectory`;
+  `render_shadow` converts matrices via `@ptrCast` (extern-struct
+  `@bitCast` is gone); and `aim-direction` uses scalar math because
+  0.17.1 miscompiles a 3-lane f64 vector `@floatCast` division under
+  `-mcpu baseline` with a GP fault. Vendor updates checked: raylib 6.2
+  and Janet 1.43.1 are latest; zjolt/zphysics main is still `1414dba`
+  and its Zig 0.17 PR #26 is open, so zjolt got the minimal local
+  adaptation (build-time translate-c module with a stdlib shim, plus
+  fixed the wrong `IDToShapeMap`/`IDToMaterialMap` Destroy signatures).
+  zrecast v0.1.1 is still the latest release; upstream's
+  `release-0.2.0` branch adds 0.17 support but is unreleased, breaks
+  the API, and adds an aegis dependency, so it stays a separate
+  upgrade session and v0.1.1 got the minimal reflection/`@splat` patch.
+  Gates: `zig fmt` clean, `zig build test` (112/112 plus the zjolt and
+  zrecast suites), safe native build, 13 dev and release wasm bundles
+  with web-guard, and the template path-dep native run/screenshot plus
+  dev/release wasm builds.

@@ -93,7 +93,7 @@ pub const State = struct {
             for (self.world.characters.items) |character| character.update(dt);
             self.world.step(dt) catch |err| {
                 var buf: [128]u8 = undefined;
-                const msg = std.fmt.bufPrintZ(&buf, "fabula: physics step: {s}\n", .{@errorName(err)}) catch
+                const msg = std.mem.printSentinel(&buf, "fabula: physics step: {s}\n", .{@errorName(err)}, 0) catch
                     "fabula: physics step failed\n";
                 fbl.logLine(msg);
                 self.accumulator = 0;
@@ -159,7 +159,7 @@ fn idOf(v: j.Janet, comptime fname: []const u8) physics.Entity {
     const n = j.janet_unwrap_number(v);
     if (!(n >= 1 and @floor(n) == n and n <= std.math.maxInt(u32)))
         j.janet_panicf("fbl.phys/%s: unknown id", fname.ptr);
-    return @enumFromInt(@as(u32, @intFromFloat(n)));
+    return @fromBackingInt(@intCast(@as(u32, @intFromFloat(n))));
 }
 
 fn hasKey(v: j.Janet, name: [*:0]const u8) bool {
@@ -451,7 +451,7 @@ test "phys cfuns: bodies spawn, step, sync and teardown" {
     // Impulse shoves the mass-4 crate: 4 N*s -> 1 m/s along +x.
     _ = try engine.eval("(fbl.phys/apply-impulse! 2 [4 0 0])");
     {
-        const e2: @import("physics.zig").Entity = @enumFromInt(2);
+        const e2: @import("physics.zig").Entity = @fromBackingInt(@intCast(2));
         const v = world.linearVelocityOf(world.bodyOfEntity(e2).?);
         try testing.expectApproxEqAbs(@as(f32, 1), v[0], 0.2);
     }
@@ -496,8 +496,8 @@ test "character views and follow camera interpolate across uneven frames" {
     try engine.runFrame(1.0 / 60.0);
     engine.cam.tick(1.0 / 60.0);
     const store = &engine.ent.store;
-    const player = store.transform(@enumFromInt(1)).?;
-    const view = store.transform(@enumFromInt(2)).?;
+    const player = store.transform(@fromBackingInt(@intCast(1))).?;
+    const view = store.transform(@fromBackingInt(@intCast(2))).?;
 
     try engine.runFrame(0.0166);
     engine.cam.tick(0.0166);
@@ -518,7 +518,7 @@ test "character views and follow camera interpolate across uneven frames" {
     try testing.expectEqual(player.pos[0], store.renderTransform(view.*).pos[0]);
 
     _ = try engine.eval("(fbl.ent/remove-by-origin! :player)");
-    const remaining_view = store.transform(@enumFromInt(2)).?;
+    const remaining_view = store.transform(@fromBackingInt(@intCast(2))).?;
     try testing.expectEqual(remaining_view.pos, store.renderTransform(remaining_view.*).pos);
 }
 
@@ -532,8 +532,8 @@ test "rigid body attachments interpolate and snap on teleport" {
         \\(fbl.phys/set-velocity! body [3 0 0])
     );
     const store = &engine.ent.store;
-    const body = store.transform(@enumFromInt(1)).?;
-    const view = store.transform(@enumFromInt(2)).?;
+    const body = store.transform(@fromBackingInt(@intCast(1))).?;
+    const view = store.transform(@fromBackingInt(@intCast(2))).?;
 
     try engine.runFrame(1.0 / 60.0);
     try engine.runFrame(0.0166);

@@ -16,7 +16,7 @@ pub const Entity = enum(u32) {
     _,
 
     pub fn id(self: Entity) u32 {
-        return @intFromEnum(self);
+        return @backingInt(self);
     }
 };
 
@@ -72,7 +72,7 @@ pub const Store = struct {
         if (self.origin_names.get(name)) |o| return o;
         const owned = try self.allocator.dupe(u8, name);
         errdefer self.allocator.free(owned);
-        const o: Origin = @enumFromInt(self.next_origin);
+        const o: Origin = @fromBackingInt(@intCast(self.next_origin));
         try self.origin_names.put(self.allocator, owned, o);
         self.next_origin += 1;
         return o;
@@ -81,7 +81,7 @@ pub const Store = struct {
     pub fn spawn(self: *Store, origin: Origin) std.mem.Allocator.Error!Entity {
         try self.index.ensureUnusedCapacity(self.allocator, 1);
         try self.entries.ensureUnusedCapacity(self.allocator, 1);
-        const e: Entity = @enumFromInt(self.next_id);
+        const e: Entity = @fromBackingInt(@intCast(self.next_id));
         self.index.putAssumeCapacityNoClobber(e.id(), @intCast(self.entries.items.len));
         self.entries.appendAssumeCapacity(.{ .id = e, .origin = origin, .transform = .{} });
         self.next_id += 1;

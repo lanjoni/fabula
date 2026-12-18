@@ -25,7 +25,7 @@ pub fn build(b: *std.Build) void {
             bool,
             "enable_asserts",
             "Enable assertions",
-        ) orelse (optimize == .Debug),
+        ) orelse (optimize == .debug),
         .enable_cross_platform_determinism = b.option(
             bool,
             "enable_cross_platform_determinism",
@@ -55,16 +55,32 @@ pub fn build(b: *std.Build) void {
     ) orelse &.{};
 
     const options_step = b.addOptions();
-    inline for (std.meta.fields(@TypeOf(options))) |field| {
-        options_step.addOption(field.type, field.name, @field(options, field.name));
+    const options_info = @typeInfo(@TypeOf(options)).@"struct";
+    inline for (options_info.field_names, options_info.field_types) |name, T| {
+        options_step.addOption(T, name, @field(options, name));
     }
 
     const options_module = options_step.createModule();
+
+    const jolt_c_step = b.addTranslateC(.{
+        .root_source_file = b.path("libs/JoltC/JoltPhysicsC.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    jolt_c_step.addIncludePath(b.path("translate-c-include"));
+    jolt_c_step.addIncludePath(b.path("libs/JoltC"));
+    jolt_c_step.addIncludePath(b.path("libs"));
+    if (options.enable_cross_platform_determinism) jolt_c_step.defineCMacro("JPH_CROSS_PLATFORM_DETERMINISTIC", "");
+    if (options.enable_debug_renderer) jolt_c_step.defineCMacro("JPH_DEBUG_RENDERER", "");
+    if (options.use_double_precision) jolt_c_step.defineCMacro("JPH_DOUBLE_PRECISION", "");
+    if (options.enable_asserts) jolt_c_step.defineCMacro("JPH_ENABLE_ASSERTS", "");
+    const jolt_c_module = jolt_c_step.createModule();
 
     const zjolt = b.addModule("root", .{
         .root_source_file = b.path("src/zphysics.zig"),
         .imports = &.{
             .{ .name = "zphysics_options", .module = options_module },
+            .{ .name = "jolt_c", .module = jolt_c_module },
         },
     });
     zjolt.addIncludePath(b.path("libs/JoltC"));
@@ -278,6 +294,7 @@ pub fn build(b: *std.Build) void {
         tests.root_module.addCMacro("PRINT_OUTPUT", "");
 
     tests.root_module.addImport("zphysics_options", options_module);
+    tests.root_module.addImport("jolt_c", jolt_c_module);
     tests.root_module.addIncludePath(b.path("libs/JoltC"));
     tests.root_module.linkLibrary(joltc);
 

@@ -13,7 +13,7 @@ See the [scripting guide](scripting.md) for that workflow.
 
 | Layer | Choice | Notes |
 |---|---|---|
-| Language | Zig 0.16.0 | pinned; see `tools/install.sh` |
+| Language | Zig 0.17.1 | system toolchain on `PATH`; no vendored compiler |
 | Renderer | raylib 6.2 | OpenGL 3.3 native, WebGL2 via Emscripten 7 |
 | Physics | Jolt 5.3.1 via vendored `zjolt` (zig-gamedev/zphysics + JoltPhysicsC) | single-threaded config; SharedArrayBuffer policy deferred |
 | Pathfinding | Recast/Detour via vendored `zrecast` v0.1.1 | upstream is stable, low drift risk |
@@ -87,13 +87,13 @@ See the [template guide](../template/README.md) for build commands.
   step that runs the engine's `scripts/wasm-build` through the
   dependency path (`dep.path("scripts/wasm-build")`, with `--name` from
   the game's exe and configurable `--features`). `scripts/wasm-build` runs
-  from the game repo root. It builds the bundle with the pinned tools
-  (`FABULA_DIR`), the bootstrapped shared cache (`zig build
-  install-tools` into `~/.cache/fabula/tools`), or the system
-  `zig`/`emcc` (warned fallback,
-  because the pinned toolchain is not packaged: vendors travel, tools
-  do not). It ends with the web-guard contract checks. Game repos
-  carry no wasm tooling and updates ride the dependency.
+  from the game repo root. Zig is the system compiler on `PATH`;
+  Emscripten comes from the pinned emsdk in `FABULA_DIR`, the
+  bootstrapped shared cache (`zig build install-tools` into
+  `~/.cache/fabula/tools`), or the system `emcc` (warned fallback,
+  because the emsdk is not packaged: vendors travel, tools do not). It
+  ends with the web-guard contract checks. Game repos carry no wasm
+  tooling and updates ride the dependency.
 - **Downstream CI**: `zig build` (native) plus `zig build wasm`
   (bundle + contracts) from the boilerplate, nothing else.
 - **Game releases**: the netrepl server and the native hot-reload
@@ -203,7 +203,7 @@ their GPU resources through explicit teardown.
   defaults to that). Live evaluation against a running game is a core
   feature of the dev loop.
 - `os/` and `net/` modules are stubbed or disabled on the wasm target.
-- For WASM, the pinned Zig compiler builds `wasm32-freestanding` objects,
+- For WASM, the system Zig compiler builds `wasm32-freestanding` objects,
   and Emscripten links them. The web entry point is `__main_argc_argv`.
   See the [example entry point](../examples/triangle/main.zig) and
   [shared web build](../scripts/web-build).

@@ -72,7 +72,7 @@ pub const State = struct {
 
     fn entityPos(self: *State, id: u32) ?[3]f32 {
         const st = self.ent orelse return null;
-        const t = st.store.transform(@enumFromInt(id)) orelse return null;
+        const t = st.store.transform(@fromBackingInt(@intCast(id))) orelse return null;
         return st.store.renderTransform(t.*).pos;
     }
 
@@ -391,23 +391,30 @@ fn cfunAimDirection(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     const id = readEntityId(argv[0], "entity", "aim-direction");
     const pos = s.entityPos(id) orelse j.janet_panic("fbl.camera/aim-direction: unknown entity");
     const normal = readVec3(argv[1], "normal", "aim-direction");
-    const V = @Vector(3, f64);
-    const n: V = @floatCast(@as(@Vector(3, f32), normal));
-    const length = @sqrt(@reduce(.Add, n * n));
+    const n = [3]f64{ normal[0], normal[1], normal[2] };
+    const length = @sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
     if (length == 0) j.janet_panic("fbl.camera/aim-direction: normal must be nonzero");
-    const unit = n / @as(V, @splat(length));
+    const unit = [3]f64{ n[0] / length, n[1] / length, n[2] / length };
     const ray = screenRayAt(s, s.pointer[0], s.pointer[1]);
-    const dir: V = .{ ray[3], ray[4], ray[5] };
-    const origin: V = .{ ray[0], ray[1], ray[2] };
-    const anchor: V = @floatCast(@as(@Vector(3, f32), pos));
-    const denominator = @reduce(.Add, dir * unit);
+    const dir = [3]f64{ ray[3], ray[4], ray[5] };
+    const origin = [3]f64{ ray[0], ray[1], ray[2] };
+    const anchor = [3]f64{ pos[0], pos[1], pos[2] };
+    const denominator = dir[0] * unit[0] + dir[1] * unit[1] + dir[2] * unit[2];
     if (@abs(denominator) < 1e-6) return j.janet_wrap_nil();
-    const distance = @reduce(.Add, (anchor - origin) * unit) / denominator;
+    const distance = ((anchor[0] - origin[0]) * unit[0] + (anchor[1] - origin[1]) * unit[1] + (anchor[2] - origin[2]) * unit[2]) / denominator;
     if (distance <= 0) return j.janet_wrap_nil();
-    const offset = origin - anchor + dir * @as(V, @splat(distance));
-    const reach = @sqrt(@reduce(.Add, offset * offset));
+    const offset = [3]f64{
+        origin[0] - anchor[0] + dir[0] * distance,
+        origin[1] - anchor[1] + dir[1] * distance,
+        origin[2] - anchor[2] + dir[2] * distance,
+    };
+    const reach = @sqrt(offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]);
     if (reach < 1e-5) return j.janet_wrap_nil();
-    const heading: @Vector(3, f32) = @floatCast(offset / @as(V, @splat(reach)));
+    const heading = [3]f32{
+        @floatCast(offset[0] / reach),
+        @floatCast(offset[1] / reach),
+        @floatCast(offset[2] / reach),
+    };
     return tuple3(heading);
 }
 
@@ -415,7 +422,7 @@ test "aim uses the displayed side of a moving entity" {
     const engine = try @import("engine.zig").Engine.boot(.{});
     defer engine.shutdown();
     _ = try engine.eval("(fbl.ent/new! :test {:pos [0.07 0 0]})");
-    engine.ent.store.transform(@enumFromInt(1)).?.render_pos = .{ 0, 0, 0 };
+    engine.ent.store.transform(@fromBackingInt(@intCast(1))).?.render_pos = .{ 0, 0, 0 };
     engine.cam.pos = .{ 0.035, 5, 5 };
     engine.cam.target = .{ 0.035, 0, 0 };
     engine.cam.pointer = .{ 480, 300 };

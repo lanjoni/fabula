@@ -6,8 +6,8 @@
 # shapes, the hot-reload JS, and the single bundle-contract check.
 #
 # Caller setup before sourcing:
-#   WEBB_ROOT  engine checkout (vendors + shared web js + pinned zig)
-#   WEBB_ZIG   the zig that compiles the zig objects
+#   WEBB_ROOT  engine checkout (vendors + shared web js)
+#   WEBB_ZIG   the zig that compiles the zig objects (system 0.17.x)
 #   emsdk env  sourced (exported emcc + $EMSDK vars)
 # All output lands under WEBB_OUT (default zig-out/web), cache-friendly
 # (objects and archives reuse across bundles in the same repo).
@@ -15,7 +15,7 @@
 WEBB_OUT=${WEBB_OUT:-zig-out/web}
 WEBB_TMP=$WEBB_OUT/tmp
 # Output name prefix: the engine bundles ship as fabula-<name>.*; games
-# carry their own exe name (WEBB_PREFIX= in scripts/wasm-game).
+# carry their own exe name (WEBB_PREFIX= in scripts/wasm-build).
 WEBB_PREFIX=${WEBB_PREFIX:-fabula-}
 mkdir -p "$WEBB_TMP"
 R=$WEBB_ROOT/vendor/raylib/src
@@ -60,19 +60,20 @@ EOF
 # linked by the caller then, see webb_jolt_archive/webb_recast_archive).
 webb_zig_obj() {
     local bundle=$1 main=$2 features=$3 phys=$4 nav=$5
-    local optimize=${6:-ReleaseSafe}
+    local optimize=${6:-safe}
     local host_deps=(--dep engine --dep raylib_h --dep raymath --dep features)
     local engine_deps=(--dep raylib_h --dep raymath --dep features)
-    local archive_args=() includes=()
+    local archive_args=()
     if [ "$phys" = 1 ]; then
         host_deps+=(--dep zjolt)
         engine_deps+=(--dep zjolt)
         archive_args+=(
+            --dep jolt_c
             --dep zphysics_options
             -Mzjolt="$WEBB_ROOT/vendor/zjolt/src/zphysics.zig"
+            -Mjolt_c="$WEBB_TMP/jolt_c.zig"
             -Mzphysics_options="$WEBB_TMP/zjolt_options.zig"
         )
-        includes+=(-I"$WEBB_ROOT/vendor/zjolt/libs/JoltC")
     fi
     if [ "$nav" = 1 ]; then
         host_deps+=(--dep zrecast)
@@ -82,9 +83,6 @@ webb_zig_obj() {
             -Mzrecast="$WEBB_ROOT/vendor/zrecast/src/zrecast.zig"
             -Mzrecast_options="$WEBB_TMP/zrecast_options.zig"
         )
-    fi
-    if [ "$phys" = 1 ]; then
-        includes+=(-I"$EMSDK/upstream/emscripten/cache/sysroot/include")
     fi
     "$WEBB_ZIG" build-obj "-O$optimize" -target wasm32-freestanding \
         --dep host --dep engine \
@@ -97,7 +95,6 @@ webb_zig_obj() {
         -Mraymath="$WEBB_ROOT/src/raymath_h.zig" \
         -Mfeatures="$features" \
         "${archive_args[@]}" \
-        "${includes[@]}" \
         -femit-bin="$WEBB_TMP/$bundle.o"
 }
 
@@ -105,7 +102,7 @@ webb_zig_obj() {
 # vendor/zjolt/build.zig — keep the two in sync when the vendored
 # dependency changes. Compile-time macros must match zjolt's defaults:
 # cross-platform determinism on, debug renderer off, asserts off
-# (ReleaseSafe). No pthreads: Jolt's JPH_CPU_WASM path ignores worker
+# (safe). No pthreads: Jolt's JPH_CPU_WASM path ignores worker
 # threads and runs jobs on the caller.
 webb_jolt_archive() {
     # The options module is needed by webb_zig_obj even when the
@@ -116,8 +113,15 @@ pub const enable_debug_renderer = false;
 pub const enable_cross_platform_determinism = true;
 pub const enable_asserts = false;
 ZEOPT
-    if [ -f "$WEBB_TMP/joltc.a" ]; then return; fi
     local JOLT=$WEBB_ROOT/vendor/zjolt
+    if [ ! -f "$WEBB_TMP/jolt_c.zig" ]; then
+        "$WEBB_ZIG" translate-c -target wasm32-freestanding \
+            -I"$JOLT/translate-c-include" \
+            -I"$JOLT/libs/JoltC" -I"$JOLT/libs" \
+            -DJPH_CROSS_PLATFORM_DETERMINISTIC \
+            "$JOLT/libs/JoltC/JoltPhysicsC.h" > "$WEBB_TMP/jolt_c.zig"
+    fi
+    if [ -f "$WEBB_TMP/joltc.a" ]; then return; fi
     mkdir -p "$WEBB_TMP/jolt"
     local JOLT_FLAGS="-std=c++17 -Os -fno-exceptions -fno-access-control \
         -fno-sanitize=undefined -DJPH_CROSS_PLATFORM_DETERMINISTIC -w \
@@ -280,7 +284,7 @@ JOLT_SRC=(
 # Recast/Detour + zrecast FFI (vendored zrecast) archive, minus the
 # tilecache/crowd/steering/corridor FFI units — the nav seam
 # (src/nav.zig) touches bake/navmesh/query only and unused externs emit
-# no undefined symbols. Macros match zrecast's defaults in ReleaseSafe
+# no undefined symbols. Macros match zrecast's defaults in safe builds
 # (asserts off; version must match vendor/zrecast/build.zig.zon).
 webb_recast_archive() {
     cat > "$WEBB_TMP/zrecast_options.zig" <<'ZROPT'

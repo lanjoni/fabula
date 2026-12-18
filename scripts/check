@@ -2,15 +2,15 @@
 set -e
 cd "$(dirname "$0")/.."
 
-ZIG=tools/zig/zig
-if [ ! -x "$ZIG" ]; then
-    echo "missing $ZIG; see tools/UPSTREAM to install it" >&2
+ZIG=${ZIG:-zig}
+command -v "$ZIG" >/dev/null 2>&1 || {
+    echo "zig not found; install Zig 0.17.x on PATH" >&2
     exit 1
-fi
+}
 
 "$ZIG" fmt build.zig src/ --check
 "$ZIG" build test
-"$ZIG" build -Doptimize=ReleaseSafe
+"$ZIG" build -Doptimize=safe
 ./scripts/wasm-compile-examples
 ./scripts/web-guard
 echo "check ok"

@@ -14,7 +14,7 @@ extern fn fputs(s: [*:0]const u8, stream: ?*anyopaque) c_int;
 // Oversized lines drop with a marker instead of failing the game.
 pub fn printZ(comptime fmt: []const u8, args: anytype) void {
     var buf: [2048]u8 = undefined;
-    const line = std.fmt.bufPrintZ(&buf, fmt, args) catch {
+    const line = std.mem.printSentinel(&buf, fmt, args, 0) catch {
         _ = fputs("jz.printZ: line too long\n", stdout);
         return;
     };
@@ -67,18 +67,18 @@ pub fn cfun(comptime name: []const u8, comptime func: anytype) j.JanetCFunction 
     };
     const impl = struct {
         fn call(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
-            j.janet_fixarity(argc, @intCast(info.params.len));
-            const ParamTypes = comptime std.meta.Tuple(&mapTypes());
+            j.janet_fixarity(argc, @intCast(info.param_types.len));
+            const ParamTypes = comptime @Tuple(&mapTypes());
             var a: ParamTypes = undefined;
-            inline for (0..info.params.len) |i| {
-                a[i] = extractArg(info.params[i].type.?, argv[i], name, i);
+            inline for (0..info.param_types.len) |i| {
+                a[i] = extractArg(info.param_types[i].?, argv[i], name, i);
             }
             return wrapRet(info.return_type.?, @call(.auto, func, a));
         }
-        fn mapTypes() [info.params.len]type {
-            comptime var types: [info.params.len]type = undefined;
-            inline for (0..info.params.len) |i| {
-                types[i] = info.params[i].type.?;
+        fn mapTypes() [info.param_types.len]type {
+            comptime var types: [info.param_types.len]type = undefined;
+            inline for (0..info.param_types.len) |i| {
+                types[i] = info.param_types[i].?;
             }
             return types;
         }

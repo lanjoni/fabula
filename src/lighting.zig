@@ -32,7 +32,7 @@ pub const MAX_LIGHTS = 16;
 
 pub const Rig = struct {
     budget: Budget = .{},
-    lights: [MAX_LIGHTS]Light = [_]Light{.{}} ** MAX_LIGHTS,
+    lights: [MAX_LIGHTS]Light = @splat(.{}),
     count: u32 = 0,
     warned_shadow: bool = false,
     warned_point_spot: bool = false,

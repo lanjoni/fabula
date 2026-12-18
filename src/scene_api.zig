@@ -305,12 +305,12 @@ fn registerBatch(st: *State, map: j.Janet, start_only: j.Janet, buf: []u8) scene
             return "fbl.scene/register!: scene keys must be keywords or symbols";
         const def = j.janet_get(map, key);
         if (!fbl.isMap(def))
-            return std.fmt.bufPrintZ(buf, "fbl.scene/register!: scene :{s} def must be a table or struct", .{name}) catch
+            return std.mem.printSentinel(buf, "fbl.scene/register!: scene :{s} def must be a table or struct", .{name}, 0) catch
                 "fbl.scene/register!: scene def must be a table or struct";
         for ([_][*:0]const u8{ "preload", "create", "update", "destroy" }) |field| {
             const value = j.janet_get(def, j.janet_ckeywordv(field));
             if (j.janet_checktype(value, j.JANET_NIL) == 0 and j.janet_checktype(value, j.JANET_FUNCTION) == 0)
-                return std.fmt.bufPrintZ(buf, "fbl.scene/register!: scene :{s} :{s} must be a function", .{ name, std.mem.span(field) }) catch
+                return std.mem.printSentinel(buf, "fbl.scene/register!: scene :{s} :{s} must be a function", .{ name, std.mem.span(field) }, 0) catch
                     "fbl.scene/register!: scene callback must be a function";
         }
         const value = j.janet_get(def, j.janet_ckeywordv("depends"));

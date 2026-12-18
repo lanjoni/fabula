@@ -83,7 +83,7 @@ test "push and clear items; text copies are owned" {
     defer q.deinit();
 
     try q.push(.{ .kind = .cube, .pos = .{ 1, 2, 3 } });
-    try q.push(.{ .kind = .text, .pixels = .{ 10, 20, 16 }, .text = try std.testing.allocator.dupeZ(u8, "hello") });
+    try q.push(.{ .kind = .text, .pixels = .{ 10, 20, 16 }, .text = try std.testing.allocator.dupeSentinel(u8, "hello", 0) });
 
     try std.testing.expectEqual(@as(usize, 2), q.len());
     try std.testing.expectEqual(Kind.cube, q.items.items[0].kind);

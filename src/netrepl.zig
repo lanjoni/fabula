@@ -449,10 +449,16 @@ test "netrepl keeps pending replies across nonblocking writes" {
     defer _ = linux.close(fds[1]);
     var conn: LinuxServer.Conn = .{ .fd = fds[0] };
     defer conn.deinit(std.testing.allocator);
-    const reply = "A reply stays in order across writes.\n" ** 4096;
+    const line = "A reply stays in order across writes.\n";
+    const reply = comptime blk: {
+        @setEvalBranchQuota(20000);
+        var buf: [line.len * 4096]u8 = undefined;
+        for (0..4096) |i| @memcpy(buf[i * line.len ..][0..line.len], line);
+        break :blk buf;
+    };
     const send_buffer: c_int = 4096;
     try std.testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.setsockopt(fds[0], linux.SOL.SOCKET, linux.SO.SNDBUF, @ptrCast(&send_buffer), @sizeOf(c_int))));
-    try conn.output.appendSlice(std.testing.allocator, reply);
+    try conn.output.appendSlice(std.testing.allocator, reply[0..]);
     LinuxServer.flush(&conn);
     try std.testing.expect(conn.output.items.len > 0);
     var received: usize = 0;

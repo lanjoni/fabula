@@ -114,7 +114,7 @@ pub fn valueName(v: j.Janet) ?[]const u8 {
 // Formats and panics (the standard cfun rejection path); falls back to
 // a static message instead of failing the format.
 pub fn panicFmt(buf: []u8, comptime fmt: []const u8, args: anytype) noreturn {
-    const msg = std.fmt.bufPrintZ(buf, fmt, args) catch
+    const msg = std.mem.printSentinel(buf, fmt, args, 0) catch
         "out of memory formatting error message";
     j.janet_panic(msg.ptr);
 }
@@ -135,7 +135,7 @@ pub const ReadFileError = error{ FileOpenFailed, OutOfMemory };
 
 pub fn readFile(alloc: std.mem.Allocator, path: []const u8) ReadFileError![]u8 {
     var pbuf: [1024]u8 = undefined;
-    const z = std.fmt.bufPrintZ(&pbuf, "{s}", .{path}) catch return error.OutOfMemory;
+    const z = std.mem.printSentinel(&pbuf, "{s}", .{path}, 0) catch return error.OutOfMemory;
     const f = fopen(z.ptr, "rb") orelse return error.FileOpenFailed;
     defer _ = fclose(f);
     if (fseek(f, 0, seek_end) != 0) return error.FileOpenFailed;
@@ -166,7 +166,7 @@ pub fn logError(what: []const u8, out: j.Janet) void {
     const s = j.janet_to_string(out);
     const head = j.janet_string_head(s);
     var buf: [2048]u8 = undefined;
-    const line = std.fmt.bufPrintZ(&buf, "fabula: {s}: {s}\n", .{ what, s[0..@intCast(head.*.length)] }) catch
+    const line = std.mem.printSentinel(&buf, "fabula: {s}: {s}\n", .{ what, s[0..@intCast(head.*.length)] }, 0) catch
         return;
     _ = fputs(line.ptr, stderr);
 }

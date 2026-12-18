@@ -183,7 +183,7 @@ pub const State = struct {
     }
 
     fn addWatch(self: *State, path: []const u8) eng.Error!void {
-        const owned = try self.allocator.dupeZ(u8, path);
+        const owned = try self.allocator.dupeSentinel(u8, path, 0);
         errdefer self.allocator.free(owned);
         try self.watched.append(self.allocator, .{ .path = owned, .mtime = statMtime(owned) orelse 0 });
     }
@@ -302,7 +302,7 @@ test "statMtime reads the fixture" {
     if (!watcherOn()) return; // wasm/game-release builds strip the seam
     const fixture = "assets/test/reload/scripts/dep.janet";
     var path: [64]u8 = undefined;
-    const z = std.fmt.bufPrintZ(&path, "{s}", .{fixture}) catch unreachable;
+    const z = std.mem.printSentinel(&path, "{s}", .{fixture}, 0) catch unreachable;
     const t0 = statMtime(z.ptr) orelse return error.TestUnexpectedResult;
     try std.testing.expect(t0 > 0);
 }

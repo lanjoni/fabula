@@ -47,7 +47,7 @@ fn run() !void {
         rl.DrawTriangle(a, b, c, rl.RED);
         rl.DrawText("fabula web gate", 10, 10, 20, rl.DARKGREEN);
         var fps_buf: [16]u8 = undefined;
-        const fps = try std.fmt.bufPrintZ(&fps_buf, "FPS: {d}", .{rl.GetFPS()});
+        const fps = try std.mem.printSentinel(&fps_buf, "FPS: {d}", .{rl.GetFPS()}, 0);
         rl.DrawText(fps.ptr, 10, 40, 20, rl.DARKGREEN);
     }
 }
