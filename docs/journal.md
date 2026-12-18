@@ -3222,7 +3222,9 @@ Agents read this first; the latest entry is the current truth.
   it the web canvas backing follows the browser viewport instead of
   CSS-scaling the initial size, so overlay text renders at display
   resolution. Only ui-demo opts in, leaving other examples unchanged.
-  README examples moved below Docs and sorted by example name.
+  `scripts/wasm-compile-examples` now launches the selected bundles in
+  parallel and accepts example names to rebuild one bundle. README
+  examples moved below Docs and sorted by example name.
   Gates: engine tests (128 total, including ui state/layout, cfuns, and
   the ui-demo script with injected char input and viewport scaling),
   safe native build, native ui-demo screenshot, all 15 WASM bundles

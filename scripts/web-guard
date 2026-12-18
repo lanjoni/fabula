@@ -3,7 +3,17 @@ set -e
 cd "$(dirname "$0")/.."
 
 . ./scripts/web-build
+ONLY=("$@")
+selected() {
+    [ "${#ONLY[@]}" -eq 0 ] && return 0
+    local want
+    for want in "${ONLY[@]}"; do
+        [ "$want" = "$1" ] && return 0
+    done
+    return 1
+}
 example() {
+    selected "$1" || return 0
     local no_async=$((1 - $4)) phys=0 nav=0
     case "$5" in
         phys) phys=1 ;;

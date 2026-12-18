@@ -3,15 +3,14 @@ set -e
 cd "$(dirname "$0")/.."
 
 RELEASE=0
-case "${1-}" in
-    '') ;;
-    --release) RELEASE=1; shift ;;
-    *) echo "usage: scripts/wasm-compile-examples [--release]" >&2; exit 1 ;;
-esac
-if [ "$#" -ne 0 ]; then
-    echo "usage: scripts/wasm-compile-examples [--release]" >&2
-    exit 1
-fi
+ONLY=()
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --release) RELEASE=1; shift ;;
+        -*) echo "usage: scripts/wasm-compile-examples [--release] [example ...]" >&2; exit 1 ;;
+        *) ONLY+=("$1"); shift ;;
+    esac
+done
 
 if ! command -v zig >/dev/null 2>&1; then
     echo "zig not found; install Zig 0.17.x on PATH." >&2
@@ -26,11 +25,28 @@ fi
 export WEBB_ROOT=$PWD
 export WEBB_ZIG=$(command -v zig)
 . ./scripts/web-build
+
+# Shared inputs first; the per-example jobs below must not race on them.
 webb_raylib_objects
 webb_janet_object
+webb_jolt_archive
+webb_recast_archive
+webb_features_file script 0 0 >/dev/null
+webb_features_file phys 1 0 >/dev/null
+webb_features_file nav 0 1 >/dev/null
+webb_features_file phys-nav 1 1 >/dev/null
 
 raylib=("$WEBB_TMP/rcore.o" "$WEBB_TMP/rshapes.o" "$WEBB_TMP/rtextures.o" "$WEBB_TMP/rtext.o")
-example() {
+selected() {
+    [ "${#ONLY[@]}" -eq 0 ] && return 0
+    local want
+    for want in "${ONLY[@]}"; do
+        [ "$want" = "$1" ] && return 0
+    done
+    return 1
+}
+
+build_example() {
     local name=$1 async=$4 profile=$5 phys=0 nav=0
     shift 5
 
@@ -51,14 +67,8 @@ example() {
         phys-nav) phys=1; nav=1 ;;
         *) echo "Unknown build profile for $name: $profile" >&2; return 1 ;;
     esac
-    if [ "$phys" = 1 ]; then
-        webb_jolt_archive
-        archives+=("$WEBB_TMP/joltc.a")
-    fi
-    if [ "$nav" = 1 ]; then
-        webb_recast_archive
-        archives+=("$WEBB_TMP/zrecast.a")
-    fi
+    if [ "$phys" = 1 ]; then archives+=("$WEBB_TMP/joltc.a"); fi
+    if [ "$nav" = 1 ]; then archives+=("$WEBB_TMP/zrecast.a"); fi
     if [ "${#archives[@]}" -gt 0 ]; then cxx=(-sDEFAULT_TO_CXX); fi
     features=$(webb_features_file "$profile" "$phys" "$nav")
     webb_zig_obj "$name" "examples/$name/main.zig" "$features" "$phys" "$nav"
@@ -70,10 +80,42 @@ example() {
         "$@" "${cxx[@]}"
 }
 
+BUILD_PIDS=()
+BUILT=()
+example() {
+    local name=$1
+    selected "$name" || return 0
+    BUILT+=("$name")
+    build_example "$@" &
+    BUILD_PIDS+=("$!")
+}
+
 . ./scripts/web-bundles
+
+FAILED=0
+for pid in "${BUILD_PIDS[@]}"; do
+    if ! wait "$pid"; then FAILED=1; fi
+done
+
+if [ "${#ONLY[@]}" -gt 0 ]; then
+    for want in "${ONLY[@]}"; do
+        found=0
+        for got in "${BUILT[@]}"; do
+            [ "$want" = "$got" ] && found=1
+        done
+        if [ "$found" = 0 ]; then
+            echo "wasm-compile-examples: unknown example '$want'" >&2
+            exit 1
+        fi
+    done
+fi
+if [ "$FAILED" != 0 ]; then
+    echo "wasm-compile-examples: one or more bundles failed" >&2
+    exit 1
+fi
 
 if [ "$RELEASE" = 0 ] && [ ! -e "$WEBB_OUT/examples" ]; then
     ln -s ../../examples "$WEBB_OUT/examples"
 fi
 
-./scripts/web-guard
+./scripts/web-guard "${ONLY[@]}"

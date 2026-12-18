@@ -60,7 +60,9 @@ rendering API, which keeps raylib calls inside the engine. The
   `requestAnimationFrame`. The [example builder](../scripts/wasm-compile-examples)
   and [game builder](../scripts/wasm-build) both run `scripts/web-guard`
   to check bundle size, expected physics and navigation libraries, and
-  Asyncify settings.
+  Asyncify settings. The example builder launches all selected bundles
+  in parallel and accepts example names to rebuild only those bundles
+  (`scripts/wasm-compile-examples ui-demo`).
 
 ## Distribution
 
