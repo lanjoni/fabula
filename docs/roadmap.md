@@ -396,6 +396,7 @@ Audio is the only whole engine system missing. The other items are
 gameplay surfaces around systems that already work. Items 1–5 close
 the "ship a small game" gap; items 6–13 follow. The full 1:1 raylib
 API (619 functions) was reviewed and is not a roadmap goal.
+After each step implemented add a example related to the new features added.
 
 - [ ] Audio: compile `raudio.c` in the native and web builds, add the
       audio system to the startup graph, expose Sound and Music handles,
