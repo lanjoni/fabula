@@ -404,6 +404,8 @@ API (619 functions) was reviewed and is not a roadmap goal.
 - [ ] UI, text, and 2D: font loading (TTF), text measurement/wrap/align,
       sprite and texture drawing, world-to-screen projection, filled 2D
       primitives and splines, char input for menus.
+- [ ] Save data and persistence: storage abstraction for native files
+      and browser storage (localStorage/IndexedDB).
 - [ ] Materials and visual effects: per-entity tint or material
       override, alpha blending, normal/emissive/roughness maps, skybox
       and fog, post-processing (tonemap/bloom/AA), custom shaders,
@@ -411,8 +413,6 @@ API (619 functions) was reviewed and is not a roadmap goal.
 - [ ] Physics gameplay hooks: contact and trigger events, sensors,
       collision layers and filters, joints, shape casts, filtered
       raycasts, more shapes, body rotation setter.
-- [ ] Save data and persistence: storage abstraction for native files
-      and browser storage (localStorage/IndexedDB).
 - [ ] Animation instances and blending: per-entity playback state, clip
       crossfade/blending, animation events, speed control, morph targets.
 - [ ] Asset pipeline beyond glTF: Image and Texture handles, render
