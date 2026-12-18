@@ -46,7 +46,7 @@ pub fn register(env: [*c]j.JanetTable, s: *render_assets.State) fbl.Error!void {
         mod,
         "gen-mesh!",
         j.janet_wrap_cfunction(&cfunGenMesh),
-        "(fbl.render/gen-mesh! spec color?)\n\nGenerate a primitive mesh from a spec -> a mesh handle (the same handle type load-gltf returns: lit, shadow-casting, attachable to :mesh entities). spec is a map {:kind :cube :size [w h d]} (kinds: :cube [w h d], :plane [w len res-x res-z], :sphere [radius rings slices], :cylinder [radius height slices]). Optional color [r g b] is the material albedo tint, floats 0-1 (default white).",
+        "(fbl.render/gen-mesh! spec color?)\n\nGenerate a primitive mesh from a spec -> a mesh handle (the same handle type load-gltf returns: lit, shadow-casting, attachable to :mesh entities). spec is a map {:kind :cube :size [w h d]} (kinds: :cube [w h d], :plane [w len res-x res-z], :sphere [radius rings slices], :cylinder [radius height slices]). Optional :texture is an image path applied to the albedo and freed with the mesh. Optional color [r g b] tints the albedo, floats 0-1 (default white).",
     );
     j.janet_def(
         mod,
@@ -220,6 +220,16 @@ fn genSpecOf(v: j.Janet) render_assets.GenSpec {
     const name = fbl.valueName(j.janet_get(v, j.janet_ckeywordv("kind"))) orelse
         j.janet_panic("fbl.render/gen-mesh!: :kind must be a keyword");
     var spec = render_assets.GenSpec{ .kind = undefined };
+    const texture = j.janet_get(v, j.janet_ckeywordv("texture"));
+    if (j.janet_checktype(texture, j.JANET_NIL) == 0) {
+        if (j.janet_checktype(texture, j.JANET_STRING) == 0)
+            j.janet_panic("fbl.render/gen-mesh!: :texture must be a path string");
+        const path = j.janet_getstring(&texture, 0);
+        const bytes = path[0..@intCast(j.janet_string_head(path).*.length)];
+        if (bytes.len == 0 or std.mem.indexOfScalar(u8, bytes, 0) != null)
+            j.janet_panic("fbl.render/gen-mesh!: :texture must be a nonempty path");
+        spec.texture = path[0..bytes.len :0];
+    }
     const expect: usize = if (std.mem.eql(u8, name, "cube"))
         3
     else if (std.mem.eql(u8, name, "plane"))
@@ -547,8 +557,10 @@ test "gen-mesh! validates specs and forwards to the hook" {
 
     const H = struct {
         var last: ?render_assets.GenSpec = null;
+        var texture_ok = false;
         fn gen(_: *anyopaque, handle: u32, spec: render_assets.GenSpec) bool {
             last = spec;
+            texture_ok = if (spec.texture) |p| std.mem.eql(u8, p, "assets/cube.png") else false;
             _ = handle;
             return true;
         }
@@ -562,6 +574,12 @@ test "gen-mesh! validates specs and forwards to the hook" {
     try std.testing.expectEqual(render_assets.GenKind.cube, spec.kind);
     try std.testing.expectEqual(@as(f32, 2), spec.params[0]);
     try std.testing.expectEqual(@as(f32, 0.5), spec.color[1]);
+    try std.testing.expectEqual(@as(?[:0]const u8, null), spec.texture);
+
+    _ = try engine.eval("(fbl.render/gen-mesh! {:kind :cube :size [1 1 1] :texture \"assets/cube.png\"})");
+    try std.testing.expect(H.texture_ok);
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/gen-mesh! {:kind :cube :size [1 1 1] :texture 1})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/gen-mesh! {:kind :cube :size [1 1 1] :texture \"\"})"));
 
     // Defaults: white color; sphere/plane/cylinder kinds parse.
     _ = try engine.eval("(fbl.render/gen-mesh! {:kind :sphere :size [1 16 16]})");

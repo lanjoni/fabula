@@ -3129,3 +3129,13 @@ Agents read this first; the latest entry is the current truth.
   Chromium verified pointer capture and recapture, the minimap, mouse look,
   and movement from simulated gamepad input. All 285 tests and 13 WASM
   bundles passed.
+
+- 2026-12-18 — Documented external assets and added a textured cube to the
+  template. `fbl.render/gen-mesh!` accepts an optional `:texture` image
+  path for generated primitives; the host loads it as the albedo texture
+  and frees it with the mesh. The template ships `assets/cube.png`, a
+  small CC0 checkerboard texture, and loads it through `gen-mesh!`.
+  Scripting, protocol, and template guides cover the shared `assets/`
+  path on native and web and the web preload behavior. Verified with
+  engine tests, ReleaseSafe native build, template native build with
+  screenshot, and template wasm build loaded in headless Chromium.

@@ -29,7 +29,7 @@ Bake static geometry from maps {:mesh handle :node index :pos [x y z]}. :node se
 (def gen-mesh!
   "(fbl.render/gen-mesh! spec color?)
 
-Generate a primitive mesh from a spec -> a mesh handle (the same handle type load-gltf returns: lit, shadow-casting, attachable to :mesh entities). spec is a map {:kind :cube :size [w h d]} (kinds: :cube [w h d], :plane [w len res-x res-z], :sphere [radius rings slices], :cylinder [radius height slices]). Optional color [r g b] is the material albedo tint, floats 0-1 (default white)."
+Generate a primitive mesh from a spec -> a mesh handle (the same handle type load-gltf returns: lit, shadow-casting, attachable to :mesh entities). spec is a map {:kind :cube :size [w h d]} (kinds: :cube [w h d], :plane [w len res-x res-z], :sphere [radius rings slices], :cylinder [radius height slices]). Optional :texture is an image path applied to the albedo and freed with the mesh. Optional color [r g b] tints the albedo, floats 0-1 (default white)."
   nil)
 
 (def gltf-nodes

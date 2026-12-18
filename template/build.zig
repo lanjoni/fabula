@@ -23,10 +23,20 @@ fn resolveTarget(b: *std.Build) std.Build.ResolvedTarget {
 }
 
 pub fn build(b: *std.Build) void {
+    const zig_version = @import("builtin").zig_version;
+    if (zig_version.major != 0 or zig_version.minor != 16) {
+        std.debug.print("my-game requires Zig 0.16 (found {d}.{d}.{d})\n", .{
+            zig_version.major,
+            zig_version.minor,
+            zig_version.patch,
+        });
+        std.process.exit(1);
+    }
+
     const target = resolveTarget(b);
     const optimize = b.standardOptimizeOption(.{});
-    const wasm_optimize = if (optimize == .Debug and !b.user_input_options.contains("optimize"))
-        .ReleaseSafe
+    const wasm_optimize = if (optimize == std.builtin.OptimizeMode.Debug and !b.user_input_options.contains("optimize"))
+        std.builtin.OptimizeMode.ReleaseSafe
     else
         optimize;
 

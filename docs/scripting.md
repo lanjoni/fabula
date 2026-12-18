@@ -113,6 +113,28 @@ the rest of the game as Janet modules.
 - Put engine calls in functions that run after import. Scene
   registration in the entry script can run when the module loads.
 
+## Assets
+
+Put game files in `assets/` at the game root and load them with a
+relative path:
+
+```janet
+(def cube (fbl.render/gen-mesh! {:kind :cube :size [1 1 1]
+                                 :texture "assets/cube.png"}))
+(def model (fbl.render/load-gltf "assets/model.glb"))
+```
+
+- Native builds read `assets/` from disk. Web builds (`zig build wasm`)
+  preload the folder at `/assets`, so the same path works on both
+  targets. Rebuild the bundle after changing an asset; hot reload only
+  watches scripts.
+- `gen-mesh!` takes an optional `:texture` image for its albedo.
+  `load-gltf` loads textures from the model's material; keep files the
+  model points to next to it in `assets/`.
+- `fbl.render/load-cubicmap!` takes a map image and an atlas image.
+- Assets travel inside the web bundle. Keep them small: the bundle
+  budget is 20 MB.
+
 ## Hot reload
 
 Save a Janet script and the development build reloads it in the running

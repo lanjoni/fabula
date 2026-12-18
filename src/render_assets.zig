@@ -65,6 +65,7 @@ pub const GenSpec = struct {
     kind: GenKind,
     params: [4]f32 = .{ 0, 0, 0, 0 },
     color: [3]f32 = .{ 1, 1, 1 },
+    texture: ?[:0]const u8 = null,
 
     pub fn valid(self: GenSpec) bool {
         for (self.color) |value| if (!std.math.isFinite(value)) return false;
