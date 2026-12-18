@@ -28,4 +28,4 @@ Read these docs before doing anything. They are the project memory.
   only progress record.
 - Do not add a README Credits entry for every asset generated for Fabula.
   Third-party assets still need attribution; generated assets are covered
-  by the single CC0 line in `README.md`.
+  by the single CC0 line in the Fabula Credits section of `README.md`.

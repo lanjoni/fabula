@@ -100,7 +100,6 @@ when a `v*` tag is pushed. See the [publishing instructions](docs/architecture.m
   [raylib asset license](https://github.com/raysan5/raylib/blob/master/examples/models/resources/models/gltf/LICENSE).
 - **Waterfall scene** from the [Crocotile 3D tutorial](https://crocotile3d.com/guide/waterfall/waterfall.html).
   The redistribution terms for the tutorial asset are unconfirmed.
-- **Other assets generated for Fabula** are CC0 1.0.
 - **UI demo font** is DejaVu Sans Condensed (Bitstream Vera and Arev
   licenses; see `examples/ui-demo/assets/ui-font-LICENSE.txt`).
 
@@ -117,9 +116,10 @@ when a `v*` tag is pushed. See the [publishing instructions](docs/architecture.m
 - GLFW, the X11 headers, and other bundled components carry their own
   notices under [`vendor/`](vendor/).
 
-### Fabula code
+### Fabula
 
-Fabula’s own code is released under [The Unlicense](LICENSE).
+- Fabula’s own code is released under [The Unlicense](LICENSE).
+- Assets generated for Fabula are CC0 1.0.
 
 ## Disclaimer
 
