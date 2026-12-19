@@ -1,7 +1,7 @@
 (import fbl/render :as fbl.render)
 
 (def- asset-dir "examples/robot-arena/assets/")
-(def- fog-settings {:color [0.34 0.43 0.50] :density 0.026})
+(def- fog-settings {:color [0.55 0.65 0.74] :density 0.042})
 (def- lens-strength 0.32)
 
 (var lens-shader nil)

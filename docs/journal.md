@@ -3426,8 +3426,8 @@ Agents read this first; the latest entry is the current truth.
   paused round (time scale 0, gameplay updates skipped, HUD overlay
   shows Paused; R restart and scene teardown restore time scale 1 and
   pause state). Added `examples/robot-arena/scripts/fx.janet` owning
-  subtle defaults for arena fog (`color [0.34 0.43 0.50]`, `density
-  0.026`) and the fisheye post shader (`strength 0.32`), both togglable
+  arena fog (`color [0.55 0.65 0.74]`, `density 0.042`) and the fisheye
+  post shader (`strength 0.32`), both togglable
   from the Graphics settings panel with `F` and `L`; the fisheye shader
   sources are preloaded from `examples/robot-arena/assets/`. While
   tuning the fog toggle, found the lit shader's `viewPos` uniform was
@@ -3435,7 +3435,9 @@ Agents read this first; the latest entry is the current truth.
   from the world origin instead of the camera (which just darkened the
   arena at the old dark fog color). Added `lit_shader.setViewPos` and the
   harness now uploads the camera position every frame; retuned the arena
-  fog to a lighter haze and lowered the effects-demo fog density to 0.018
-  so its look stays close under the corrected camera distance. Engine
+  fog to a lighter haze (a pixel diff of the fog on/off captures moved
+  from ~3 to ~22 average channel levels) and lowered the effects-demo fog
+  density to 0.018 so its look stays close under the corrected camera
+  distance. Engine
   tests cover pause freeze/resume, effects defaults, F/L toggles, and
   teardown cleanup.
