@@ -1354,6 +1354,7 @@ fn frameOnce(h: *Harness, web_now: f64) void {
         .fovy = e.cam.fovy_degrees,
         .projection = rl.CAMERA_PERSPECTIVE,
     };
+    lit_shader.setViewPos(lit, h.shadow_locs, cam.position);
 
     // Render into the internal-resolution texture when set; aspect-fit
     // the frame back onto the viewport afterwards.

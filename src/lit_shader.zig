@@ -440,11 +440,17 @@ pub fn setSpots(shader: rl.Shader, spots: []const Spot, caster: ?usize) void {
     if (caster) |i| rl.SetShaderValue(shader, rl.GetShaderLocation(shader, "spotCasterPos"), &positions[i], rl.SHADER_UNIFORM_VEC3);
 }
 
+// The camera position feeds the fog distance term (and the optional
+// specular term) every frame.
+pub fn setViewPos(shader: rl.Shader, locs: ShadowLocs, view_pos: rl.Vector3) void {
+    if (locs.view != -1) rl.SetShaderValue(shader, locs.view, &view_pos, rl.SHADER_UNIFORM_VEC3);
+}
+
 // Metal glints (the raylib example's specular term). The camera
 // position feeds it every frame while enabled.
 pub fn setSpecular(shader: rl.Shader, locs: ShadowLocs, view_pos: rl.Vector3) void {
     var on: f32 = 1.0;
-    if (locs.view != -1) rl.SetShaderValue(shader, locs.view, &view_pos, rl.SHADER_UNIFORM_VEC3);
+    setViewPos(shader, locs, view_pos);
     const spec_loc = rl.GetShaderLocation(shader, "specEnabled");
     rl.SetShaderValue(shader, spec_loc, &on, rl.SHADER_UNIFORM_FLOAT);
 }

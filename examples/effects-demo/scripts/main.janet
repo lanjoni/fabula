@@ -7,7 +7,7 @@
 (import fbl/scene :as fbl.scene)
 
 (def- asset-dir "examples/effects-demo/assets/")
-(def- fog-settings {:color [0.56 0.66 0.78] :density 0.028})
+(def- fog-settings {:color [0.56 0.66 0.78] :density 0.018})
 (def- sky-settings {:texture (string asset-dir "sky.png")
                     :top [0.12 0.25 0.5]
                     :horizon [0.7 0.78 0.84]

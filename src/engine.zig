@@ -1180,7 +1180,7 @@ test "robot-arena HUD and settings use the UI font and runtime UI scale" {
     }
     try std.testing.expect(saw_health);
     try std.testing.expect(engine.effects.fog.enabled);
-    try std.testing.expectApproxEqAbs(@as(f32, 0.022), engine.effects.fog.density, 0.0001);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.026), engine.effects.fog.density, 0.0001);
     try std.testing.expect(engine.effects.post.enabled());
     try std.testing.expect(engine.effects.post.shader != null);
     try std.testing.expectEqual(@as(usize, 1), engine.effects.shaders.count());
