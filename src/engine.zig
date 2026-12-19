@@ -33,6 +33,8 @@ pub const game_api = @import("game_api.zig");
 pub const camera_api = @import("camera_api.zig");
 pub const light_api = @import("light_api.zig");
 pub const lighting = @import("lighting.zig");
+pub const effects = @import("effects.zig");
+pub const effects_api = @import("effects_api.zig");
 pub const lit_shader = @import("lit_shader.zig");
 pub const camera = @import("camera.zig");
 pub const systems = @import("systems.zig");
@@ -109,6 +111,7 @@ pub const Engine = struct {
     ent: *ent_api.State,
     assets: *render_assets.State,
     lights: *light_api.State,
+    effects: *effects.State,
     // Set when the build's features module enables phys/nav; script-only
     // wasm bundles compile with them off and stay jolt/zrecast-free.
     phys: ?*phys_api.State = null,
@@ -197,8 +200,15 @@ pub const Engine = struct {
             ra.deinit();
             fbl.allocator.destroy(ra);
         }
+        const fx = try fbl.allocator.create(effects.State);
+        fx.* = effects.State.init(fbl.allocator);
+        errdefer {
+            effects_api.clearRegistered(fx);
+            fx.deinit();
+            fbl.allocator.destroy(fx);
+        }
         const en = try fbl.allocator.create(ent_api.State);
-        en.* = ent_api.State.init(fbl.allocator, ra);
+        en.* = ent_api.State.init(fbl.allocator, ra, fx);
         errdefer {
             ent_api.clearRegistered(en);
             en.deinit();
@@ -268,6 +278,7 @@ pub const Engine = struct {
             try nav_api.register(env, nv);
         }
         try render_assets_api.register(env, ra);
+        try effects_api.register(env, fx);
         try ui_api.register(env, uis);
         var out_reload: ?*reload.State = null;
         errdefer if (out_reload) |rld| {
@@ -307,7 +318,7 @@ pub const Engine = struct {
                 }
             }
         }
-        const out = Engine{ .env = env, .input = st, .render = rs, .settings = rst, .scene = sc, .audio = au, .storage = ss, .draw = dq, .ui = uis, .game = gm, .cam = cm, .ent = en, .assets = ra, .lights = lg, .phys = out_phys, .nav = out_nav, .repl = out_repl, .reload = out_reload };
+        const out = Engine{ .env = env, .input = st, .render = rs, .settings = rst, .scene = sc, .audio = au, .storage = ss, .draw = dq, .ui = uis, .game = gm, .cam = cm, .ent = en, .assets = ra, .lights = lg, .effects = fx, .phys = out_phys, .nav = out_nav, .repl = out_repl, .reload = out_reload };
         return out;
     }
 
@@ -368,6 +379,9 @@ pub const Engine = struct {
         render_assets_api.clearRegistered(self.assets);
         self.assets.deinit();
         fbl.allocator.destroy(self.assets);
+        effects_api.clearRegistered(self.effects);
+        self.effects.deinit();
+        fbl.allocator.destroy(self.effects);
         if (comptime features.netrepl) {
             if (self.repl) |srv| {
                 srv.deinit();
@@ -1188,6 +1202,197 @@ test "robot-arena HUD and settings use the UI font and runtime UI scale" {
     }
     try std.testing.expectEqual(@as(usize, 0), engine.ui.fonts.count());
     try std.testing.expectEqual(@as(f32, 1), engine.ui.scale());
+}
+
+test "effects-demo script exercises materials, skybox, fog, post, and custom shaders" {
+    const engine = try Engine.boot(.{ .repl = false, .scripts = "examples/effects-demo/scripts" });
+    defer engine.shutdown();
+    const st = engine.assets;
+    const G = struct {
+        fn gen(_: *anyopaque, _: u32, _: render_assets.GenSpec) bool {
+            return true;
+        }
+    };
+    st.setGenHooks(.{ .ctx = @ptrCast(st), .gen = G.gen });
+    const S = struct {
+        var last_name: [32]u8 = undefined;
+        var last_len: usize = 0;
+        fn load(_: *anyopaque, _: u32, _: [:0]const u8, _: [:0]const u8) bool {
+            return true;
+        }
+        fn unload(_: *anyopaque, _: u32) void {}
+        fn uniform(_: *anyopaque, _: u32, name: []const u8, _: effects.UniformKind, _: [4]f32) void {
+            last_len = name.len;
+            @memcpy(last_name[0..name.len], name);
+        }
+    };
+    engine.effects.setHooks(.{ .ctx = @ptrCast(@constCast(&engine)), .load = S.load, .unload = S.unload, .set_uniform = S.uniform });
+
+    _ = try engine.evalFile("examples/effects-demo/scripts/main.janet");
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+
+    try std.testing.expect(engine.effects.fog.enabled);
+    try std.testing.expect(engine.effects.skybox.enabled);
+    try std.testing.expectEqualStrings("examples/effects-demo/assets/sky.png", engine.effects.skybox.texture.?);
+    try std.testing.expectEqual(effects.Tonemap.aces, engine.effects.post.tonemap);
+    try std.testing.expect(engine.effects.post.fxaa);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.9), engine.effects.post.bloom, 0.0001);
+    try std.testing.expectEqual(@as(usize, 2), engine.effects.shaders.count());
+    try std.testing.expectEqual(@as(usize, 6), engine.ent.store.entries.items.len);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.35), engine.ent.materialOf(3).?.alpha.?, 0.0001);
+    try std.testing.expectEqualStrings("examples/effects-demo/assets/normal.png", engine.ent.materialOf(4).?.normal_map.?);
+    try std.testing.expectEqualStrings("examples/effects-demo/assets/emissive.png", engine.ent.materialOf(4).?.emissive_map.?);
+    try std.testing.expectEqualStrings("examples/effects-demo/assets/roughness.png", engine.ent.materialOf(4).?.roughness_map.?);
+    try std.testing.expectEqual(@as(u32, 1), engine.ent.materialOf(6).?.shader.?);
+    try std.testing.expect(engine.ent.materialOf(5).?.emissive != null);
+    try std.testing.expect(S.last_len == 5 and std.mem.eql(u8, S.last_name[0..S.last_len], "pulse"));
+
+    // L toggles the custom fisheye lens post shader (handle 2) on and off.
+    engine.input.poll(.{ .keys = &.{76} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expectEqual(@as(?u32, 2), engine.effects.post.shader);
+    try std.testing.expect(engine.effects.post.enabled());
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    engine.input.poll(.{ .keys = &.{76} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expectEqual(@as(?u32, null), engine.effects.post.shader);
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+
+    // Space starts the damage-flash demo: target entity 2 blinks via material override.
+    engine.input.poll(.{ .keys = &.{32} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expect(engine.ent.materialOf(2) != null);
+    try std.testing.expect(engine.ent.materialOf(2).?.emissive != null);
+    engine.input.poll(.{ .keys = &.{} });
+    var i: usize = 0;
+    while (i < 60) : (i += 1) {
+        try engine.runFrame(1.0 / 60.0);
+        engine.input.endFrame();
+    }
+    try std.testing.expect(engine.ent.materialOf(2) == null);
+
+    // Scene teardown removes effects, shader, lights, and entities.
+    _ = try engine.eval("(fbl.scene/pop!)");
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expectEqual(@as(usize, 0), engine.ent.store.entries.items.len);
+    try std.testing.expectEqual(@as(usize, 0), engine.effects.shaders.count());
+    try std.testing.expect(!engine.effects.fog.enabled);
+    try std.testing.expect(!engine.effects.skybox.enabled);
+    try std.testing.expect(!engine.effects.post.enabled());
+    try std.testing.expectEqual(@as(usize, 0), engine.lights.entries.items.len);
+}
+
+test "robot-arena enemies blink on damage through the entity material override" {
+    var stub = ui.TestHooks{};
+    const engine = try Engine.boot(.{ .repl = false, .scripts = "examples/robot-arena/scripts" });
+    defer engine.shutdown();
+    engine.ui.setHooks(stub.hooks());
+    const st = engine.assets;
+    const G = struct {
+        fn gen(_: *anyopaque, _: u32, _: render_assets.GenSpec) bool {
+            return true;
+        }
+    };
+    st.setGenHooks(.{ .ctx = @ptrCast(st), .gen = G.gen });
+    const L = struct {
+        fn load(_: *anyopaque, _: u32, _: [:0]const u8) bool {
+            return true;
+        }
+        fn unload(_: *anyopaque, _: u32) void {}
+        fn bounds(_: *anyopaque, _: u32) ?[2][3]f32 {
+            return .{ .{ -0.5, 0, -0.5 }, .{ 0.5, 1.8, 0.5 } };
+        }
+    };
+    st.setLoader(.{ .ctx = @ptrCast(st), .load = L.load, .unload = L.unload, .bounds = L.bounds });
+    const B = struct {
+        fn bake(_: *anyopaque, _: u32, _: []const render_assets.BakeEntry) bool {
+            return true;
+        }
+    };
+    st.setBakeHooks(.{ .ctx = @ptrCast(st), .bake = B.bake });
+    const A = struct {
+        fn count(_: *anyopaque, _: u32) callconv(.c) c_int {
+            return 1;
+        }
+        fn frame(_: *anyopaque, _: u32, _: c_int, _: f64) callconv(.c) void {}
+        fn play(_: *anyopaque, _: u32, _: c_int, _: bool) bool {
+            return true;
+        }
+    };
+    st.setAnimHooks(.{ .ctx = @ptrCast(st), .count = A.count, .frame = A.frame, .play = A.play });
+
+    _ = try engine.evalFile("examples/robot-arena/scripts/main.janet");
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+
+    // Punch the first enemy from point-blank: the hit sets the flash timer.
+    _ = try engine.eval("(import combat :as combat)");
+    _ = try engine.eval(
+        \\(do (def enemy0 (first (round-state :enemies)))
+        \\    (def player (round-state :player))
+        \\    (def ppos [0 0.87 4])
+        \\    (def epos [0 0.74 3])
+        \\    (fbl.phys/set-pos! enemy0 epos)
+        \\    (fbl.ent/set-pos! enemy0 epos)
+        \\    (fbl.ent/set-pos! player ppos)
+        \\    (put (fbl.ent/data player) :facing [0 -1])
+        \\    (combat/punch! round-state ppos (fbl.ent/data player) tuning))
+    );
+    try std.testing.expect(try engine.evalBoolean(
+        "(> (get (fbl.ent/data (first (round-state :enemies))) :flash) 0)",
+    ));
+    const visual_ids = try engine.eval(
+        \\(let [v (get (fbl.ent/data (first (round-state :enemies))) :visual)]
+        \\  [(v :body) (v :head)])
+    );
+    const ids = c.janet_unwrap_tuple(visual_ids);
+    const body_id: u32 = @intFromFloat(c.janet_unwrap_number(ids[0]));
+    const head_id: u32 = @intFromFloat(c.janet_unwrap_number(ids[1]));
+
+    // First blink frame: material tint + emissive applied to body and head.
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expect(engine.ent.materialOf(body_id) != null);
+    try std.testing.expect(engine.ent.materialOf(body_id).?.emissive != null);
+    try std.testing.expectEqual(@as(f32, 1), engine.ent.materialOf(body_id).?.effectiveAlpha());
+    try std.testing.expect(engine.ent.materialOf(head_id) != null);
+    try std.testing.expect(engine.ent.materialOf(head_id).?.tint != null);
+
+    // Off phase of the blink clears the override.
+    var i: usize = 0;
+    while (i < 5) : (i += 1) {
+        try engine.runFrame(1.0 / 60.0);
+        engine.input.endFrame();
+    }
+    try std.testing.expect(engine.ent.materialOf(body_id) == null);
+
+    // Second on phase lights up again, then the timer expires and clears.
+    i = 0;
+    while (i < 7) : (i += 1) {
+        try engine.runFrame(1.0 / 60.0);
+        engine.input.endFrame();
+    }
+    try std.testing.expect(engine.ent.materialOf(body_id) != null);
+    i = 0;
+    while (i < 20) : (i += 1) {
+        try engine.runFrame(1.0 / 60.0);
+        engine.input.endFrame();
+    }
+    try std.testing.expect(engine.ent.materialOf(body_id) == null);
+    try std.testing.expect(engine.ent.materialOf(head_id) == null);
 }
 
 test "time-demo script coordinates time scale across physics, nav, and input" {

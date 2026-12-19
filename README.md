@@ -58,6 +58,7 @@ Janet examples include a network REPL and hot reload.
 |---|---|---|
 | [Audio Demo](https://rafaeldelboni.github.io/fabula/examples/fabula-audio-demo.html) | `run-audio-demo` | Sounds, positional playback, music streaming, and volume/pitch/pan from Janet |
 | [Batch Viewer](https://rafaeldelboni.github.io/fabula/examples/fabula-batch-view.html) | `run-batch-view` | Static geometry batching reduces 528 objects to two draw calls per frame |
+| [Effects Demo](https://rafaeldelboni.github.io/fabula/examples/fabula-effects-demo.html) | `run-effects-demo` | Per-entity tint, alpha blending, normal/emissive/roughness maps, skybox, fog, post-processing, and custom shaders |
 | [Feles Tales Level](https://rafaeldelboni.github.io/fabula/examples/fabula-feles-level.html) | `run-feles-level` | A glTF level with colliders, navigation, lights, enemies, pickups, and an exit |
 | [First-Person Maze](https://rafaeldelboni.github.io/fabula/examples/fabula-first-person-maze.html) | `run-first-person-maze` | A bitmap builds a textured maze with wall collision, mouse look, and a minimap |
 | [glTF Viewer](https://rafaeldelboni.github.io/fabula/examples/fabula-gltf-view.html) | `run-gltf-view` | Loading and framing a glTF scene with lighting and shadows |
@@ -105,6 +106,10 @@ when a `v*` tag is pushed. See the [publishing instructions](docs/architecture.m
 - **UI font** (shared by UI Demo and Robot Arena) is DejaVu Sans
   Condensed (Bitstream Vera and Arev licenses; see
   `assets/ui/font-LICENSE.txt`).
+- **Skybox** (Effects Demo) is “Kloofendal 48d Partly Cloudy (Pure
+  Sky)” by Greg Zaal and Jarod Guest, from
+  [Poly Haven](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky),
+  CC0 1.0 (see `examples/effects-demo/assets/sky-LICENSE.txt`).
 
 ### Libraries
 

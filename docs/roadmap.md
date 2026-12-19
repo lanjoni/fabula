@@ -439,10 +439,13 @@ After each step implemented add a example related to the new features added.
       stubs keep numeric values, and examples use `fbl.keys/*` instead
       of raw numbers (input-demo keeps raw codes as the legacy
       reference); details in docs/journal.md)
-- [ ] Materials and visual effects: per-entity tint or material
+- [x] Materials and visual effects: per-entity tint or material
       override, alpha blending, normal/emissive/roughness maps, skybox
       and fog, post-processing (tonemap/bloom/AA), custom shaders,
-      point/spot shadow options.
+      point/spot shadow options. (2026-12-19; `src/effects.zig` +
+      `src/effects_api.zig` + `src/host_fx.zig`, `fbl.ent` material
+      overrides, `lit_shader` maps/fog/point caster, `examples/effects-demo`;
+      Robot Arena enemies blink red on damage; details in docs/journal.md)
 - [ ] Physics gameplay hooks: contact and trigger events, sensors,
       collision layers and filters, joints, shape casts, filtered
       raycasts, more shapes, body rotation setter.

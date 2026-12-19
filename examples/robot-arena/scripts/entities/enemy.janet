@@ -17,10 +17,13 @@
               :mass 7 :friction 0 :restitution 0 :angular-damping 40})
         data (fbl.ent/data id)]
     (put data :visual (visual/create! meshes id))
-    (put data :health 2)
-    (put data :stun 0)
-    (put data :cooldown 0)
-    (put data :route-delay 0)
+    (merge-into data
+                {:health 2
+                 :stun 0
+                 :flash 0
+                 :flash-shown false
+                 :cooldown 0
+                 :route-delay 0})
     id))
 
 (defn- defeated? [data]
@@ -31,6 +34,7 @@
         pos (fbl.ent/get-pos enemy)
         active (and (state :started) (nil? (state :result)))]
     (update data :stun |(max 0 (- $ dt)))
+    (update data :flash |(max 0 (- $ dt)))
     (when (zero? (data :stun))
       (let [[x z] (if (and active (> (data :health) 0))
                     (do

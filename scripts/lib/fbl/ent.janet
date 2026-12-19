@@ -2,6 +2,12 @@
 # tools/gen-fbl-stubs.janet (zig build gen-stubs). Do not edit by hand:
 # changes are overwritten. A running engine binds the real cfuns to
 # these names at boot; the surface is docs/protocol.md.
+(def clear-material!
+  "(fbl.ent/clear-material! id)
+
+Drop every material override on an entity."
+  nil)
+
 (def data
   "(fbl.ent/data id)
 
@@ -26,6 +32,12 @@ Destroy one entity. Mesh references release; GPU resources free when a handle's 
   "(fbl.ent/get-scale id) -> [x y z]"
   nil)
 
+(def get-tint
+  "(fbl.ent/get-tint id) -> [r g b a]
+
+Return the entity's material tint (default [1 1 1 1])."
+  nil)
+
 (def new!
   "(fbl.ent/new! origin props)
 
@@ -36,6 +48,12 @@ Spawn an entity with the given origin (keyword/symbol/string) and props table/st
   "(fbl.ent/remove-by-origin! origin)
 
 Bulk teardown of every entity with the given origin -> count removed. One call reloads a level or clears a group."
+  nil)
+
+(def set-material!
+  "(fbl.ent/set-material! id props)
+
+Override an entity's material per draw. props merges keys: :tint [r g b a], :alpha n, :emissive [r g b], :roughness n (0 shiny to 1 matte), :normal-map path, :emissive-map path, :roughness-map path, and :shader handle. A false value clears that key."
   nil)
 
 (def set-pos!
@@ -50,5 +68,11 @@ Rotation quaternion."
 
 (def set-scale!
   "(fbl.ent/set-scale! id [x y z])"
+  nil)
+
+(def set-tint!
+  "(fbl.ent/set-tint! id color)
+
+Multiply an entity's material albedo by color [r g b] or [r g b a] (floats 0-1). The alpha channel also enables alpha blending when below 1."
   nil)
 

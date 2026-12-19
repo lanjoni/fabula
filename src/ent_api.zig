@@ -4,6 +4,7 @@ const j = @import("janet_h.zig");
 const jz = @import("jz.zig");
 const ecs = @import("ecs.zig");
 const render_assets = @import("render_assets.zig");
+const effects = @import("effects.zig");
 
 // The fbl.ent/ cfuns (docs/protocol.md ent/): data-first entities over
 // the ECS store. new! copies the props into an engine-owned mutable
@@ -26,6 +27,10 @@ pub fn register(env: [*c]j.JanetTable, s: *State) fbl.Error!void {
     j.janet_def(mod, "get-rot", j.janet_wrap_cfunction(&cfunGetRot), "(fbl.ent/get-rot id) -> [x y z w]");
     j.janet_def(mod, "set-scale!", j.janet_wrap_cfunction(&cfunSetScale), "(fbl.ent/set-scale! id [x y z])");
     j.janet_def(mod, "get-scale", j.janet_wrap_cfunction(&cfunGetScale), "(fbl.ent/get-scale id) -> [x y z]");
+    j.janet_def(mod, "set-tint!", j.janet_wrap_cfunction(&cfunSetTint), "(fbl.ent/set-tint! id color)\n\nMultiply an entity's material albedo by color [r g b] or [r g b a] (floats 0-1). The alpha channel also enables alpha blending when below 1.");
+    j.janet_def(mod, "get-tint", j.janet_wrap_cfunction(&cfunGetTint), "(fbl.ent/get-tint id) -> [r g b a]\n\nReturn the entity's material tint (default [1 1 1 1]).");
+    j.janet_def(mod, "set-material!", j.janet_wrap_cfunction(&cfunSetMaterial), "(fbl.ent/set-material! id props)\n\nOverride an entity's material per draw. props merges keys: :tint [r g b a], :alpha n, :emissive [r g b], :roughness n (0 shiny to 1 matte), :normal-map path, :emissive-map path, :roughness-map path, and :shader handle. A false value clears that key.");
+    j.janet_def(mod, "clear-material!", j.janet_wrap_cfunction(&cfunClearMaterial), "(fbl.ent/clear-material! id)\n\nDrop every material override on an entity.");
     j.janet_def(mod, "data", j.janet_wrap_cfunction(&cfunData), "(fbl.ent/data id)\n\nThe per-entity mutable table (FSM state, timers, counters). Engine-owned; seeded from the spawn props' script keys. Keep immutable values inside and swap whole values — no per-frame allocation. Unknown ids throw.");
     try fbl.merge(env, "ent");
 }
@@ -39,11 +44,42 @@ pub const OnDestroy = struct {
     call: *const fn (*anyopaque, ecs.Entity) void,
 };
 
+pub const MaterialOverride = struct {
+    tint: ?[4]f32 = null,
+    alpha: ?f32 = null,
+    emissive: ?[3]f32 = null,
+    roughness: ?f32 = null,
+    normal_map: ?[]u8 = null,
+    emissive_map: ?[]u8 = null,
+    roughness_map: ?[]u8 = null,
+    shader: ?u32 = null,
+
+    pub fn isEmpty(self: *const MaterialOverride) bool {
+        return self.tint == null and self.alpha == null and self.emissive == null and
+            self.roughness == null and self.normal_map == null and self.emissive_map == null and
+            self.roughness_map == null and self.shader == null;
+    }
+
+    pub fn effectiveAlpha(self: *const MaterialOverride) f32 {
+        const tint_alpha: f32 = if (self.tint) |t| t[3] else 1;
+        return (self.alpha orelse 1) * tint_alpha;
+    }
+};
+
+fn freeOverride(allocator: std.mem.Allocator, m: *const MaterialOverride) void {
+    if (m.normal_map) |p| allocator.free(p);
+    if (m.emissive_map) |p| allocator.free(p);
+    if (m.roughness_map) |p| allocator.free(p);
+}
+
 pub const State = struct {
     allocator: std.mem.Allocator,
     store: ecs.Store,
     // Wired at boot (engine owns both): mesh handle bookkeeping.
     assets: *render_assets.State,
+    effects_state: *effects.State,
+    // entity id -> per-entity material override
+    materials: std.AutoHashMapUnmanaged(u32, MaterialOverride) = .empty,
     // Optional teardown hook, set by phys_api: entity destruction also
     // frees the linked rigid body / character.
     on_destroy: ?OnDestroy = null,
@@ -53,14 +89,19 @@ pub const State = struct {
     meshes: std.AutoHashMapUnmanaged(u32, u32) = .empty,
     mesh_revision: u64 = 0,
 
-    pub fn init(allocator: std.mem.Allocator, assets: *render_assets.State) State {
-        return .{ .allocator = allocator, .store = ecs.Store.init(allocator), .assets = assets };
+    pub fn init(allocator: std.mem.Allocator, assets: *render_assets.State, effects_state: *effects.State) State {
+        return .{ .allocator = allocator, .store = ecs.Store.init(allocator), .assets = assets, .effects_state = effects_state };
     }
 
     pub fn deinit(self: *State) void {
         for (self.store.entries.items) |entry| self.release(entry.id.id());
         self.data.deinit(self.allocator);
         self.meshes.deinit(self.allocator);
+        {
+            var it = self.materials.valueIterator();
+            while (it.next()) |m| freeOverride(self.allocator, m);
+        }
+        self.materials.deinit(self.allocator);
         self.store.deinit();
         self.* = undefined;
     }
@@ -75,6 +116,11 @@ pub const State = struct {
             _ = j.janet_gcunroot(d);
             _ = self.data.remove(id);
         }
+        if (self.materials.fetchRemove(id)) |entry| freeOverride(self.allocator, &entry.value);
+    }
+
+    pub fn materialOf(self: *const State, id: u32) ?*const MaterialOverride {
+        return self.materials.getPtr(id);
     }
 
     fn teardown(self: *State, e: ecs.Entity) void {
@@ -168,7 +214,8 @@ fn copyBag(props: j.Janet) j.Janet {
             j.janet_equals(key, j.janet_ckeywordv("pos")) != 0 or
             j.janet_equals(key, j.janet_ckeywordv("rot")) != 0 or
             j.janet_equals(key, j.janet_ckeywordv("scale")) != 0 or
-            j.janet_equals(key, j.janet_ckeywordv("position-source")) != 0) continue;
+            j.janet_equals(key, j.janet_ckeywordv("position-source")) != 0 or
+            j.janet_equals(key, j.janet_ckeywordv("tint")) != 0) continue;
         const value = j.janet_get(props, key);
         j.janet_put(bag, key, value);
     }
@@ -192,12 +239,16 @@ fn cfunNew(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
         transform.position_source = id;
     }
 
+    const tint_value = j.janet_get(props, j.janet_ckeywordv("tint"));
+    const tint: ?[4]f32 = if (j.janet_checktype(tint_value, j.JANET_NIL) != 0) null else readColor4(tint_value, "new!", "tint");
+
     const mesh = j.janet_get(props, j.janet_ckeywordv("mesh"));
     const handle: ?u32 = if (j.janet_checktype(mesh, j.JANET_NIL) != 0) null else meshHandle(st, mesh);
     st.data.ensureUnusedCapacity(st.allocator, 1) catch j.janet_panic("fbl.ent/new!: out of memory");
     if (handle != null) {
         st.meshes.ensureUnusedCapacity(st.allocator, 1) catch j.janet_panic("fbl.ent/new!: out of memory");
     }
+    if (tint != null) st.materials.ensureUnusedCapacity(st.allocator, 1) catch j.janet_panic("fbl.ent/new!: out of memory");
     const e = st.store.spawnNamed(origin) catch j.janet_panic("fbl.ent/new!: out of memory");
     st.store.transform(e).?.* = transform;
     st.data.putAssumeCapacityNoClobber(e.id(), copyBag(props));
@@ -206,6 +257,7 @@ fn cfunNew(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
         st.meshes.putAssumeCapacityNoClobber(e.id(), id);
         st.mesh_revision +%= 1;
     }
+    if (tint) |c| st.materials.putAssumeCapacityNoClobber(e.id(), .{ .tint = c });
     return j.janet_wrap_integer(@intCast(e.id()));
 }
 
@@ -287,6 +339,147 @@ fn cfunGetScale(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     return tuple3(transformOf(idOf(argv[0], "get-scale"), "get-scale").scale);
 }
 
+fn readColor4(v: j.Janet, comptime fname: []const u8, what: []const u8) [4]f32 {
+    const len = seqLen(v) orelse
+        fbl.panicFmt(&msg_buf, "fbl.ent/{s}: {s} must be a number tuple", .{ fname, what });
+    if (len != 3 and len != 4)
+        fbl.panicFmt(&msg_buf, "fbl.ent/{s}: {s} must have 3 or 4 numbers", .{ fname, what });
+    var out: [4]f32 = .{ 0, 0, 0, 1 };
+    for (0..@intCast(len)) |i| {
+        const item = j.janet_get(v, j.janet_wrap_integer(@intCast(i)));
+        const n = fbl.finiteFloat(item) orelse
+            fbl.panicFmt(&msg_buf, "fbl.ent/{s}: {s} entries must be finite numbers", .{ fname, what });
+        if (n < 0 or n > 1)
+            fbl.panicFmt(&msg_buf, "fbl.ent/{s}: {s} entries must be in 0..1", .{ fname, what });
+        out[i] = n;
+    }
+    return out;
+}
+
+fn readColor3(v: j.Janet, comptime fname: []const u8, what: []const u8) [3]f32 {
+    const c = readColor4(v, fname, what);
+    return .{ c[0], c[1], c[2] };
+}
+
+fn readScalar01(v: j.Janet, comptime fname: []const u8, what: []const u8) f32 {
+    const n = fbl.finiteFloat(v) orelse
+        fbl.panicFmt(&msg_buf, "fbl.ent/{s}: :{s} must be a finite number", .{ fname, what });
+    if (n < 0 or n > 1)
+        fbl.panicFmt(&msg_buf, "fbl.ent/{s}: :{s} must be in 0..1", .{ fname, what });
+    return n;
+}
+
+fn readMaterialPath(v: j.Janet, comptime fname: []const u8, what: []const u8) []const u8 {
+    const path = fbl.valueName(v) orelse
+        fbl.panicFmt(&msg_buf, "fbl.ent/{s}: :{s} must be a path string", .{ fname, what });
+    if (path.len == 0 or std.mem.indexOfScalar(u8, path, 0) != null)
+        fbl.panicFmt(&msg_buf, "fbl.ent/{s}: :{s} must be a nonempty path", .{ fname, what });
+    return path;
+}
+
+fn setOwnedPath(st: *State, field: *?[]u8, value: ?[]const u8, comptime fname: []const u8) void {
+    const next: ?[]u8 = if (value) |path|
+        st.allocator.dupe(u8, path) catch fbl.panicFmt(&msg_buf, "fbl.ent/{s}: out of memory", .{fname})
+    else
+        null;
+    if (field.*) |old| st.allocator.free(old);
+    field.* = next;
+}
+
+fn applyMaterialProps(st: *State, e: ecs.Entity, props: j.Janet, comptime fname: []const u8) void {
+    if (!fbl.isMap(props)) fbl.panicFmt(&msg_buf, "fbl.ent/{s}: props must be a table or struct", .{fname});
+    st.materials.ensureUnusedCapacity(st.allocator, 1) catch
+        fbl.panicFmt(&msg_buf, "fbl.ent/{s}: out of memory", .{fname});
+    const slot = st.materials.getOrPutAssumeCapacity(e.id());
+    if (!slot.found_existing) slot.value_ptr.* = .{};
+    const m = slot.value_ptr;
+
+    var key = j.janet_wrap_nil();
+    while (true) {
+        key = j.janet_next(props, key);
+        if (j.janet_checktype(key, j.JANET_NIL) != 0) break;
+        const name = fbl.valueName(key) orelse
+            fbl.panicFmt(&msg_buf, "fbl.ent/{s}: material keys must be keywords or symbols", .{fname});
+        const value = j.janet_get(props, key);
+        const nil = j.janet_checktype(value, j.JANET_NIL) != 0 or
+            (j.janet_checktype(value, j.JANET_BOOLEAN) != 0 and j.janet_truthy(value) == 0);
+        if (std.mem.eql(u8, name, "tint")) {
+            m.tint = if (nil) null else readColor4(value, fname, "tint");
+        } else if (std.mem.eql(u8, name, "alpha")) {
+            m.alpha = if (nil) null else readScalar01(value, fname, "alpha");
+        } else if (std.mem.eql(u8, name, "emissive")) {
+            m.emissive = if (nil) null else readColor3(value, fname, "emissive");
+        } else if (std.mem.eql(u8, name, "roughness")) {
+            m.roughness = if (nil) null else readScalar01(value, fname, "roughness");
+        } else if (std.mem.eql(u8, name, "normal-map")) {
+            setOwnedPath(st, &m.normal_map, if (nil) null else readMaterialPath(value, fname, "normal-map"), fname);
+        } else if (std.mem.eql(u8, name, "emissive-map")) {
+            setOwnedPath(st, &m.emissive_map, if (nil) null else readMaterialPath(value, fname, "emissive-map"), fname);
+        } else if (std.mem.eql(u8, name, "roughness-map")) {
+            setOwnedPath(st, &m.roughness_map, if (nil) null else readMaterialPath(value, fname, "roughness-map"), fname);
+        } else if (std.mem.eql(u8, name, "shader")) {
+            if (nil) {
+                m.shader = null;
+            } else {
+                if (j.janet_checktype(value, j.JANET_NUMBER) == 0)
+                    fbl.panicFmt(&msg_buf, "fbl.ent/{s}: :shader must be a shader handle", .{fname});
+                const n = j.janet_unwrap_number(value);
+                if (!(n >= 1 and @floor(n) == n and n <= std.math.maxInt(u32)))
+                    fbl.panicFmt(&msg_buf, "fbl.ent/{s}: unknown shader handle", .{fname});
+                const handle: u32 = @intFromFloat(n);
+                if (!st.effects_state.existsShader(handle))
+                    fbl.panicFmt(&msg_buf, "fbl.ent/{s}: unknown shader handle", .{fname});
+                m.shader = handle;
+            }
+        } else {
+            fbl.panicFmt(&msg_buf, "fbl.ent/{s}: unknown material key :{s}", .{ fname, name });
+        }
+    }
+    if (m.isEmpty()) {
+        freeOverride(st.allocator, m);
+        _ = st.materials.remove(e.id());
+    }
+}
+
+fn cfunSetTint(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 2);
+    const st = state();
+    const e = idOf(argv[0], "set-tint!");
+    if (!st.store.alive(e)) j.janet_panic("fbl.ent/set-tint!: unknown entity id");
+    st.materials.ensureUnusedCapacity(st.allocator, 1) catch j.janet_panic("fbl.ent/set-tint!: out of memory");
+    const gop = st.materials.getOrPutAssumeCapacity(e.id());
+    if (!gop.found_existing) gop.value_ptr.* = .{};
+    gop.value_ptr.tint = readColor4(argv[1], "set-tint!", "color");
+    return j.janet_wrap_nil();
+}
+
+fn cfunGetTint(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 1);
+    const st = state();
+    const e = idOf(argv[0], "get-tint");
+    if (!st.store.alive(e)) j.janet_panic("fbl.ent/get-tint: unknown entity id");
+    const tint: [4]f32 = if (st.materials.getPtr(e.id())) |m| (m.tint orelse .{ 1, 1, 1, 1 }) else .{ 1, 1, 1, 1 };
+    return tuple4(tint);
+}
+
+fn cfunSetMaterial(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 2);
+    const st = state();
+    const e = idOf(argv[0], "set-material!");
+    if (!st.store.alive(e)) j.janet_panic("fbl.ent/set-material!: unknown entity id");
+    applyMaterialProps(st, e, argv[1], "set-material!");
+    return j.janet_wrap_nil();
+}
+
+fn cfunClearMaterial(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 1);
+    const st = state();
+    const e = idOf(argv[0], "clear-material!");
+    if (!st.store.alive(e)) j.janet_panic("fbl.ent/clear-material!: unknown entity id");
+    if (st.materials.fetchRemove(e.id())) |entry| freeOverride(st.allocator, &entry.value);
+    return j.janet_wrap_nil();
+}
+
 fn cfunData(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     j.janet_fixarity(argc, 1);
     const st = state();
@@ -355,4 +548,53 @@ test "ent cfuns: spawn, data bag, transforms, teardown" {
     try std.testing.expectEqual(@as(u64, 1), engine.ent.mesh_revision);
     _ = try engine.eval("(fbl.ent/remove-by-origin! :mesh)");
     try std.testing.expectEqual(@as(u64, 2), engine.ent.mesh_revision);
+}
+
+test "ent material cfuns override tint, alpha, maps, and clean up on destroy" {
+    const engine = try @import("engine.zig").Engine.boot(.{});
+    defer engine.shutdown();
+
+    const id = try engine.eval("(fbl.ent/new! :mat {:tint [1 0.5 0.25 0.75]})");
+    const id_num: u32 = @intFromFloat(j.janet_unwrap_number(id));
+    const m = engine.ent.materialOf(id_num).?;
+    try std.testing.expectEqual([4]f32{ 1, 0.5, 0.25, 0.75 }, m.tint.?);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.75), m.effectiveAlpha(), 0.0001);
+    try std.testing.expect(try engine.evalBoolean("(= [1 0.5 0.25 0.75] (fbl.ent/get-tint 1))"));
+    // Engine-managed tint stays off the private data bag.
+    try std.testing.expect(try engine.evalBoolean("(nil? (get (fbl.ent/data 1) :tint))"));
+
+    _ = try engine.eval(
+        \\(fbl.ent/set-material! 1 {:alpha 0.4 :emissive [0.2 0.4 0.6]
+        \\                       :roughness 0.25 :normal-map "n.png"
+        \\                       :emissive-map "e.png" :roughness-map "r.png"})
+    );
+    const m2 = engine.ent.materialOf(id_num).?;
+    try std.testing.expectApproxEqAbs(@as(f32, 0.3), m2.effectiveAlpha(), 0.0001);
+    try std.testing.expectEqual([3]f32{ 0.2, 0.4, 0.6 }, m2.emissive.?);
+    try std.testing.expectEqualStrings("n.png", m2.normal_map.?);
+    try std.testing.expectEqualStrings("e.png", m2.emissive_map.?);
+    try std.testing.expectEqualStrings("r.png", m2.roughness_map.?);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.25), m2.roughness.?, 0.0001);
+
+    // nil clears one key; set-tint! replaces the tint; clear-material! drops all.
+    _ = try engine.eval("(fbl.ent/set-material! 1 {:normal-map false :alpha false})");
+    try std.testing.expect(engine.ent.materialOf(id_num).?.normal_map == null);
+    try std.testing.expect(engine.ent.materialOf(id_num).?.alpha == null);
+    _ = try engine.eval("(fbl.ent/set-tint! 1 [1 0 0 1])");
+    try std.testing.expectEqual([4]f32{ 1, 0, 0, 1 }, engine.ent.materialOf(id_num).?.tint.?);
+    _ = try engine.eval("(fbl.ent/clear-material! 1)");
+    try std.testing.expect(engine.ent.materialOf(id_num) == null);
+    try std.testing.expect(try engine.evalBoolean("(= [1 1 1 1] (fbl.ent/get-tint 1))"));
+
+    // Destroying the entity frees its override; bad props throw.
+    _ = try engine.eval("(fbl.ent/set-material! 1 {:tint [0.5 0.5 0.5 1]})");
+    _ = try engine.eval("(fbl.ent/destroy! 1)");
+    try std.testing.expect(engine.ent.materialOf(id_num) == null);
+    _ = try engine.eval("(fbl.ent/new! :mat {})");
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/set-tint! 2 [2 0 0])"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/set-material! 2 {:alpha 1.5})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/set-material! 2 {:blob 1})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/set-material! 2 {:normal-map \"\"})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/set-material! 2 {:shader 99})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/set-material! 99 {:alpha 0.5})"));
 }
