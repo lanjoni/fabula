@@ -58,8 +58,8 @@ EOF
 # The engine module as an emcc-linkable object. phys/nav wire the
 # archive-backed modules and their include paths (archives must be
 # linked by the caller then, see webb_jolt_archive/webb_recast_archive).
-webb_zig_obj() {
-    local bundle=$1 main=$2 features=$3 phys=$4 nav=$5
+webb_zig_obj_into() {
+    local main=$1 out=$2 features=$3 phys=$4 nav=$5
     local optimize=${6:-safe}
     local host_deps=(--dep engine --dep raylib_h --dep raymath --dep features)
     local engine_deps=(--dep raylib_h --dep raymath --dep features)
@@ -95,7 +95,56 @@ webb_zig_obj() {
         -Mraymath="$WEBB_ROOT/src/raymath_h.zig" \
         -Mfeatures="$features" \
         "${archive_args[@]}" \
-        -femit-bin="$WEBB_TMP/$bundle.o"
+        -femit-bin="$out"
+}
+
+# Downstream game entry (scripts/wasm-build): the game's main.zig is the
+# root module and brings host + engine with it.
+webb_zig_obj() {
+    local bundle=$1 main=$2
+    shift 2
+    webb_zig_obj_into "$main" "$WEBB_TMP/$bundle.o" "$@"
+}
+
+# Shared examples host object (one per feature profile): catalog + host +
+# engine compiled once, reused by every example bundle.
+webb_example_host_obj() {
+    local profile=$1 features=$2 phys=$3 nav=$4
+    local optimize=${5:-safe}
+    local out="$WEBB_TMP/examples-host-$profile.o"
+    if [ -f "$out" ] && [ "$features" -ot "$out" ] && [ "$WEBB_ROOT/scripts/web-build" -ot "$out" ]; then
+        if [ -z "$(find "$WEBB_ROOT/src" "$WEBB_ROOT/examples" -type f -name '*.zig' -newer "$out" -print -quit)" ]; then
+            return 0
+        fi
+    fi
+    webb_zig_obj_into "$WEBB_ROOT/examples/wasm_host.zig" "$out" "$features" "$phys" "$nav" "$optimize"
+}
+
+# Tiny example entry object: forwards __main_argc_argv to the shared host.
+webb_example_entry_obj() {
+    local name=$1
+    local src="$WEBB_TMP/entry-$name.zig"
+    local out="$WEBB_TMP/$name.o"
+    cat > "$src" <<EOF
+const example_name = "$name";
+
+extern fn fabula_run_example(name_ptr: [*]const u8, name_len: usize) c_int;
+
+pub fn main() void {
+    _ = fabula_run_example(example_name.ptr, example_name.len);
+}
+
+fn emscriptenMain(_: c_int, _: [*][*:0]u8) callconv(.c) c_int {
+    _ = fabula_run_example(example_name.ptr, example_name.len);
+    return 0;
+}
+
+comptime {
+    @export(&emscriptenMain, .{ .name = "__main_argc_argv" });
+}
+EOF
+    "$WEBB_ZIG" build-obj -Osafe -target wasm32-freestanding \
+        -Mroot="$src" -femit-bin="$out"
 }
 
 # Jolt C++ (vendored zjolt) archive. Source list mirrors

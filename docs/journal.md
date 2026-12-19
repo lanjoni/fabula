@@ -3262,3 +3262,20 @@ Agents read this first; the latest entry is the current truth.
   save/load/delete, and time-demo pause/resume with physics and agent
   state (137 total); native and wasm builds plus web-guard run in
   scripts/check.
+
+- 2026-12-19 — Cut native and wasm example build time by compiling the
+  shared host + engine once instead of once per example. Native
+  examples now build a single `fabula-examples` launcher
+  (`examples/launcher.zig` + `examples/catalog.zig`); each example's
+  Zig file exports `run()` for that catalog, and `run-<example>` steps
+  pass the name. The old per-example installed binaries are gone (only
+  `fabula-examples` is installed); the 16 example modules no longer
+  duplicate the emscripten entry shim. Wasm examples link a shared
+  `examples-host-<profile>.o` (one per feature profile, built from
+  `examples/wasm_host.zig`, mtime-cached) plus a generated tiny entry
+  object; `scripts/wasm-build` keeps the old game-main path. Timings
+  here (16-core): all native examples 24s wall / 5m27 CPU -> 15s single
+  core; full wasm warm rebuild 14s -> 1.2s (selected bundle 8s -> 0.5s
+  when cached; host profiles rebuild in parallel on source changes).
+  Verified with `scripts/check`, native `run-save-demo` screenshot, and
+  headless Chromium save-demo/time-demo bundles.

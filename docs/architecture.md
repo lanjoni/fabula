@@ -64,7 +64,11 @@ rendering API, which keeps raylib calls inside the engine. The
   to check bundle size, expected physics and navigation libraries, and
   Asyncify settings. The example builder launches all selected bundles
   in parallel and accepts example names to rebuild only those bundles
-  (`scripts/wasm-compile-examples ui-demo`).
+  (`scripts/wasm-compile-examples ui-demo`). Example bundles share one
+  host object per feature profile (cached by source mtime) and add a
+  tiny entry object; native examples build one `fabula-examples`
+  launcher, and the `run-<example>` steps pass the example name. Host
+  and engine compile once instead of once per example.
 
 ## Distribution
 

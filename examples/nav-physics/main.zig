@@ -42,7 +42,7 @@ fn setup(e: *eng.Engine) anyerror!void {
     );
 }
 
-pub fn main() void {
+pub fn run() void {
     host.run(.{
         .title = "fabula nav-physics (Janet port)",
         .scripts = "examples/nav-physics/scripts",
@@ -52,15 +52,4 @@ pub fn main() void {
         .setup = setup,
     }) catch
         @panic("nav-physics: run failed");
-}
-
-fn emscriptenMain(argc: c_int, argv: [*][*:0]u8) callconv(.c) c_int {
-    _ = argc;
-    _ = argv;
-    main();
-    return 0;
-}
-
-comptime {
-    @export(&emscriptenMain, .{ .name = "__main_argc_argv" });
 }

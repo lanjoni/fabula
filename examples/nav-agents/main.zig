@@ -4,22 +4,11 @@
 // visuals script-drawn via fbl.draw.
 const host = @import("host");
 
-pub fn main() void {
+pub fn run() void {
     host.run(.{
         .title = "fabula nav-agents (Janet port)",
         .scripts = "examples/nav-agents/scripts",
         .camera_dist = 55,
     }) catch
         @panic("nav-agents: run failed");
-}
-
-fn emscriptenMain(argc: c_int, argv: [*][*:0]u8) callconv(.c) c_int {
-    _ = argc;
-    _ = argv;
-    main();
-    return 0;
-}
-
-comptime {
-    @export(&emscriptenMain, .{ .name = "__main_argc_argv" });
 }

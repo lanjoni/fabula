@@ -230,220 +230,38 @@ pub fn build(b: *std.Build) void {
     host_mod.linkLibrary(raylib_lib);
     addHostLibPath(host_mod, target);
 
-    // Static geometry batching as a pure Janet
-    // script over the shared harness: the script bakes
-    // a 528-object level via fbl.render/bake! and draws the batched
-    // entity; the setup hook feeds the script its FABULA_LIGHTS value.
-    const batch_view_mod = b.createModule(.{
-        .root_source_file = b.path("examples/batch-view/main.zig"),
+    // Native example executables share one launcher: the example
+    // modules compile host + engine once instead of once per demo.
+    const example_names = [_][]const u8{
+        "audio-demo",   "batch-view",     "feles-level", "first-person-maze",
+        "gltf-view",    "hello-main",     "input-demo",  "nav-agents",
+        "nav-physics",  "physics-shapes", "robot-arena", "save-demo",
+        "shadow-boxes", "shadowmap",      "time-demo",   "ui-demo",
+    };
+    const examples_mod = b.createModule(.{
+        .root_source_file = b.path("examples/launcher.zig"),
         .target = target,
         .optimize = optimize,
+        .link_libc = true,
         .imports = &.{
             .{ .name = "host", .module = host_mod },
             .{ .name = "engine", .module = engine_mod },
         },
     });
-    const batch_view_exe = b.addExecutable(.{
-        .name = "fabula-batch-view",
-        .root_module = batch_view_mod,
+    const examples_exe = b.addExecutable(.{
+        .name = "fabula-examples",
+        .root_module = examples_mod,
     });
-    b.installArtifact(batch_view_exe);
-
-    const batch_view_run = b.addRunArtifact(batch_view_exe);
-    const run_batch_view_step = b.step("run-batch-view", "Run the native batching demo");
-    run_batch_view_step.dependOn(&batch_view_run.step);
-
-    // gltf-view is a pure Janet script over the
-    // shared host harness (mesh auto-draw + lit shader + shadow rig);
-    // its Zig side is one host.run call.
-    const gltf_view_mod = b.createModule(.{
-        .root_source_file = b.path("examples/gltf-view/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "host", .module = host_mod }},
-    });
-    const gltf_view_exe = b.addExecutable(.{
-        .name = "fabula-gltf-view",
-        .root_module = gltf_view_mod,
-    });
-    b.installArtifact(gltf_view_exe);
-
-    const gltf_view_run = b.addRunArtifact(gltf_view_exe);
-    const run_gltf_view_step = b.step("run-gltf-view", "Run the native glTF viewer");
-    run_gltf_view_step.dependOn(&gltf_view_run.step);
-
-    // input-demo is a pure Janet script over the
-    // shared host harness — one host.run call in Zig.
-    const input_demo_mod = b.createModule(.{
-        .root_source_file = b.path("examples/input-demo/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "host", .module = host_mod },
-        },
-    });
-    const input_demo_exe = b.addExecutable(.{
-        .name = "fabula-input-demo",
-        .root_module = input_demo_mod,
-    });
-    b.installArtifact(input_demo_exe);
-
-    const input_demo_run = b.addRunArtifact(input_demo_exe);
-    const run_input_demo_step = b.step("run-input-demo", "Run the native input demo");
-    run_input_demo_step.dependOn(&input_demo_run.step);
-
-    const maze_exe = b.addExecutable(.{
-        .name = "fabula-first-person-maze",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("examples/first-person-maze/main.zig"),
-            .target = target,
-            .optimize = optimize,
-            .imports = &.{.{ .name = "host", .module = host_mod }},
-        }),
-    });
-    b.installArtifact(maze_exe);
-    const maze_run = b.addRunArtifact(maze_exe);
-    b.step("run-first-person-maze", "Run the first-person maze").dependOn(&maze_run.step);
-
-    const hello_main_mod = b.createModule(.{
-        .root_source_file = b.path("examples/hello-main/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "host", .module = host_mod },
-            .{ .name = "engine", .module = engine_mod },
-        },
-    });
-    const hello_main_exe = b.addExecutable(.{
-        .name = "fabula-hello-main",
-        .root_module = hello_main_mod,
-    });
-    b.installArtifact(hello_main_exe);
-
-    const hello_main_run = b.addRunArtifact(hello_main_exe);
-    const run_hello_main_step = b.step("run-hello-main", "Run the harness gate (Janet boot + fbl bridge)");
-    run_hello_main_step.dependOn(&hello_main_run.step);
-
-    // Audio demo: sound and music handles, positional playback, and
-    // streaming over the shared harness; the Zig side is one host.run call.
-    const audio_demo_mod = b.createModule(.{
-        .root_source_file = b.path("examples/audio-demo/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "host", .module = host_mod },
-        },
-    });
-    const audio_demo_exe = b.addExecutable(.{
-        .name = "fabula-audio-demo",
-        .root_module = audio_demo_mod,
-    });
-    b.installArtifact(audio_demo_exe);
-
-    const audio_demo_run = b.addRunArtifact(audio_demo_exe);
-    const run_audio_demo_step = b.step("run-audio-demo", "Run the native audio demo");
-    run_audio_demo_step.dependOn(&audio_demo_run.step);
-
-    // UI demo: TTF font loading, wrapped/aligned text, sprites and
-    // textures, 2D primitives and splines, world-to-screen markers, and
-    // char input over the shared harness.
-    const ui_demo_mod = b.createModule(.{
-        .root_source_file = b.path("examples/ui-demo/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "host", .module = host_mod },
-        },
-    });
-    const ui_demo_exe = b.addExecutable(.{
-        .name = "fabula-ui-demo",
-        .root_module = ui_demo_mod,
-    });
-    b.installArtifact(ui_demo_exe);
-
-    const ui_demo_run = b.addRunArtifact(ui_demo_exe);
-    const run_ui_demo_step = b.step("run-ui-demo", "Run the native UI demo");
-    run_ui_demo_step.dependOn(&ui_demo_run.step);
-
-    // Save data demo: persistent key/value storage behind fbl.storage.
-    const save_demo_mod = b.createModule(.{
-        .root_source_file = b.path("examples/save-demo/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "host", .module = host_mod },
-        },
-    });
-    const save_demo_exe = b.addExecutable(.{
-        .name = "fabula-save-demo",
-        .root_module = save_demo_mod,
-    });
-    b.installArtifact(save_demo_exe);
-
-    const save_demo_run = b.addRunArtifact(save_demo_exe);
-    const run_save_demo_step = b.step("run-save-demo", "Run the native save data demo");
-    run_save_demo_step.dependOn(&save_demo_run.step);
-
-    // Time demo: one global time scale coordinates scripts, Jolt, Recast
-    // agents, camera damping, and GLB animation playback.
-    const time_demo_mod = b.createModule(.{
-        .root_source_file = b.path("examples/time-demo/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "host", .module = host_mod },
-        },
-    });
-    const time_demo_exe = b.addExecutable(.{
-        .name = "fabula-time-demo",
-        .root_module = time_demo_mod,
-    });
-    b.installArtifact(time_demo_exe);
-
-    const time_demo_run = b.addRunArtifact(time_demo_exe);
-    const run_time_demo_step = b.step("run-time-demo", "Run the native time scale demo");
-    run_time_demo_step.dependOn(&time_demo_run.step);
-
-    // Dark room of boxes under a sweeping spot, pure Janet over
-    // the harness — the Zig side is one host.run call.
-    const shadow_boxes_mod = b.createModule(.{
-        .root_source_file = b.path("examples/shadow-boxes/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "host", .module = host_mod },
-        },
-    });
-    const shadow_boxes_exe = b.addExecutable(.{
-        .name = "fabula-shadow-boxes",
-        .root_module = shadow_boxes_mod,
-    });
-    b.installArtifact(shadow_boxes_exe);
-
-    const shadow_boxes_run = b.addRunArtifact(shadow_boxes_exe);
-    const run_shadow_boxes_step = b.step("run-shadow-boxes", "Run the native spotlight shadow demo (Janet port)");
-    run_shadow_boxes_step.dependOn(&shadow_boxes_run.step);
-
-    // Raylib shadowmap example over the shared harness:
-    // platform + cube + robot, script-owned
-    // directional light with light-set! arrow-key control; pure Janet.
-    const shadowmap_mod = b.createModule(.{
-        .root_source_file = b.path("examples/shadowmap/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "host", .module = host_mod },
-        },
-    });
-    const shadowmap_exe = b.addExecutable(.{
-        .name = "fabula-shadowmap",
-        .root_module = shadowmap_mod,
-    });
-    b.installArtifact(shadowmap_exe);
-
-    const shadowmap_run = b.addRunArtifact(shadowmap_exe);
-    const run_shadowmap_step = b.step("run-shadowmap", "Run the native directional shadowmap demo (Janet port)");
-    run_shadowmap_step.dependOn(&shadowmap_run.step);
+    b.installArtifact(examples_exe);
+    for (example_names) |name| {
+        const example_run = b.addRunArtifact(examples_exe);
+        example_run.addArg(name);
+        const example_step = b.step(
+            b.fmt("run-{s}", .{name}),
+            b.fmt("Run the native {s} example", .{name}),
+        );
+        example_step.dependOn(&example_run.step);
+    }
 
     // Dev tool: regenerates the fbl editor stubs (scripts/lib/fbl/) from
     // the engine's bound cfuns. Native only; needs cwd = repo root.
@@ -457,97 +275,8 @@ pub fn build(b: *std.Build) void {
         .name = "fabula-gen-stubs",
         .root_module = gen_stubs_mod,
     });
-    b.installArtifact(gen_stubs_exe);
 
     const gen_stubs_run = b.addRunArtifact(gen_stubs_exe);
     const gen_stubs_step = b.step("gen-stubs", "Regenerate the fbl editor stubs from the engine cfuns");
     gen_stubs_step.dependOn(&gen_stubs_run.step);
-
-    // physics-shapes and nav-agents as pure Janet
-    // scripts over the shared host harness (fbl.phys + fbl.nav cfuns;
-    // script-drawn visuals via fbl.draw). The native engine module
-    // already links zjolt + zrecast, so the ports need only host.
-    const physics_shapes_mod = b.createModule(.{
-        .root_source_file = b.path("examples/physics-shapes/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "host", .module = host_mod }},
-    });
-    const physics_shapes_exe = b.addExecutable(.{
-        .name = "fabula-physics-shapes",
-        .root_module = physics_shapes_mod,
-    });
-    b.installArtifact(physics_shapes_exe);
-
-    const physics_shapes_run = b.addRunArtifact(physics_shapes_exe);
-    const run_physics_shapes_step = b.step("run-physics-shapes", "Run the native physics shapes demo (Janet port)");
-    run_physics_shapes_step.dependOn(&physics_shapes_run.step);
-
-    const nav_agents_mod = b.createModule(.{
-        .root_source_file = b.path("examples/nav-agents/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "host", .module = host_mod }},
-    });
-    const nav_agents_exe = b.addExecutable(.{
-        .name = "fabula-nav-agents",
-        .root_module = nav_agents_mod,
-    });
-    b.installArtifact(nav_agents_exe);
-
-    const nav_agents_run = b.addRunArtifact(nav_agents_exe);
-    const run_nav_agents_step = b.step("run-nav-agents", "Run the native navmesh agents demo (Janet port)");
-    run_nav_agents_step.dependOn(&nav_agents_run.step);
-
-    // nav-physics as a pure Janet script over the
-    // shared harness (fbl.nav + fbl.phys + fbl.camera). The native
-    // engine module already links zjolt + zrecast, so the port needs
-    // only host.
-    const nav_physics_mod = b.createModule(.{
-        .root_source_file = b.path("examples/nav-physics/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "host", .module = host_mod },
-            .{ .name = "engine", .module = engine_mod },
-        },
-    });
-    const nav_physics_exe = b.addExecutable(.{
-        .name = "fabula-nav-physics",
-        .root_module = nav_physics_mod,
-    });
-    b.installArtifact(nav_physics_exe);
-
-    const nav_physics_run = b.addRunArtifact(nav_physics_exe);
-    const run_nav_physics_step = b.step("run-nav-physics", "Run the native nav+physics pushables demo (Janet port)");
-    run_nav_physics_step.dependOn(&nav_physics_run.step);
-
-    const robot_arena_mod = b.createModule(.{
-        .root_source_file = b.path("examples/robot-arena/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{.{ .name = "host", .module = host_mod }},
-    });
-    const robot_arena_exe = b.addExecutable(.{
-        .name = "fabula-robot-arena",
-        .root_module = robot_arena_mod,
-    });
-    b.installArtifact(robot_arena_exe);
-
-    const robot_arena_run = b.addRunArtifact(robot_arena_exe);
-    const run_robot_arena_step = b.step("run-robot-arena", "Run the native Robot Arena demo");
-    run_robot_arena_step.dependOn(&robot_arena_run.step);
-
-    const feles_level = b.addExecutable(.{
-        .name = "fabula-feles-level",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("examples/feles-level/main.zig"),
-            .target = target,
-            .optimize = optimize,
-            .imports = &.{.{ .name = "host", .module = host_mod }},
-        }),
-    });
-    b.installArtifact(feles_level);
-    const run_feles_level = b.step("run-feles-level", "Run Feles Tales Level 1");
-    run_feles_level.dependOn(&b.addRunArtifact(feles_level).step);
 }
