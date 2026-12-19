@@ -3446,3 +3446,15 @@ Agents read this first; the latest entry is the current truth.
   settings with Up/Down (step 0.008, clamped to 0.008..0.12, default
   0.042), matching the raylib fog-example control shape; the panel shows
   the live density value.
+
+- 2026-12-19 — Fog matched to the raylib fog-rendering example: added
+  `:start` to `fbl.render/set-fog!` (clear distance before fog begins,
+  default 0; `nil` resets it) and `fogStart` in the lit shader. Robot
+  Arena now uses `:start 11`, density 0.075, and a fog color matching the
+  clear background, so the player and nearby enemies stay crisp while
+  the far arena fades into the background; Up/Down still steps density.
+
+- 2026-12-19 — Floor grid and arena walls moved from flat `fbl.draw`
+  primitives to lit/baked scene meshes so they respect lighting and fog
+  (the flat primitives bypass the lit shader). The arena grid is two
+  baked thin-cube batches and the boundary walls are lit cube entities.

@@ -636,7 +636,9 @@ set until changed.
 ### `(fbl.render/set-fog! props)` / `(fbl.render/set-fog! nil)`
 
 Enable distance fog in the lit shader. `props` accepts `:color [r g b]`,
-`:density n` (`0` disables), and `:enabled bool`. `nil` disables fog.
+`:density n` (`0` disables), `:start n` (clear distance in front of the
+camera before fog begins, default `0`), and `:enabled bool`. `nil`
+disables fog and resets the start distance.
 
 ### `(fbl.render/set-skybox! props)` / `(fbl.render/set-skybox! nil)`
 

@@ -1180,7 +1180,8 @@ test "robot-arena HUD and settings use the UI font and runtime UI scale" {
     }
     try std.testing.expect(saw_health);
     try std.testing.expect(engine.effects.fog.enabled);
-    try std.testing.expectApproxEqAbs(@as(f32, 0.042), engine.effects.fog.density, 0.0001);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.075), engine.effects.fog.density, 0.0001);
+    try std.testing.expectApproxEqAbs(@as(f32, 11), engine.effects.fog.start, 0.0001);
     try std.testing.expect(engine.effects.post.enabled());
     try std.testing.expect(engine.effects.post.shader != null);
     try std.testing.expectEqual(@as(usize, 1), engine.effects.shaders.count());
@@ -1236,14 +1237,15 @@ test "robot-arena HUD and settings use the UI font and runtime UI scale" {
     engine.input.poll(.{ .keys = &.{265} });
     try engine.runFrame(1.0 / 60.0);
     engine.input.endFrame();
-    try std.testing.expectApproxEqAbs(@as(f32, 0.05), engine.effects.fog.density, 0.0001);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.083), engine.effects.fog.density, 0.0001);
     engine.input.poll(.{ .keys = &.{} });
     try engine.runFrame(1.0 / 60.0);
     engine.input.endFrame();
     engine.input.poll(.{ .keys = &.{264} });
     try engine.runFrame(1.0 / 60.0);
     engine.input.endFrame();
-    try std.testing.expectApproxEqAbs(@as(f32, 0.042), engine.effects.fog.density, 0.0001);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.075), engine.effects.fog.density, 0.0001);
+    try std.testing.expectApproxEqAbs(@as(f32, 11), engine.effects.fog.start, 0.0001);
     engine.input.poll(.{ .keys = &.{} });
     try engine.runFrame(1.0 / 60.0);
     engine.input.endFrame();

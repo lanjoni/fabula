@@ -29,7 +29,6 @@
   {:arena {:create (fn []
                      (set arena-light (arena/create! enemy/radius))
                      (fx/create!))
-           :update (fn [_] (arena/draw!))
            :destroy (fn []
                       (fx/destroy!)
                       (arena/destroy! arena-light))}

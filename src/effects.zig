@@ -21,6 +21,7 @@ pub const Fog = struct {
     enabled: bool = false,
     color: [3]f32 = .{ 0.5, 0.6, 0.7 },
     density: f32 = 0,
+    start: f32 = 0,
 };
 
 pub const Skybox = struct {

@@ -114,7 +114,7 @@ Scene ambient color the lit shader adds to every fragment (default from the engi
 (def set-fog!
   "(fbl.render/set-fog! props) / (fbl.render/set-fog! nil)
 
-Scene distance fog in the lit shader. props accepts :color [r g b] floats, :density n (0 disables), and :enabled bool. nil turns fog off."
+Scene distance fog in the lit shader. props accepts :color [r g b] floats, :density n (0 disables), :start (clear distance before fog begins, default 0), and :enabled bool. nil turns fog off."
   nil)
 
 (def set-fps-cap!

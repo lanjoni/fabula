@@ -15,7 +15,7 @@ pub fn register(env: [*c]j.JanetTable, s: *effects.State) fbl.Error!void {
     j.janet_def(mod, "load-shader!", j.janet_wrap_cfunction(&cfunLoadShader), "(fbl.render/load-shader! vertex-path fragment-path) -> handle\n(fbl.render/load-shader! {:vertex path :fragment path :vertex-es2 path? :fragment-es2 path?}) -> handle\n\nLoad a custom GLSL shader from source files (native or web virtual FS paths). The map form can carry separate ES2 sources for web builds; the 2-path form uses the same files on both targets. Custom shaders use raylib's material attribute/uniform names (vertexPosition, vertexTexCoord, vertexNormal, vertexColor, mvp, matModel, matNormal, texture0, colDiffuse). Use the handle with fbl.ent/set-material! :shader and set uniforms with fbl.render/shader-set!.");
     j.janet_def(mod, "unload-shader!", j.janet_wrap_cfunction(&cfunUnloadShader), "(fbl.render/unload-shader! handle)\n\nRelease a custom shader handle.");
     j.janet_def(mod, "shader-set!", j.janet_wrap_cfunction(&cfunShaderSet), "(fbl.render/shader-set! handle props)\n\nSet custom shader uniforms. props maps uniform names to a number or a 1-4 number tuple. Values stay set until changed.");
-    j.janet_def(mod, "set-fog!", j.janet_wrap_cfunction(&cfunSetFog), "(fbl.render/set-fog! props) / (fbl.render/set-fog! nil)\n\nScene distance fog in the lit shader. props accepts :color [r g b] floats, :density n (0 disables), and :enabled bool. nil turns fog off.");
+    j.janet_def(mod, "set-fog!", j.janet_wrap_cfunction(&cfunSetFog), "(fbl.render/set-fog! props) / (fbl.render/set-fog! nil)\n\nScene distance fog in the lit shader. props accepts :color [r g b] floats, :density n (0 disables), :start (clear distance before fog begins, default 0), and :enabled bool. nil turns fog off.");
     j.janet_def(mod, "set-skybox!", j.janet_wrap_cfunction(&cfunSetSkybox), "(fbl.render/set-skybox! props) / (fbl.render/set-skybox! nil)\n\nFull-screen skybox behind the 3D scene. props accepts :texture (equirectangular image path), :top/:horizon/:bottom gradient colors [r g b], and :enabled bool (default true). nil turns the skybox off.");
     j.janet_def(mod, "set-post!", j.janet_wrap_cfunction(&cfunSetPost), "(fbl.render/set-post! props) / (fbl.render/set-post! nil)\n\n3D scene post-processing: :tonemap (:none, :reinhard, :aces), :bloom n (0 disables), :aa (:none, :fxaa), and :shader handle (a custom post shader from fbl.render/load-shader! that replaces the built-in post shader; false clears it). nil resets all post effects off. The 2D overlay stays crisp.");
     try fbl.merge(env, "render");
@@ -159,6 +159,7 @@ fn cfunSetFog(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     if (j.janet_checktype(argv[0], j.JANET_NIL) != 0) {
         st.fog.enabled = false;
         st.fog.density = 0;
+        st.fog.start = 0;
         return j.janet_wrap_nil();
     }
     if (!fbl.isMap(argv[0]))
@@ -175,6 +176,14 @@ fn cfunSetFog(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
             j.janet_panic("fbl.render/set-fog!: :density must be a finite number");
         if (d < 0) j.janet_panic("fbl.render/set-fog!: :density must be >= 0");
         fog.density = d;
+    }
+    const ks = j.janet_ckeywordv("start");
+    const sv = j.janet_get(props, ks);
+    if (j.janet_checktype(sv, j.JANET_NIL) == 0) {
+        const start = fbl.finiteFloat(sv) orelse
+            j.janet_panic("fbl.render/set-fog!: :start must be a finite number");
+        if (start < 0) j.janet_panic("fbl.render/set-fog!: :start must be >= 0");
+        fog.start = start;
     }
     const ke = j.janet_ckeywordv("enabled");
     const ev = j.janet_get(props, ke);
@@ -294,11 +303,13 @@ test "effect cfuns validate props and store state" {
     const engine = try test_engine.Engine.boot(.{});
     defer engine.shutdown();
 
-    _ = try engine.eval("(fbl.render/set-fog! {:color [0.2 0.3 0.4] :density 0.05})");
+    _ = try engine.eval("(fbl.render/set-fog! {:color [0.2 0.3 0.4] :density 0.05 :start 8})");
     try std.testing.expect(engine.effects.fog.enabled);
     try std.testing.expectApproxEqAbs(@as(f32, 0.05), engine.effects.fog.density, 0.0001);
+    try std.testing.expectApproxEqAbs(@as(f32, 8), engine.effects.fog.start, 0.0001);
     _ = try engine.eval("(fbl.render/set-fog! nil)");
     try std.testing.expect(!engine.effects.fog.enabled);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), engine.effects.fog.start, 0.0001);
 
     _ = try engine.eval("(fbl.render/set-skybox! {:texture \"sky.png\" :top [0.1 0.2 0.3]})");
     try std.testing.expect(engine.effects.skybox.enabled);
@@ -315,6 +326,8 @@ test "effect cfuns validate props and store state" {
     try std.testing.expect(!engine.effects.post.enabled());
 
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/set-fog! {:density -1})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/set-fog! {:start -1})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/set-fog! {:start (quote nan)})"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/set-post! {:tonemap :blob})"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/set-post! {:aa :msaa})"));
     try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/set-skybox! {:texture \"\"})"));

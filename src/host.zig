@@ -1271,7 +1271,7 @@ fn frameOnce(h: *Harness, web_now: f64) void {
         h.shadow_set = false;
     }
     h.script_lights = hookup != null;
-    lit_shader.setFog(lit, h.material_locs, e.effects.fog.enabled, e.effects.fog.color, e.effects.fog.density);
+    lit_shader.setFog(lit, h.material_locs, e.effects.fog.enabled, e.effects.fog.color, e.effects.fog.density, e.effects.fog.start);
 
     e.render.beginFrame();
 
