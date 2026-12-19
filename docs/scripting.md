@@ -189,7 +189,11 @@ Scene-wide looks live in `fbl.render`: `set-fog!`,
 `set-skybox!`, `set-post!`, and custom shaders from `load-shader!`
 (assign with `:shader` in the material map and update uniforms with
 `shader-set!`). Post-processing renders the 3D scene offscreen and
-leaves 2D overlay drawing untouched.
+leaves 2D overlay drawing untouched. `set-post!` also accepts `:shader`
+for a custom post shader that receives the scene as `texture0` plus
+`texelSize` and `aspect`, replacing the built-in post shader. The
+[effects demo](../examples/effects-demo/scripts/main.janet) uses this
+for its toggleable fisheye lens (`L`).
 
 ## Save data
 

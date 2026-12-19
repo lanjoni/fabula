@@ -1124,7 +1124,8 @@ fn frameOnce(h: *Harness, web_now: f64) void {
     // 3D scene target: internal render texture when a script set a
     // resolution or post-processing needs an offscreen pass. The overlay
     // below stays viewport pixels.
-    var post_active = e.effects.post.enabled() and h.fx_post.shader.id != 0;
+    const post_custom = if (e.effects.post.shader) |handle| store.shaders.get(handle) else null;
+    var post_active = e.effects.post.enabled() and (post_custom != null or h.fx_post.shader.id != 0);
     var scene_rt = h.sctl.rt;
     if (post_active and scene_rt == null) {
         scene_rt = ensurePostRt(h);
@@ -1282,7 +1283,7 @@ fn frameOnce(h: *Harness, web_now: f64) void {
         const vw: f32 = @floatFromInt(rl.GetScreenWidth());
         const vh: f32 = @floatFromInt(rl.GetScreenHeight());
         if (post_active) {
-            h.fx_post.draw(rt, e.effects.post, vw, vh);
+            h.fx_post.draw(rt, e.effects.post, vw, vh, post_custom);
         } else {
             // GL textures draw bottom-up: the source rect flips row order.
             const tw: f32 = @floatFromInt(rt.texture.width);

@@ -592,7 +592,10 @@ disables the skybox.
 
 Apply post-processing to the 3D scene while the overlay stays crisp.
 `props` accepts `:tonemap` (`:none`, `:reinhard`, `:aces`), `:bloom n`
-(`0` disables), and `:aa` (`:none`, `:fxaa`). `nil` resets all post
+(`0` disables), `:aa` (`:none`, `:fxaa`), and `:shader handle` for a
+custom post shader from `fbl.render/load-shader!` (`false` clears it).
+A custom post shader replaces the built-in post shader and receives
+`texture0` plus `texelSize` and `aspect` uniforms. `nil` resets all post
 effects.
 
 ### `(fbl.render/stats)`

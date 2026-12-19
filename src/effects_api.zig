@@ -17,7 +17,7 @@ pub fn register(env: [*c]j.JanetTable, s: *effects.State) fbl.Error!void {
     j.janet_def(mod, "shader-set!", j.janet_wrap_cfunction(&cfunShaderSet), "(fbl.render/shader-set! handle props)\n\nSet custom shader uniforms. props maps uniform names to a number or a 1-4 number tuple. Values stay set until changed.");
     j.janet_def(mod, "set-fog!", j.janet_wrap_cfunction(&cfunSetFog), "(fbl.render/set-fog! props) / (fbl.render/set-fog! nil)\n\nScene distance fog in the lit shader. props accepts :color [r g b] floats, :density n (0 disables), and :enabled bool. nil turns fog off.");
     j.janet_def(mod, "set-skybox!", j.janet_wrap_cfunction(&cfunSetSkybox), "(fbl.render/set-skybox! props) / (fbl.render/set-skybox! nil)\n\nFull-screen skybox behind the 3D scene. props accepts :texture (equirectangular image path), :top/:horizon/:bottom gradient colors [r g b], and :enabled bool (default true). nil turns the skybox off.");
-    j.janet_def(mod, "set-post!", j.janet_wrap_cfunction(&cfunSetPost), "(fbl.render/set-post! props) / (fbl.render/set-post! nil)\n\n3D scene post-processing: :tonemap (:none, :reinhard, :aces), :bloom n (0 disables), and :aa (:none, :fxaa). nil resets all post effects off. The 2D overlay stays crisp.");
+    j.janet_def(mod, "set-post!", j.janet_wrap_cfunction(&cfunSetPost), "(fbl.render/set-post! props) / (fbl.render/set-post! nil)\n\n3D scene post-processing: :tonemap (:none, :reinhard, :aces), :bloom n (0 disables), :aa (:none, :fxaa), and :shader handle (a custom post shader from fbl.render/load-shader! that replaces the built-in post shader; false clears it). nil resets all post effects off. The 2D overlay stays crisp.");
     try fbl.merge(env, "render");
 }
 
@@ -259,6 +259,18 @@ fn cfunSetPost(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
             j.janet_panic("fbl.render/set-post!: :bloom must be a finite number");
         if (b < 0) j.janet_panic("fbl.render/set-post!: :bloom must be >= 0");
         post.bloom = b;
+    }
+    const ks = j.janet_ckeywordv("shader");
+    const sv = j.janet_get(props, ks);
+    if (j.janet_checktype(sv, j.JANET_NIL) == 0) {
+        if (j.janet_checktype(sv, j.JANET_BOOLEAN) != 0 and j.janet_truthy(sv) == 0) {
+            post.shader = null;
+        } else {
+            const handle = readHandle(sv, "set-post!");
+            if (!st.existsShader(handle))
+                j.janet_panic("fbl.render/set-post!: unknown shader handle");
+            post.shader = handle;
+        }
     }
     const ka = j.janet_ckeywordv("aa");
     const av = j.janet_get(props, ka);

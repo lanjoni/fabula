@@ -3359,3 +3359,15 @@ Agents read this first; the latest entry is the current truth.
   correctly ordered. Gates: engine tests, safe native build,
   effects-demo native + headless Chromium screenshots, and
   `scripts/check`.
+
+- 2026-12-19 — Added custom post shader support to `fbl.render/set-post!`
+  `:shader handle` (validated shader handle; `false` clears; custom
+  post shaders replace the built-in post shader and receive `texture0`,
+  `texelSize`, and `aspect`). The effects demo loads a GL33/ES2 fisheye
+  lens shader and toggles it with `L`, keeping the HUD undistorted. The
+  lens uses a corner-normalized barrel mapping (center magnified, edges
+  compressed, no black corners) and the demo clears `:shader` with
+  `false` when turning the lens off. Engine tests cover the on/off
+  toggle and shader loading. Gates: `zig build test`, native
+  effects-demo fisheye screenshot, wasm bundles with web-guard, and
+  `scripts/example-index check`.

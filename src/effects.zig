@@ -35,9 +35,10 @@ pub const Post = struct {
     tonemap: Tonemap = .none,
     bloom: f32 = 0,
     fxaa: bool = false,
+    shader: ?u32 = null,
 
     pub fn enabled(self: Post) bool {
-        return self.tonemap != .none or self.bloom > 0 or self.fxaa;
+        return self.tonemap != .none or self.bloom > 0 or self.fxaa or self.shader != null;
     }
 };
 

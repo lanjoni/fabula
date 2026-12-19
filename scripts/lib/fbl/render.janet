@@ -120,7 +120,7 @@ Gamma-correct output (pow 1/2.2): the brighter, warmed raylib-example look. Defa
 (def set-post!
   "(fbl.render/set-post! props) / (fbl.render/set-post! nil)
 
-3D scene post-processing: :tonemap (:none, :reinhard, :aces), :bloom n (0 disables), and :aa (:none, :fxaa). nil resets all post effects off. The 2D overlay stays crisp."
+3D scene post-processing: :tonemap (:none, :reinhard, :aces), :bloom n (0 disables), :aa (:none, :fxaa), and :shader handle (a custom post shader from fbl.render/load-shader! that replaces the built-in post shader; false clears it). nil resets all post effects off. The 2D overlay stays crisp."
   nil)
 
 (def set-resolution!

@@ -1240,7 +1240,7 @@ test "effects-demo script exercises materials, skybox, fog, post, and custom sha
     try std.testing.expectEqual(effects.Tonemap.aces, engine.effects.post.tonemap);
     try std.testing.expect(engine.effects.post.fxaa);
     try std.testing.expectApproxEqAbs(@as(f32, 0.9), engine.effects.post.bloom, 0.0001);
-    try std.testing.expectEqual(@as(usize, 1), engine.effects.shaders.count());
+    try std.testing.expectEqual(@as(usize, 2), engine.effects.shaders.count());
     try std.testing.expectEqual(@as(usize, 6), engine.ent.store.entries.items.len);
     try std.testing.expectApproxEqAbs(@as(f32, 0.35), engine.ent.materialOf(3).?.alpha.?, 0.0001);
     try std.testing.expectEqualStrings("examples/effects-demo/assets/normal.png", engine.ent.materialOf(4).?.normal_map.?);
@@ -1249,6 +1249,23 @@ test "effects-demo script exercises materials, skybox, fog, post, and custom sha
     try std.testing.expectEqual(@as(u32, 1), engine.ent.materialOf(6).?.shader.?);
     try std.testing.expect(engine.ent.materialOf(5).?.emissive != null);
     try std.testing.expect(S.last_len == 5 and std.mem.eql(u8, S.last_name[0..S.last_len], "pulse"));
+
+    // L toggles the custom fisheye lens post shader (handle 2) on and off.
+    engine.input.poll(.{ .keys = &.{76} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expectEqual(@as(?u32, 2), engine.effects.post.shader);
+    try std.testing.expect(engine.effects.post.enabled());
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    engine.input.poll(.{ .keys = &.{76} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expectEqual(@as(?u32, null), engine.effects.post.shader);
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
 
     // Space starts the damage-flash demo: target entity 2 blinks via material override.
     engine.input.poll(.{ .keys = &.{32} });

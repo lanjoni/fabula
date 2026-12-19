@@ -347,24 +347,38 @@ pub const Post = struct {
         settings: effects.Post,
         width: f32,
         height: f32,
+        custom_shader: ?rl.Shader,
     ) void {
         const tw: f32 = @floatFromInt(rt.texture.width);
         const th: f32 = @floatFromInt(rt.texture.height);
         const scale = @min(width / tw, height / th);
         var texel: [2]f32 = .{ 1.0 / tw, 1.0 / th };
-        var tonemap: f32 = switch (settings.tonemap) {
-            .none => 0,
-            .reinhard => 1,
-            .aces => 2,
-        };
-        var bloom = settings.bloom;
-        var fxaa: f32 = if (settings.fxaa) 1 else 0;
+        var aspect: f32 = width / @max(1, height);
+        var active = self.shader;
+        if (custom_shader) |sh| {
+            if (sh.id != 0) active = sh;
+        }
+        if (active.id == 0) return;
 
-        rl.BeginShaderMode(self.shader);
-        rl.SetShaderValue(self.shader, self.texel_size, &texel, rl.SHADER_UNIFORM_VEC2);
-        rl.SetShaderValue(self.shader, self.tonemap, &tonemap, rl.SHADER_UNIFORM_FLOAT);
-        rl.SetShaderValue(self.shader, self.bloom, &bloom, rl.SHADER_UNIFORM_FLOAT);
-        rl.SetShaderValue(self.shader, self.fxaa, &fxaa, rl.SHADER_UNIFORM_FLOAT);
+        rl.BeginShaderMode(active);
+        if (custom_shader != null and active.id != self.shader.id) {
+            const texel_loc = rl.GetShaderLocation(active, "texelSize");
+            if (texel_loc != -1) rl.SetShaderValue(active, texel_loc, &texel, rl.SHADER_UNIFORM_VEC2);
+            const aspect_loc = rl.GetShaderLocation(active, "aspect");
+            if (aspect_loc != -1) rl.SetShaderValue(active, aspect_loc, &aspect, rl.SHADER_UNIFORM_FLOAT);
+        } else {
+            var tonemap: f32 = switch (settings.tonemap) {
+                .none => 0,
+                .reinhard => 1,
+                .aces => 2,
+            };
+            var bloom = settings.bloom;
+            var fxaa: f32 = if (settings.fxaa) 1 else 0;
+            rl.SetShaderValue(active, self.texel_size, &texel, rl.SHADER_UNIFORM_VEC2);
+            rl.SetShaderValue(active, self.tonemap, &tonemap, rl.SHADER_UNIFORM_FLOAT);
+            rl.SetShaderValue(active, self.bloom, &bloom, rl.SHADER_UNIFORM_FLOAT);
+            rl.SetShaderValue(active, self.fxaa, &fxaa, rl.SHADER_UNIFORM_FLOAT);
+        }
         rl.DrawTexturePro(
             rt.texture,
             .{ .x = 0, .y = 0, .width = tw, .height = -th },

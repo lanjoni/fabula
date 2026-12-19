@@ -16,6 +16,8 @@
 (def- flash-duration 0.7)
 
 (var shader nil)
+(var lens-shader nil)
+(var lens-on false)
 (var point-light nil)
 (var fill-light nil)
 (var target nil)
@@ -34,7 +36,8 @@
   {:key->action {fbl.keys/space :flash
                  fbl.keys/f :fog
                  fbl.keys/k :sky
-                 fbl.keys/p :post}})
+                 fbl.keys/p :post
+                 fbl.keys/l :lens}})
 
 (defn- apply-flash! [on?]
   (when (not= flash-shown on?)
@@ -61,11 +64,24 @@
     (fbl.render/set-skybox! sky-settings)
     (fbl.render/set-skybox! nil)))
 
+(defn- post-props []
+  (if lens-on
+    (merge post-settings {:shader lens-shader})
+    (merge post-settings {:shader false})))
+
+(defn- apply-post! []
+  (if post-on
+    (fbl.render/set-post! (post-props))
+    (fbl.render/set-post! nil)))
+
 (defn- toggle-post! []
   (set post-on (not post-on))
-  (if post-on
-    (fbl.render/set-post! post-settings)
-    (fbl.render/set-post! nil)))
+  (apply-post!))
+
+(defn- toggle-lens! []
+  (set lens-on (not lens-on))
+  (when lens-on (set post-on true))
+  (apply-post!))
 
 (fbl.scene/register!
   {:world
@@ -82,6 +98,13 @@
               :fragment (string asset-dir "custom.fs")
               :vertex-es2 (string asset-dir "custom.es2.vs")
               :fragment-es2 (string asset-dir "custom.es2.fs")}))
+      (set lens-shader
+           (fbl.render/load-shader!
+             {:vertex (string asset-dir "fisheye.vs")
+              :fragment (string asset-dir "fisheye.fs")
+              :vertex-es2 (string asset-dir "fisheye.es2.vs")
+              :fragment-es2 (string asset-dir "fisheye.es2.fs")}))
+      (fbl.render/shader-set! lens-shader {:strength 0.75})
       (set point-light
            (fbl.render/light-add! {:kind :point
                                    :pos [4 5 3]
@@ -149,21 +172,24 @@
         (when (fbl.input/just-pressed? :fog) (toggle-fog!))
         (when (fbl.input/just-pressed? :sky) (toggle-sky!))
         (when (fbl.input/just-pressed? :post) (toggle-post!))
+        (when (fbl.input/just-pressed? :lens) (toggle-lens!))
 
         (let [yaw (+ elapsed 0.55)]
           (fbl.ent/set-rot! portal [0 (math/sin (/ yaw 2)) 0 (math/cos (/ yaw 2))]))
 
         (fbl.draw/text! "Fabula effects demo" 20 18 28 [235 242 248])
-        (fbl.draw/text! "Space damage flash   F fog   K skybox   P post" 20 54 17 [170 190 206])
+        (fbl.draw/text! "Space damage flash   F fog   K skybox   P post   L lens" 20 54 17 [170 190 206])
         (fbl.draw/text! (string "fog " (if fog-on "on" "off")
                                 "   skybox " (if sky-on "on" "off")
-                                "   post " (if post-on "on" "off"))
+                                "   post " (if post-on "on" "off")
+                                "   lens " (if lens-on "on" "off"))
                         20 80 16 [140 170 190])))
     :destroy
     (fn []
       (fbl.ent/remove-by-origin! :effects-demo)
       (fbl.render/light-remove! point-light)
       (fbl.render/light-remove! fill-light)
+      (fbl.render/unload-shader! lens-shader)
       (fbl.render/unload-shader! shader)
       (fbl.render/set-fog! nil)
       (fbl.render/set-skybox! nil)
