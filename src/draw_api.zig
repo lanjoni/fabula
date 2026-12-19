@@ -26,22 +26,22 @@ pub fn register(env: [*c]j.JanetTable, q: *draw.Queue, ui_state: *ui.State) fbl.
     j.janet_def(mod, "line!", j.janet_wrap_cfunction(jz.cfun("line!", line)), "(fbl.draw/line! from to color)\n\nQueue a 3D line segment from to.");
     j.janet_def(mod, "plane!", j.janet_wrap_cfunction(jz.cfun("plane!", plane)), "(fbl.draw/plane! pos [hx hz] color)\n\nQueue a solid ground plane.");
     j.janet_def(mod, "grid!", j.janet_wrap_cfunction(jz.cfun("grid!", grid)), "(fbl.draw/grid! rows spacing)\n\nQueue the debug grid rows x rows.");
-    j.janet_def(mod, "text!", j.janet_wrap_cfunction(&cfunText), "(fbl.draw/text! string x y size color opts?) / (fbl.draw/text! string x y size color)\n\nQueue 2D text at x y (viewport pixels), font size in pixels. The optional opts map supports :font (a handle from fbl.render/load-font!, default built-in), :align (:left :center :right), :valign (:top :middle :bottom), :width (wrap width in pixels), :line-height (multiplier, default 1.2), and :spacing (letter spacing, default 1). With :width, words wrap to the width; long words split by character.");
-    j.janet_def(mod, "text-size", j.janet_wrap_cfunction(&cfunTextSize), "(fbl.draw/text-size string size opts?) -> {:width n :height n :lines n}\n\nMeasure text using the same size and opts as fbl.draw/text! (without align/valign). Returns the wrapped block width and height in pixels and the line count.");
-    j.janet_def(mod, "circle-wires!", j.janet_wrap_cfunction(jz.cfun("circle-wires!", circleWires)), "(fbl.draw/circle-wires! center radius color)\n\nQueue a 2D circle outline in viewport pixels. The center is [x y] and the radius must be positive.");
-    j.janet_def(mod, "circle!", j.janet_wrap_cfunction(jz.cfun("circle!", circle)), "(fbl.draw/circle! center radius color)\n\nQueue a filled 2D circle in viewport pixels.");
-    j.janet_def(mod, "ellipse!", j.janet_wrap_cfunction(jz.cfun("ellipse!", ellipse)), "(fbl.draw/ellipse! center radii color)\n\nQueue a filled 2D ellipse. center is [x y] and radii is [rx ry] in viewport pixels.");
+    j.janet_def(mod, "text!", j.janet_wrap_cfunction(&cfunText), "(fbl.draw/text! string x y size color opts?) / (fbl.draw/text! string x y size color)\n\nQueue 2D text at x y in UI units (viewport pixels multiplied by fbl.render/ui-scale). The optional opts map supports :font (a handle from fbl.render/load-font!, default built-in), :align (:left :center :right), :valign (:top :middle :bottom), :width (wrap width in UI units), :line-height (multiplier, default 1.2), and :spacing (letter spacing in UI units, default 1). With :width, words wrap to the width; long words split by character.");
+    j.janet_def(mod, "text-size", j.janet_wrap_cfunction(&cfunTextSize), "(fbl.draw/text-size string size opts?) -> {:width n :height n :lines n}\n\nMeasure text using the same size and opts as fbl.draw/text! (without align/valign). Returns the wrapped block width and height in UI units and the line count. Results compose with other fbl.draw calls at the current UI scale.");
+    j.janet_def(mod, "circle-wires!", j.janet_wrap_cfunction(jz.cfun("circle-wires!", circleWires)), "(fbl.draw/circle-wires! center radius color)\n\nQueue a 2D circle outline in UI units. The center is [x y] and the radius must be positive.");
+    j.janet_def(mod, "circle!", j.janet_wrap_cfunction(jz.cfun("circle!", circle)), "(fbl.draw/circle! center radius color)\n\nQueue a filled 2D circle in UI units.");
+    j.janet_def(mod, "ellipse!", j.janet_wrap_cfunction(jz.cfun("ellipse!", ellipse)), "(fbl.draw/ellipse! center radii color)\n\nQueue a filled 2D ellipse. center is [x y] and radii is [rx ry] in UI units.");
     j.janet_def(mod, "ellipse-wires!", j.janet_wrap_cfunction(jz.cfun("ellipse-wires!", ellipseWires)), "(fbl.draw/ellipse-wires! center radii color)\n\nQueue a 2D ellipse outline.");
-    j.janet_def(mod, "line-2d!", j.janet_wrap_cfunction(&cfunLine2d), "(fbl.draw/line-2d! from to color thickness?)\n\nQueue a 2D line segment in viewport pixels. Optional thickness defaults to 1.");
+    j.janet_def(mod, "line-2d!", j.janet_wrap_cfunction(&cfunLine2d), "(fbl.draw/line-2d! from to color thickness?)\n\nQueue a 2D line segment in UI units. Optional thickness defaults to 1.");
     j.janet_def(mod, "triangle!", j.janet_wrap_cfunction(jz.cfun("triangle!", triangle)), "(fbl.draw/triangle! a b c color)\n\nQueue a filled 2D triangle from three [x y] points.");
     j.janet_def(mod, "triangle-wires!", j.janet_wrap_cfunction(jz.cfun("triangle-wires!", triangleWires)), "(fbl.draw/triangle-wires! a b c color)\n\nQueue a 2D triangle outline.");
     j.janet_def(mod, "polygon!", j.janet_wrap_cfunction(jz.cfun("polygon!", polygon)), "(fbl.draw/polygon! points color)\n\nQueue a filled convex 2D polygon. points is a sequence of at least three [x y] points.");
     j.janet_def(mod, "polygon-wires!", j.janet_wrap_cfunction(jz.cfun("polygon-wires!", polygonWires)), "(fbl.draw/polygon-wires! points color)\n\nQueue a closed 2D polygon outline.");
     j.janet_def(mod, "spline!", j.janet_wrap_cfunction(&cfunSpline), "(fbl.draw/spline! points color opts?)\n\nQueue a 2D spline through points. opts supports :kind (:catmull-rom default, :linear, :basis, :bezier-quadratic, :bezier-cubic) and :thickness (default 2). Catmull-rom and basis need four points; quadratic needs three; cubic needs four.");
-    j.janet_def(mod, "texture!", j.janet_wrap_cfunction(&cfunTexture), "(fbl.draw/texture! handle pos opts?)\n\nQueue a textured quad. pos is [x y] top-left in viewport pixels. opts supports :size [w h] (default texture size), :src [x y w h] source rectangle, :color tint, :rotation degrees, and :origin [ox oy] rotation offset from the top-left.");
+    j.janet_def(mod, "texture!", j.janet_wrap_cfunction(&cfunTexture), "(fbl.draw/texture! handle pos opts?)\n\nQueue a textured quad. pos is [x y] top-left in UI units. opts supports :size [w h] (default texture size), :src [x y w h] source rectangle, :color tint, :rotation degrees, and :origin [ox oy] rotation offset from the top-left.");
     j.janet_def(mod, "sprite!", j.janet_wrap_cfunction(&cfunSprite), "(fbl.draw/sprite! handle frame cell pos opts?)\n\nQueue one frame of a sprite sheet laid out left-to-right, top-to-bottom. cell is [w h] frame pixels. opts supports :scale (default 1), :color tint, :rotation degrees, and :origin [ox oy] rotation offset.");
-    j.janet_def(mod, "rectangle!", j.janet_wrap_cfunction(jz.cfun("rectangle!", rectangle)), "(fbl.draw/rectangle! bounds color)\n\nQueue a filled rectangle [x y width height] in viewport pixels.");
-    j.janet_def(mod, "rectangle-wires!", j.janet_wrap_cfunction(jz.cfun("rectangle-wires!", rectangleWires)), "(fbl.draw/rectangle-wires! bounds color)\n\nQueue a one-pixel rectangle outline [x y width height] in viewport pixels.");
+    j.janet_def(mod, "rectangle!", j.janet_wrap_cfunction(jz.cfun("rectangle!", rectangle)), "(fbl.draw/rectangle! bounds color)\n\nQueue a filled rectangle [x y width height] in UI units.");
+    j.janet_def(mod, "rectangle-wires!", j.janet_wrap_cfunction(jz.cfun("rectangle-wires!", rectangleWires)), "(fbl.draw/rectangle-wires! bounds color)\n\nQueue a rectangle outline [x y width height] in UI units. The stroke scales with fbl.render/ui-scale.");
     // Re-merge so the merged prefix bindings see the cfuns just bound.
     try fbl.merge(env, "draw");
 }
@@ -54,6 +54,26 @@ pub fn clearRegistered(q: *draw.Queue) void {
 }
 
 var msg_buf: [256]u8 = undefined;
+
+fn uiScale() f32 {
+    return registered_ui.?.ui_scale;
+}
+
+fn scaledVec2(v: [2]f32, scale: f32) [2]f32 {
+    return .{ v[0] * scale, v[1] * scale };
+}
+
+fn scaledVec3(v: [3]f32, scale: f32) [3]f32 {
+    return .{ v[0] * scale, v[1] * scale, v[2] * scale };
+}
+
+fn scaledPixel(value: j.Janet, name: []const u8, what: []const u8, min: c_int, max: c_int, scale: f32) c_int {
+    const raw = readPixel(value, name, what, min, max);
+    const scaled = @round(@as(f64, @floatFromInt(raw)) * @as(f64, scale));
+    const low: f64 = @floatFromInt(min);
+    const high: f64 = @floatFromInt(max);
+    return @intFromFloat(@max(low, @min(high, scaled)));
+}
 
 fn seqLen(v: j.Janet) ?i32 {
     if (j.janet_checktype(v, j.JANET_TUPLE) != 0 or j.janet_checktype(v, j.JANET_ARRAY) != 0)
@@ -265,14 +285,15 @@ fn circleWires(center: j.Janet, radius: j.Janet, color: j.Janet) j.Janet {
     if (seqLen(center) != 2) j.janet_panic("fbl.draw/circle-wires!: center must have 2 numbers");
     const r = readScalar(radius, "circle-wires!", "radius");
     if (r <= 0) j.janet_panic("fbl.draw/circle-wires!: radius must be positive");
+    const scale = uiScale();
     return push(.{
         .kind = .circle_wires,
-        .pos = .{
+        .pos = scaledVec3(.{
             numberAt(center, 0, "circle-wires!", "center"),
             numberAt(center, 1, "circle-wires!", "center"),
             0,
-        },
-        .params = .{ r, 0, 0 },
+        }, scale),
+        .params = .{ r * scale, 0, 0 },
         .color = readColor(color, "circle-wires!"),
     });
 }
@@ -282,10 +303,11 @@ fn queueRectangle(kind: draw.Kind, name: []const u8, bounds: j.Janet, color: j.J
     const width = numberAt(bounds, 2, name, "width");
     const height = numberAt(bounds, 3, name, "height");
     if (width <= 0 or height <= 0) fbl.panicFmt(&msg_buf, "fbl.draw/{s}: width and height must be positive", .{name});
+    const scale = uiScale();
     return push(.{
         .kind = kind,
-        .pos = .{ numberAt(bounds, 0, name, "x"), numberAt(bounds, 1, name, "y"), 0 },
-        .params = .{ width, height, 0 },
+        .pos = scaledVec3(.{ numberAt(bounds, 0, name, "x"), numberAt(bounds, 1, name, "y"), 0 }, scale),
+        .params = .{ width * scale, height * scale, if (kind == .rectangle_wires) @max(1, scale) else 0 },
         .color = readColor(color, name),
     });
 }
@@ -301,11 +323,12 @@ fn rectangleWires(bounds: j.Janet, color: j.Janet) j.Janet {
 fn cfunText(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     if (argc != 5 and argc != 6) j.janet_arity(argc, 5, 6);
     const msg = stringBytesOf(argv[0], "text!");
+    const scale = uiScale();
     if (argc == 5) {
         const pixels = [3]c_int{
-            readPixel(argv[1], "text!", "x", std.math.minInt(c_int), std.math.maxInt(c_int)),
-            readPixel(argv[2], "text!", "y", std.math.minInt(c_int), std.math.maxInt(c_int)),
-            readPixel(argv[3], "text!", "size", 1, std.math.maxInt(c_int)),
+            scaledPixel(argv[1], "text!", "x", std.math.minInt(c_int), std.math.maxInt(c_int), scale),
+            scaledPixel(argv[2], "text!", "y", std.math.minInt(c_int), std.math.maxInt(c_int), scale),
+            scaledPixel(argv[3], "text!", "size", 1, std.math.maxInt(c_int), scale),
         };
         const rgba = readColor(argv[4], "text!");
         const copied = registered.?.allocator.dupeSentinel(u8, msg, 0) catch
@@ -317,9 +340,9 @@ fn cfunText(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
             .text = copied,
         });
     }
-    const x = readScalar(argv[1], "text!", "x");
-    const y = readScalar(argv[2], "text!", "y");
-    const size = readTextSize(argv[3], "text!");
+    const x = readScalar(argv[1], "text!", "x") * scale;
+    const y = readScalar(argv[2], "text!", "y") * scale;
+    const size = readTextSize(argv[3], "text!") * scale;
     const color = readColor(argv[4], "text!");
     if (!fbl.isMap(argv[5])) j.janet_panic("fbl.draw/text!: opts must be a table or struct");
     const opts = textOptions(argv[5], "text!");
@@ -328,12 +351,13 @@ fn cfunText(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     const queue = registered.?;
     var lines: std.ArrayListUnmanaged(ui.LayoutLine) = .empty;
     defer lines.deinit(queue.allocator);
+    const spacing = opts.spacing * scale;
     const layout = registered_ui.?.layoutText(queue.allocator, msg, .{
         .font = opts.font,
         .size = size,
-        .spacing = opts.spacing,
+        .spacing = spacing,
         .line_height = opts.line_height,
-        .wrap_width = opts.width,
+        .wrap_width = if (opts.width) |w| w * scale else null,
     }, &lines) catch j.janet_panic("fbl.draw/text!: out of memory laying out text");
     const y_offset: f32 = switch (opts.valign_dir) {
         .top => 0,
@@ -352,7 +376,7 @@ fn cfunText(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
         _ = push(.{
             .kind = .text_ex,
             .pos = .{ line_x, line_y, 0 },
-            .params = .{ size, opts.spacing, 0 },
+            .params = .{ size, spacing, 0 },
             .color = color,
             .handle = opts.font,
             .text = copied,
@@ -373,7 +397,8 @@ const TextOptions = struct {
 fn cfunTextSize(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     if (argc != 2 and argc != 3) j.janet_arity(argc, 2, 3);
     const msg = stringBytesOf(argv[0], "text-size");
-    const size = readTextSize(argv[1], "text-size");
+    const scale = uiScale();
+    const size = readTextSize(argv[1], "text-size") * scale;
     var opts = TextOptions{};
     if (argc == 3) {
         if (!fbl.isMap(argv[2])) j.janet_panic("fbl.draw/text-size: opts must be a table or struct");
@@ -387,14 +412,14 @@ fn cfunTextSize(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     const layout = registered_ui.?.layoutText(queue.allocator, msg, .{
         .font = opts.font,
         .size = size,
-        .spacing = opts.spacing,
+        .spacing = opts.spacing * scale,
         .line_height = opts.line_height,
-        .wrap_width = opts.width,
+        .wrap_width = if (opts.width) |w| w * scale else null,
     }, &lines) catch j.janet_panic("fbl.draw/text-size: out of memory measuring text");
     const kw = j.janet_ckeywordv;
     const out = j.janet_struct_begin(3);
-    j.janet_struct_put(out, kw("width"), j.janet_wrap_number(layout.width));
-    j.janet_struct_put(out, kw("height"), j.janet_wrap_number(layout.height));
+    j.janet_struct_put(out, kw("width"), j.janet_wrap_number(layout.width / scale));
+    j.janet_struct_put(out, kw("height"), j.janet_wrap_number(layout.height / scale));
     j.janet_struct_put(out, kw("lines"), j.janet_wrap_integer(@intCast(layout.lines.len)));
     return j.janet_wrap_struct(j.janet_struct_end(out));
 }
@@ -524,11 +549,12 @@ fn pointListOf(v: j.Janet, name: []const u8, min_count: usize) []const [2]f32 {
     while (i < n) : (i += 1) {
         _ = readVec2(j.janet_get(v, j.janet_wrap_integer(i)), name, "points");
     }
+    const scale = uiScale();
     const owned = registered.?.allocator.alloc([2]f32, @intCast(n)) catch
         j.janet_panic("fbl.draw: out of memory queueing a draw");
     i = 0;
     while (i < n) : (i += 1) {
-        owned[@intCast(i)] = readVec2(j.janet_get(v, j.janet_wrap_integer(i)), name, "points");
+        owned[@intCast(i)] = scaledVec2(readVec2(j.janet_get(v, j.janet_wrap_integer(i)), name, "points"), scale);
     }
     return owned;
 }
@@ -547,14 +573,15 @@ fn readTextureHandle(v: j.Janet, fname: []const u8) struct { handle: u32, size: 
 
 fn cfunLine2d(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     if (argc != 3 and argc != 4) j.janet_arity(argc, 3, 4);
-    const from = readVec2(argv[0], "line-2d!", "from");
-    const to = readVec2(argv[1], "line-2d!", "to");
+    const scale = uiScale();
+    const from = scaledVec2(readVec2(argv[0], "line-2d!", "from"), scale);
+    const to = scaledVec2(readVec2(argv[1], "line-2d!", "to"), scale);
     const color = readColor(argv[2], "line-2d!");
     const thickness = if (argc == 4) blk: {
         const t = readScalar(argv[3], "line-2d!", "thickness");
         if (!(t > 0)) fbl.panicFmt(&msg_buf, "fbl.draw/line-2d!: thickness must be positive", .{});
-        break :blk t;
-    } else 1;
+        break :blk t * scale;
+    } else scale;
     const points = [_][2]f32{ from, to };
     return push(.{
         .kind = .line2d,
@@ -568,14 +595,15 @@ fn circle(center: j.Janet, radius: j.Janet, color: j.Janet) j.Janet {
     if (seqLen(center) != 2) j.janet_panic("fbl.draw/circle!: center must have 2 numbers");
     const r = readScalar(radius, "circle!", "radius");
     if (!(r > 0)) j.janet_panic("fbl.draw/circle!: radius must be positive");
+    const scale = uiScale();
     return push(.{
         .kind = .circle,
-        .pos = .{
+        .pos = scaledVec3(.{
             numberAt(center, 0, "circle!", "center"),
             numberAt(center, 1, "circle!", "center"),
             0,
-        },
-        .params = .{ r, 0, 0 },
+        }, scale),
+        .params = .{ r * scale, 0, 0 },
         .color = readColor(color, "circle!"),
     });
 }
@@ -586,14 +614,15 @@ fn ellipseRaw(kind: draw.Kind, name: []const u8, center: j.Janet, radii: j.Janet
     const rx = numberAt(radii, 0, name, "radii");
     const ry = numberAt(radii, 1, name, "radii");
     if (!(rx > 0 and ry > 0)) fbl.panicFmt(&msg_buf, "fbl.draw/{s}: radii must be positive", .{name});
+    const scale = uiScale();
     return push(.{
         .kind = kind,
-        .pos = .{
+        .pos = scaledVec3(.{
             numberAt(center, 0, name, "center"),
             numberAt(center, 1, name, "center"),
             0,
-        },
-        .params = .{ rx, ry, 0 },
+        }, scale),
+        .params = .{ rx * scale, ry * scale, 0 },
         .color = readColor(color, name),
     });
 }
@@ -680,9 +709,10 @@ fn cfunSpline(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     }
     const color = readColor(argv[1], "spline!");
     const points = pointListOf(argv[0], "spline!", min_points);
+    const scale = uiScale();
     return push(.{
         .kind = .spline,
-        .params = .{ thickness, 0, 0 },
+        .params = .{ thickness * scale, 0, 0 },
         .pixels = .{ subkind, 0, 0 },
         .color = color,
         .points = points,
@@ -718,12 +748,15 @@ fn cfunTexture(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
         rotation = optNum(props, "rotation", "texture!", rotation);
         origin = optVec2(props, "origin", "texture!", origin);
     }
+    const scale = uiScale();
+    const scaled_pos = scaledVec2(pos, scale);
+    const scaled_origin = scaledVec2(origin, scale);
     return push(.{
         .kind = .texture,
-        .pos = .{ pos[0], pos[1], 0 },
-        .params = .{ dest[0], dest[1], rotation },
+        .pos = .{ scaled_pos[0], scaled_pos[1], 0 },
+        .params = .{ dest[0] * scale, dest[1] * scale, rotation },
         .src = src,
-        .origin = origin,
+        .origin = scaled_origin,
         .color = color,
         .handle = tex.handle,
     });
@@ -756,23 +789,26 @@ fn cfunSprite(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
         cell[0],
         cell[1],
     };
-    var scale: f32 = 1;
+    var sprite_scale: f32 = 1;
     var color: [4]u8 = .{ 255, 255, 255, 255 };
     var rotation: f32 = 0;
     var origin: [2]f32 = .{ 0, 0 };
     if (opts) |props| {
-        scale = optNum(props, "scale", "sprite!", scale);
-        if (!(scale > 0)) j.janet_panic("fbl.draw/sprite!: :scale must be positive");
+        sprite_scale = optNum(props, "scale", "sprite!", sprite_scale);
+        if (!(sprite_scale > 0)) j.janet_panic("fbl.draw/sprite!: :scale must be positive");
         color = optColor(props, "sprite!");
         rotation = optNum(props, "rotation", "sprite!", rotation);
         origin = optVec2(props, "origin", "sprite!", origin);
     }
+    const scale = uiScale();
+    const scaled_pos = scaledVec2(pos, scale);
+    const scaled_origin = scaledVec2(origin, scale);
     return push(.{
         .kind = .texture,
-        .pos = .{ pos[0], pos[1], 0 },
-        .params = .{ cell[0] * scale, cell[1] * scale, rotation },
+        .pos = .{ scaled_pos[0], scaled_pos[1], 0 },
+        .params = .{ cell[0] * sprite_scale * scale, cell[1] * sprite_scale * scale, rotation },
         .src = src,
-        .origin = origin,
+        .origin = scaled_origin,
         .color = color,
         .handle = tex.handle,
     });
@@ -899,4 +935,68 @@ test "draw 2D primitives, splines, textures, and text layout queue items" {
     try std.testing.expectEqual(@as(c_int, 3), j.janet_unwrap_integer(j.janet_get(size, kw("lines"))));
     try std.testing.expectApproxEqAbs(@as(f64, 40), j.janet_unwrap_number(j.janet_get(size, kw("width"))), 0.001);
     try std.testing.expectApproxEqAbs(@as(f64, 50), j.janet_unwrap_number(j.janet_get(size, kw("height"))), 0.001);
+}
+
+test "ui scale multiplies overlay draws and text-size returns UI units" {
+    var stub = ui.TestHooks{ .char_width = 8, .line_height = 10 };
+    const engine = try @import("engine.zig").Engine.boot(.{});
+    defer engine.shutdown();
+    engine.ui.setHooks(stub.hooks());
+    _ = try engine.eval("(do (fbl.render/load-font! \"fonts/demo.ttf\" 24) (fbl.render/load-texture! \"sprites/sheet.png\") nil)");
+
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/set-ui-scale! 0)"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/set-ui-scale! 9)"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/set-ui-scale! :big)"));
+    try std.testing.expect(try engine.evalBoolean("(= 1 (fbl.render/ui-scale))"));
+    try std.testing.expect(try engine.evalBoolean("(= 1 ((fbl.render/settings) :ui-scale))"));
+    _ = try engine.eval("(fbl.render/set-ui-scale! 2)");
+    try std.testing.expect(try engine.evalBoolean("(= 2 (fbl.render/ui-scale))"));
+    try std.testing.expect(try engine.evalBoolean("(= 2 ((fbl.render/settings) :ui-scale))"));
+
+    _ = try engine.eval("(fbl.draw/rectangle! [10 20 30 40] [255 255 255])");
+    _ = try engine.eval("(fbl.draw/rectangle-wires! [10 20 30 40] [255 255 255])");
+    _ = try engine.eval("(fbl.draw/circle! [5 6] 7 [255 0 0])");
+    _ = try engine.eval("(fbl.draw/line-2d! [1 2] [3 4] [255 255 255] 5)");
+    _ = try engine.eval("(fbl.draw/polygon! [[1 2] [3 4] [5 6]] [255 255 255])");
+    _ = try engine.eval("(fbl.draw/spline! [[0 0] [10 10] [20 0]] [255 200 0] {:kind :bezier-quadratic :thickness 3})");
+    _ = try engine.eval("(fbl.draw/texture! 2 [10 20] {:size [30 40] :origin [5 6] :src [1 2 3 4]})");
+    _ = try engine.eval("(fbl.draw/sprite! 2 0 [16 16] [4 8] {:scale 2 :origin [3 4]})");
+    _ = try engine.eval("(fbl.draw/text! \"hi\" 10 20 16 [255 255 255])");
+    _ = try engine.eval("(fbl.draw/text! \"abcd\" 10 20 8 [255 255 255] {:font 1 :spacing 1 :width 10})");
+
+    const items = engine.draw.items.items;
+    try std.testing.expectEqual([3]f32{ 20, 40, 0 }, items[0].pos);
+    try std.testing.expectEqual([3]f32{ 60, 80, 0 }, items[0].params);
+    try std.testing.expectEqual(@as(f32, 0), items[0].params[2]);
+    try std.testing.expectEqual([3]f32{ 20, 40, 0 }, items[1].pos);
+    try std.testing.expectEqual([3]f32{ 60, 80, 2 }, items[1].params);
+    try std.testing.expectEqual([3]f32{ 10, 12, 0 }, items[2].pos);
+    try std.testing.expectEqual(@as(f32, 14), items[2].params[0]);
+    try std.testing.expectEqual([2]f32{ 2, 4 }, items[3].points[0]);
+    try std.testing.expectEqual([2]f32{ 6, 8 }, items[3].points[1]);
+    try std.testing.expectEqual(@as(f32, 10), items[3].params[0]);
+    try std.testing.expectEqual([2]f32{ 2, 4 }, items[4].points[0]);
+    try std.testing.expectEqual([2]f32{ 10, 12 }, items[4].points[2]);
+    try std.testing.expectEqual([2]f32{ 20, 20 }, items[5].points[1]);
+    try std.testing.expectEqual(@as(f32, 6), items[5].params[0]);
+    try std.testing.expectEqual([3]f32{ 20, 40, 0 }, items[6].pos);
+    try std.testing.expectEqual([3]f32{ 60, 80, 0 }, items[6].params);
+    try std.testing.expectEqual([4]f32{ 1, 2, 3, 4 }, items[6].src);
+    try std.testing.expectEqual([2]f32{ 10, 12 }, items[6].origin);
+    try std.testing.expectEqual([3]f32{ 8, 16, 0 }, items[7].pos);
+    try std.testing.expectEqual([4]f32{ 0, 0, 16, 16 }, items[7].src);
+    try std.testing.expectEqual([3]f32{ 64, 64, 0 }, items[7].params);
+    try std.testing.expectEqual([2]f32{ 6, 8 }, items[7].origin);
+    try std.testing.expectEqual([3]c_int{ 20, 40, 32 }, items[8].pixels);
+    try std.testing.expectEqual(@as(f32, 20), items[9].pos[0]);
+    try std.testing.expectEqual(@as(f32, 40), items[9].pos[1]);
+    try std.testing.expectEqual(@as(f32, 16), items[9].params[0]);
+    try std.testing.expectEqual(@as(f32, 2), items[9].params[1]);
+
+    // Stub metrics: 8px per char at any size; actual wrap is 10*2=20px,
+    // so 2 chars per line at actual size 16, reported back in UI units.
+    const measured = try engine.eval("(fbl.draw/text-size \"abcd\" 8 {:font 1 :spacing 1 :width 10})");
+    const kw = j.janet_ckeywordv;
+    try std.testing.expectEqual(@as(c_int, 2), j.janet_unwrap_integer(j.janet_get(measured, kw("lines"))));
+    try std.testing.expectApproxEqAbs(@as(f64, 8), j.janet_unwrap_number(j.janet_get(measured, kw("width"))), 0.001);
 }

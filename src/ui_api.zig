@@ -17,6 +17,8 @@ pub fn register(env: [*c]j.JanetTable, s: *ui.State) fbl.Error!void {
     j.janet_def(mod, "load-texture!", j.janet_wrap_cfunction(&cfunLoadTexture), "(fbl.render/load-texture! path)\n\nLoad an image file as a texture and return a texture handle. Use it with fbl.draw/texture! and fbl.draw/sprite!. Release it with fbl.render/unload-texture!.");
     j.janet_def(mod, "unload-texture!", j.janet_wrap_cfunction(&cfunUnloadTexture), "(fbl.render/unload-texture! handle)\n\nRelease a texture handle.");
     j.janet_def(mod, "texture-size", j.janet_wrap_cfunction(&cfunTextureSize), "(fbl.render/texture-size handle)\n\nReturn a texture handle's pixel size as [w h].");
+    j.janet_def(mod, "set-ui-scale!", j.janet_wrap_cfunction(&cfunSetUiScale), "(fbl.render/set-ui-scale! scale)\n\nSet the overlay UI scale (default 1, range 0.25 to 8). 2D fbl.draw calls queued after this call use UI units multiplied by the scale: positions, sizes, radii, line widths, font sizes, spacing, wrap widths, texture destination sizes, and rotation origins. 3D draws, camera projection, pointer input, and render resolution stay in viewport pixels.");
+    j.janet_def(mod, "ui-scale", j.janet_wrap_cfunction(&cfunUiScale), "(fbl.render/ui-scale) -> n\n\nReturn the current overlay UI scale (default 1).");
     try fbl.merge(env, "render");
 }
 
@@ -92,6 +94,24 @@ fn cfunTextureSize(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     tuple[0] = j.janet_wrap_number(size[0]);
     tuple[1] = j.janet_wrap_number(size[1]);
     return j.janet_wrap_tuple(j.janet_tuple_end(tuple));
+}
+
+fn cfunSetUiScale(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 1);
+    if (j.janet_checktype(argv[0], j.JANET_NUMBER) == 0)
+        j.janet_panic("fbl.render/set-ui-scale!: scale must be a number");
+    const raw = j.janet_unwrap_number(argv[0]);
+    if (!std.math.isFinite(raw) or raw < ui.min_ui_scale or raw > ui.max_ui_scale)
+        j.janet_panic("fbl.render/set-ui-scale!: scale must be finite and in 0.25..8");
+    if (!state().setScale(@floatCast(raw)))
+        j.janet_panic("fbl.render/set-ui-scale!: scale must be finite and in 0.25..8");
+    return j.janet_wrap_nil();
+}
+
+fn cfunUiScale(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    _ = argc;
+    _ = argv;
+    return j.janet_wrap_number(state().scale());
 }
 
 fn idOf(v: j.Janet, fname: []const u8) u32 {

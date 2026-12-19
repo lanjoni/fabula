@@ -110,10 +110,16 @@ Gamma-correct output (pow 1/2.2): the brighter, warmed raylib-example look. Defa
 Set the internal 3D render resolution (render resolution separate from viewport size; the host scales the frame back onto the viewport). [w h] keeps the viewport aspect (the host adjusts h). The default is the viewport itself (direct rendering)."
   nil)
 
-(def settings
-  "(fbl.render/settings) -> {:viewport [w h] :resolution [w h] :fps-cap n}
+(def set-ui-scale!
+  "(fbl.render/set-ui-scale! scale)
 
-Snapshot of the render rig as the host feeds it: window size, internal render resolution, and the FPS cap."
+Set the overlay UI scale (default 1, range 0.25 to 8). 2D fbl.draw calls queued after this call use UI units multiplied by the scale: positions, sizes, radii, line widths, font sizes, spacing, wrap widths, texture destination sizes, and rotation origins. 3D draws, camera projection, pointer input, and render resolution stay in viewport pixels."
+  nil)
+
+(def settings
+  "(fbl.render/settings) -> {:viewport [w h] :resolution [w h] :fps-cap n :ui-scale n}
+
+Snapshot of the render rig as the host feeds it: window size, internal render resolution, the FPS cap, and the overlay UI scale."
   nil)
 
 (def stats
@@ -126,6 +132,12 @@ Snapshot of the last rendered frame: {:fps n :draw-calls n :triangles n :meshes 
   "(fbl.render/texture-size handle)
 
 Return a texture handle's pixel size as [w h]."
+  nil)
+
+(def ui-scale
+  "(fbl.render/ui-scale) -> n
+
+Return the current overlay UI scale (default 1)."
   nil)
 
 (def unload-font!

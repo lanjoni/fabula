@@ -18,6 +18,7 @@
 # - FABULA_PROBE pins agent 0 to the scripted lane via navphysics/probe.
 
 (import fbl/input :as fbl.input)
+(import fbl/keys :as fbl.keys)
 (import fbl/scene :as fbl.scene)
 (import fbl/ent :as fbl.ent)
 (import fbl/phys :as fbl.phys)
@@ -29,7 +30,7 @@
 
 (fbl.input/configure!
   {:key->action {}
-   :button->action {0 :send}
+   :button->action {fbl.keys/mouse-left :send}
    :axis-index->action {6 :send}})  # left trigger: gamepads send agents too
 
 (var probe false)

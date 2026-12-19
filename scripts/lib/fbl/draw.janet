@@ -11,13 +11,13 @@ Queue a solid capsule."
 (def circle!
   "(fbl.draw/circle! center radius color)
 
-Queue a filled 2D circle in viewport pixels."
+Queue a filled 2D circle in UI units."
   nil)
 
 (def circle-wires!
   "(fbl.draw/circle-wires! center radius color)
 
-Queue a 2D circle outline in viewport pixels. The center is [x y] and the radius must be positive."
+Queue a 2D circle outline in UI units. The center is [x y] and the radius must be positive."
   nil)
 
 (def cube!
@@ -41,7 +41,7 @@ Queue a solid cylinder."
 (def ellipse!
   "(fbl.draw/ellipse! center radii color)
 
-Queue a filled 2D ellipse. center is [x y] and radii is [rx ry] in viewport pixels."
+Queue a filled 2D ellipse. center is [x y] and radii is [rx ry] in UI units."
   nil)
 
 (def ellipse-wires!
@@ -65,7 +65,7 @@ Queue a 3D line segment from to."
 (def line-2d!
   "(fbl.draw/line-2d! from to color thickness?)
 
-Queue a 2D line segment in viewport pixels. Optional thickness defaults to 1."
+Queue a 2D line segment in UI units. Optional thickness defaults to 1."
   nil)
 
 (def plane!
@@ -89,13 +89,13 @@ Queue a closed 2D polygon outline."
 (def rectangle!
   "(fbl.draw/rectangle! bounds color)
 
-Queue a filled rectangle [x y width height] in viewport pixels."
+Queue a filled rectangle [x y width height] in UI units."
   nil)
 
 (def rectangle-wires!
   "(fbl.draw/rectangle-wires! bounds color)
 
-Queue a one-pixel rectangle outline [x y width height] in viewport pixels."
+Queue a rectangle outline [x y width height] in UI units. The stroke scales with fbl.render/ui-scale."
   nil)
 
 (def sphere!
@@ -125,19 +125,19 @@ Queue one frame of a sprite sheet laid out left-to-right, top-to-bottom. cell is
 (def text!
   "(fbl.draw/text! string x y size color opts?) / (fbl.draw/text! string x y size color)
 
-Queue 2D text at x y (viewport pixels), font size in pixels. The optional opts map supports :font (a handle from fbl.render/load-font!, default built-in), :align (:left :center :right), :valign (:top :middle :bottom), :width (wrap width in pixels), :line-height (multiplier, default 1.2), and :spacing (letter spacing, default 1). With :width, words wrap to the width; long words split by character."
+Queue 2D text at x y in UI units (viewport pixels multiplied by fbl.render/ui-scale). The optional opts map supports :font (a handle from fbl.render/load-font!, default built-in), :align (:left :center :right), :valign (:top :middle :bottom), :width (wrap width in UI units), :line-height (multiplier, default 1.2), and :spacing (letter spacing in UI units, default 1). With :width, words wrap to the width; long words split by character."
   nil)
 
 (def text-size
   "(fbl.draw/text-size string size opts?) -> {:width n :height n :lines n}
 
-Measure text using the same size and opts as fbl.draw/text! (without align/valign). Returns the wrapped block width and height in pixels and the line count."
+Measure text using the same size and opts as fbl.draw/text! (without align/valign). Returns the wrapped block width and height in UI units and the line count. Results compose with other fbl.draw calls at the current UI scale."
   nil)
 
 (def texture!
   "(fbl.draw/texture! handle pos opts?)
 
-Queue a textured quad. pos is [x y] top-left in viewport pixels. opts supports :size [w h] (default texture size), :src [x y w h] source rectangle, :color tint, :rotation degrees, and :origin [ox oy] rotation offset from the top-left."
+Queue a textured quad. pos is [x y] top-left in UI units. opts supports :size [w h] (default texture size), :src [x y w h] source rectangle, :color tint, :rotation degrees, and :origin [ox oy] rotation offset from the top-left."
   nil)
 
 (def triangle!

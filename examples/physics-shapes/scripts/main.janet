@@ -15,6 +15,7 @@
 #   protocol); the follow/picking mode surface is not exercised.
 
 (import fbl/input :as fbl.input)
+(import fbl/keys :as fbl.keys)
 (import fbl/scene :as fbl.scene)
 (import fbl/ent :as fbl.ent)
 (import fbl/phys :as fbl.phys)
@@ -22,8 +23,8 @@
 (import fbl/render :as fbl.render)
 
 (fbl.input/configure!
-  {:key->action {87 :fwd 83 :back 65 :left 68 :right 32 :jump}
-   :button->action {0 :fire}
+  {:key->action {fbl.keys/w :fwd fbl.keys/s :back fbl.keys/a :left fbl.keys/d :right fbl.keys/space :jump}
+   :button->action {fbl.keys/mouse-left :fire}
    :axis-index->action {5 :fire}})
 
 (def walk-speed 4)

@@ -3,6 +3,7 @@
 (import fbl/ent :as fbl.ent)
 (import fbl/game :as fbl.game)
 (import fbl/input :as fbl.input)
+(import fbl/keys :as fbl.keys)
 (import fbl/nav :as fbl.nav)
 (import fbl/phys :as fbl.phys)
 (import fbl/render :as fbl.render)
@@ -27,11 +28,11 @@
 (def col-hud [232 241 247])
 
 (fbl.input/configure!
-  {:key->action {32 :pause
-                 49 :scale-1
-                 50 :scale-half
-                 51 :scale-quarter
-                 52 :scale-2}})
+  {:key->action {fbl.keys/space :pause
+                 fbl.keys/one :scale-1
+                 fbl.keys/two :scale-half
+                 fbl.keys/three :scale-quarter
+                 fbl.keys/four :scale-2}})
 
 (defn soup-plane [verts tris pos he]
   (let [base (/ (length verts) 3)

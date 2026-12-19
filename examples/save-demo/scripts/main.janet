@@ -1,6 +1,7 @@
 (import fbl/camera :as fbl.camera)
 (import fbl/draw :as fbl.draw)
 (import fbl/input :as fbl.input)
+(import fbl/keys :as fbl.keys)
 (import fbl/scene :as fbl.scene)
 (import fbl/storage :as fbl.storage)
 
@@ -12,10 +13,10 @@
 (def col-muted [170 190 205])
 
 (fbl.input/configure!
-  {:key->action {32 :add
-                 83 :save
-                 76 :load
-                 68 :delete}})
+  {:key->action {fbl.keys/space :add
+                 fbl.keys/s :save
+                 fbl.keys/l :load
+                 fbl.keys/d :delete}})
 
 (var score 0)
 (var best 0)

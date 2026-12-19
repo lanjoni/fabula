@@ -2,6 +2,7 @@
 (import planar :as planar)
 (import fbl/draw :as fbl.draw)
 (import fbl/ent :as fbl.ent)
+(import ui :as ui)
 
 (def- path-color [115 237 232])
 (def- facing-color [255 230 122])
@@ -60,5 +61,5 @@
         (draw-punch-ray! ray)))
     (each enemy (state :enemies)
       (draw-route! enemy))
-    (fbl.draw/text! "Debug   Cyan routes   Yellow punch reach   Green hit   Red blocked ray"
-                    20 560 17 path-color)))
+    (ui/draw-text! "Debug   Cyan routes   Yellow punch reach   Green hit   Red blocked ray"
+                   20 560 16 path-color)))

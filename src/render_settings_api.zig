@@ -6,11 +6,14 @@ const std = @import("std");
 const fbl = @import("fbl.zig");
 const j = @import("janet_h.zig");
 const render_settings = @import("render_settings.zig");
+const ui = @import("ui.zig");
 
 var registered: ?*render_settings.State = null;
+var registered_ui: ?*ui.State = null;
 
-pub fn register(env: [*c]j.JanetTable, s: *render_settings.State) fbl.Error!void {
+pub fn register(env: [*c]j.JanetTable, s: *render_settings.State, ui_state: *ui.State) fbl.Error!void {
     registered = s;
+    registered_ui = ui_state;
     const mod = try fbl.module(env, "render");
     j.janet_def(
         mod,
@@ -28,13 +31,16 @@ pub fn register(env: [*c]j.JanetTable, s: *render_settings.State) fbl.Error!void
         mod,
         "settings",
         j.janet_wrap_cfunction(&cfunSettings),
-        "(fbl.render/settings) -> {:viewport [w h] :resolution [w h] :fps-cap n}\n\nSnapshot of the render rig as the host feeds it: window size, internal render resolution, and the FPS cap.",
+        "(fbl.render/settings) -> {:viewport [w h] :resolution [w h] :fps-cap n :ui-scale n}\n\nSnapshot of the render rig as the host feeds it: window size, internal render resolution, the FPS cap, and the overlay UI scale.",
     );
     try fbl.merge(env, "render");
 }
 
 pub fn clearRegistered(s: *render_settings.State) void {
-    if (registered == s) registered = null;
+    if (registered == s) {
+        registered = null;
+        registered_ui = null;
+    }
 }
 
 var msg_buf: [192]u8 = undefined;
@@ -80,12 +86,14 @@ fn cfunSettings(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     _ = argc;
     _ = argv;
     const st = registered orelse j.janet_panic("render state not initialized");
+    const ui_state = registered_ui orelse j.janet_panic("ui state not initialized");
     const snap = st.snapshot();
     const kv = j.janet_ckeywordv;
-    const s = j.janet_struct_begin(3);
+    const s = j.janet_struct_begin(4);
     j.janet_struct_put(s, kv("viewport"), wrapPair(snap.viewport));
     j.janet_struct_put(s, kv("resolution"), wrapPair(snap.resolution));
     j.janet_struct_put(s, kv("fps-cap"), j.janet_wrap_integer(snap.fps_cap));
+    j.janet_struct_put(s, kv("ui-scale"), j.janet_wrap_number(ui_state.scale()));
     return j.janet_wrap_struct(j.janet_struct_end(s));
 }
 

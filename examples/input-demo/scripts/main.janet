@@ -11,7 +11,9 @@
 (import fbl/draw :as fbl.draw)
 (import fbl/render :as fbl.render)
 
-# Bindings are data configured once through the protocol.
+# Bindings are data configured once through the protocol. This demo
+# keeps the legacy raw raylib codes on purpose; newer scripts use the
+# fbl.keys/* constants (see the other examples).
 (fbl.input/configure!
   {:key->action {87 :forward 83 :back 65 :left 68 :right 71 :toggle-grid}
    :button->action {1 :fire}

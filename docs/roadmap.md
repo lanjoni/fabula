@@ -413,10 +413,14 @@ After each step implemented add a example related to the new features added.
       fbl.draw text! opts/text-size, texture!/sprite!, filled 2D shapes
       and splines, fbl.camera/world-to-screen, fbl.input/chars;
       `examples/ui-demo`; details in docs/journal.md)
-- [ ] UI scaling and Robot Arena UI refactor: add a manual UI scale
+- [x] UI scaling and Robot Arena UI refactor: add a manual UI scale
       option for overlay drawing, then move Robot Arena's HUD and
       settings menu onto the UI/text surface with a runtime UI scale
-      control.
+      control. (2026-12-19; `src/ui.zig` + `src/ui_api.zig` hold the
+      overlay scale for `fbl.draw/*` in UI units, `fbl.render/settings`
+      reports `:ui-scale`, and `examples/robot-arena` loads the shared
+      TTF font for its HUD/settings/debug panels with `[`/`]` scale
+      presets; details in docs/journal.md)
 - [x] Save data and persistence: storage abstraction for native files
       and browser storage (localStorage/IndexedDB). (2026-12-19;
       `src/storage.zig` + `src/storage_api.zig`: fbl.storage write!/read/
@@ -429,8 +433,12 @@ After each step implemented add a example related to the new features added.
       accumulation, camera damping, and raylib animation playback;
       input/drawing/frame counter stay real time; `examples/time-demo`
       combines physics, Recast agents, and an animated GLB)
-- [ ] Keyboard constants, instead typing numbers to define inputs, would be better
-      to just use a imported constant
+- [x] Keyboard constants, instead typing numbers to define inputs, would be better
+      to just use a imported constant (2026-12-19; `fbl.keys`
+      namespace mirrors raylib 6.2 keyboard and mouse codes, generated
+      stubs keep numeric values, and examples use `fbl.keys/*` instead
+      of raw numbers (input-demo keeps raw codes as the legacy
+      reference); details in docs/journal.md)
 - [ ] Materials and visual effects: per-entity tint or material
       override, alpha blending, normal/emissive/roughness maps, skybox
       and fog, post-processing (tonemap/bloom/AA), custom shaders,

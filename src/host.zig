@@ -1195,7 +1195,11 @@ fn frameOnce(h: *Harness, web_now: f64) void {
             },
             .rectangle, .rectangle_wires => {
                 const rect: rl.Rectangle = .{ .x = item.pos[0], .y = item.pos[1], .width = item.params[0], .height = item.params[1] };
-                if (item.kind == .rectangle) rl.DrawRectangleRec(rect, col) else rl.DrawRectangleLinesEx(rect, 1, col);
+                if (item.kind == .rectangle) {
+                    rl.DrawRectangleRec(rect, col);
+                } else {
+                    rl.DrawRectangleLinesEx(rect, @max(1, item.params[2]), col);
+                }
             },
             else => {},
         }

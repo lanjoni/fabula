@@ -2,6 +2,7 @@
 (import fbl/draw :as fbl.draw)
 (import fbl/ent :as fbl.ent)
 (import fbl/input :as fbl.input)
+(import fbl/keys :as fbl.keys)
 (import fbl/render :as fbl.render)
 (import fbl/scene :as fbl.scene)
 
@@ -106,9 +107,10 @@
   (set pitch 0)
   (set roll 0)
   (fbl.input/configure!
-    {:key->action {87 :forward 83 :back 65 :left 68 :right
-                   262 :look-right 263 :look-left 264 :look-down 265 :look-up
-                   81 :roll-left 69 :roll-right}
+    {:key->action {fbl.keys/w :forward fbl.keys/s :back fbl.keys/a :left fbl.keys/d :right
+                   fbl.keys/right :look-right fbl.keys/left :look-left
+                   fbl.keys/down :look-down fbl.keys/up :look-up
+                   fbl.keys/q :roll-left fbl.keys/e :roll-right}
      :button->action {271 :level-view}
      :axis-index->action {0 :move-x 1 :move-y 2 :look-x 3 :look-y}})
   (fbl.camera/set-mode! :first-person {:pos position :yaw yaw :pitch pitch :roll roll :fov 45})
