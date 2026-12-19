@@ -7,6 +7,7 @@
 (import fbl/scene :as fbl.scene)
 
 (def asset-dir "examples/ui-demo/assets/")
+(def font-path "assets/ui/font.ttf")
 (def design-width 1100)
 (def design-height 720)
 (def sprite-delay 0.35)
@@ -202,7 +203,7 @@
 
 (defn create! []
   (update-ui-transform!)
-  (set font (fbl.render/load-font! (string asset-dir "ui-font.ttf") 36))
+  (set font (fbl.render/load-font! font-path 36))
   (set sprites (fbl.render/load-texture! (string asset-dir "sprites.png")))
   (set cube (fbl.render/gen-mesh! {:kind :cube :size [1.4 1.4 1.4]} [255 214 140]))
   (set crate (fbl.ent/new! :ui-demo {:mesh cube :pos [0 1 0]}))

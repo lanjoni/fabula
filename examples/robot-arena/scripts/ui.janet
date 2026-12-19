@@ -2,7 +2,7 @@
 (import fbl/input :as fbl.input)
 (import fbl/render :as fbl.render)
 
-(def font-path "examples/robot-arena/assets/ui-font.ttf")
+(def font-path "assets/ui/font.ttf")
 (def font-size 36)
 (def scales [0.75 1.0 1.25 1.5 2.0])
 

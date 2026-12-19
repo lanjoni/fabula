@@ -3296,8 +3296,8 @@ Agents read this first; the latest entry is the current truth.
   units for the reticle. Its HUD, settings menu, and debug hint now
   draw through the font/filled-rectangle surface; the settings menu
   shows the current scale and steps it with `[`/`]` presets
-  (75/100/125/150/200%). The font and license live under
-  `examples/robot-arena/assets/` and the wasm bundle preloads them.
+  (75/100/125/150/200%). The font and license live once under
+  `assets/ui/` and both UI examples preload them in their wasm bundles.
   Input constants: new `fbl.keys` namespace (`src/keys_api.zig`,
   imported by the fbl bridge) binds raylib 6.2 KeyboardKey and
   MouseButton codes as module constants; `tools/gen-fbl-stubs.janet`

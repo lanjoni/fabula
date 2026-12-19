@@ -16,7 +16,7 @@ example nav-physics "Navigation and Physics" "Agents navigate a level with stati
 example physics-shapes "Physics Shapes" "Jolt physics with boxes, capsules, and spheres you can launch" 0 phys -sSTACK_SIZE=8388608
 example robot-arena "Robot Arena" "A Janet game with combat, knockback, scoring, a settings menu, and UI scaling" 0 phys-nav \
     --preload-file assets/examples/robot.glb@/assets/examples/robot.glb \
-    --preload-file examples/robot-arena/assets@/examples/robot-arena/assets -sSTACK_SIZE=8388608
+    --preload-file assets/ui@/assets/ui -sSTACK_SIZE=8388608
 example save-demo "Save Data Demo" "Persistent key/value save data on native files and the browser" 0 script
 example shadow-boxes "Shadow Boxes" "A spotlight casts shadows in a room lit from Janet" 0 script -sSTACK_SIZE=8388608
 example shadowmap "Shadowmap" "Directional shadows with a moving light and an animated robot" 0 script \
@@ -25,4 +25,5 @@ example time-demo "Time Demo" "One time scale slows or pauses scripts, physics, 
     --preload-file assets/examples/robot.glb@/assets/examples/robot.glb -sSTACK_SIZE=8388608
 example triangle "Triangle" "A raylib triangle using OpenGL 3.3 on Linux and WebGL2 on the web" 1 triangle
 example ui-demo "UI Demo" "TTF fonts, wrapped text, sprites, 2D shapes and splines, world markers, and char input" 0 script \
-    --preload-file examples/ui-demo/assets@/examples/ui-demo/assets
+    --preload-file examples/ui-demo/assets@/examples/ui-demo/assets \
+    --preload-file assets/ui@/assets/ui

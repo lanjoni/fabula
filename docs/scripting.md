@@ -161,6 +161,7 @@ relative path:
 - `fbl.render/load-cubicmap!` takes a map image and an atlas image.
 - `fbl.render/load-font!` reads a TTF font for UI text. Use the handle with
   `fbl.draw/text!` or `fbl.draw/text-size`, and unload it in `:destroy`.
+  The examples share `assets/ui/font.ttf` (license in `assets/ui/`).
 - `fbl.render/load-texture!` reads an image for `fbl.draw/texture!` and
   `fbl.draw/sprite!` sprite sheets.
 - `fbl.audio/load-sound!` and `fbl.audio/load-music!` read audio files

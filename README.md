@@ -102,10 +102,9 @@ when a `v*` tag is pushed. See the [publishing instructions](docs/architecture.m
   [raylib asset license](https://github.com/raysan5/raylib/blob/master/examples/models/resources/models/gltf/LICENSE).
 - **Waterfall scene** from the [Crocotile 3D tutorial](https://crocotile3d.com/guide/waterfall/waterfall.html).
   The redistribution terms for the tutorial asset are unconfirmed.
-- **UI font** (UI Demo and Robot Arena) is DejaVu Sans Condensed
-  (Bitstream Vera and Arev licenses; see
-  `examples/ui-demo/assets/ui-font-LICENSE.txt` and
-  `examples/robot-arena/assets/ui-font-LICENSE.txt`).
+- **UI font** (shared by UI Demo and Robot Arena) is DejaVu Sans
+  Condensed (Bitstream Vera and Arev licenses; see
+  `assets/ui/font-LICENSE.txt`).
 
 ### Libraries
 
