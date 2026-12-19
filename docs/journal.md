@@ -3421,3 +3421,13 @@ Agents read this first; the latest entry is the current truth.
 
 - 2026-12-19 — Robot Arena running clip sped up to 1.25x to reduce the
   foot-slide/floating look against the 4.2 movement speed.
+
+- 2026-12-19 — Robot Arena pause and visual effects: `P` toggles a
+  paused round (time scale 0, gameplay updates skipped, HUD overlay
+  shows Paused; R restart and scene teardown restore time scale 1 and
+  pause state). Added `examples/robot-arena/scripts/fx.janet` owning
+  subtle defaults for arena fog (`density 0.022`) and the fisheye post
+  shader (`strength 0.32`), both togglable from the Graphics settings
+  panel with `F` and `L`; the fisheye shader sources are preloaded from
+  `examples/robot-arena/assets/`. Engine tests cover pause freeze/resume,
+  effects defaults, F/L toggles, and teardown cleanup.

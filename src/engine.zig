@@ -1141,6 +1141,14 @@ test "robot-arena HUD and settings use the UI font and runtime UI scale" {
         }
     };
     st.setBakeHooks(.{ .ctx = @ptrCast(st), .bake = B.bake });
+    const S = struct {
+        fn load(_: *anyopaque, _: u32, _: [:0]const u8, _: [:0]const u8) bool {
+            return true;
+        }
+        fn unload(_: *anyopaque, _: u32) void {}
+        fn uniform(_: *anyopaque, _: u32, _: []const u8, _: effects.UniformKind, _: [4]f32) void {}
+    };
+    engine.effects.setHooks(.{ .ctx = @ptrCast(@constCast(&engine)), .load = S.load, .unload = S.unload, .set_uniform = S.uniform });
     const A = struct {
         fn count(_: *anyopaque, _: u32) callconv(.c) c_int {
             return 14;
@@ -1171,6 +1179,11 @@ test "robot-arena HUD and settings use the UI font and runtime UI scale" {
         }
     }
     try std.testing.expect(saw_health);
+    try std.testing.expect(engine.effects.fog.enabled);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.022), engine.effects.fog.density, 0.0001);
+    try std.testing.expect(engine.effects.post.enabled());
+    try std.testing.expect(engine.effects.post.shader != null);
+    try std.testing.expectEqual(@as(usize, 1), engine.effects.shaders.count());
 
     // G opens settings; ']' moves the overlay UI scale from 1.0 to 1.25.
     engine.input.poll(.{ .keys = &.{71} });
@@ -1197,6 +1210,22 @@ test "robot-arena HUD and settings use the UI font and runtime UI scale" {
     }
     try std.testing.expect(saw_scale);
 
+    // F toggles fog off, L toggles the fisheye post off.
+    engine.input.poll(.{ .keys = &.{70} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expect(!engine.effects.fog.enabled);
+    engine.input.poll(.{ .keys = &.{76} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expect(!engine.effects.post.enabled());
+
     // Close settings and pop the remaining scenes; the HUD destroy hook
     // releases the font and restores the default UI scale.
     engine.input.poll(.{ .keys = &.{71} });
@@ -1210,6 +1239,9 @@ test "robot-arena HUD and settings use the UI font and runtime UI scale" {
     }
     try std.testing.expectEqual(@as(usize, 0), engine.ui.fonts.count());
     try std.testing.expectEqual(@as(f32, 1), engine.ui.scale());
+    try std.testing.expect(!engine.effects.fog.enabled);
+    try std.testing.expect(!engine.effects.post.enabled());
+    try std.testing.expectEqual(@as(usize, 0), engine.effects.shaders.count());
 }
 
 test "animation-demo script exercises per-entity clips, events, crossfades, speed, and morph targets" {
@@ -1428,6 +1460,14 @@ test "robot-arena enemies blink on damage through the entity material override" 
         }
     };
     st.setBakeHooks(.{ .ctx = @ptrCast(st), .bake = B.bake });
+    const S = struct {
+        fn load(_: *anyopaque, _: u32, _: [:0]const u8, _: [:0]const u8) bool {
+            return true;
+        }
+        fn unload(_: *anyopaque, _: u32) void {}
+        fn uniform(_: *anyopaque, _: u32, _: []const u8, _: effects.UniformKind, _: [4]f32) void {}
+    };
+    engine.effects.setHooks(.{ .ctx = @ptrCast(@constCast(&engine)), .load = S.load, .unload = S.unload, .set_uniform = S.uniform });
     const A = struct {
         fn count(_: *anyopaque, _: u32) callconv(.c) c_int {
             return 14;
@@ -1468,6 +1508,29 @@ test "robot-arena enemies blink on damage through the entity material override" 
     try std.testing.expect(engine.ent.animPose(model_id).?.b_anim == null);
     try std.testing.expectApproxEqAbs(@as(f64, 1.25), engine.ent.animations.speedOf(model_id).?, 1e-4);
     engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+
+    // P pauses the round: time scale drops to zero and animation freezes.
+    engine.input.poll(.{ .keys = &.{80} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expectApproxEqAbs(@as(f64, 0), engine.game.time_scale, 1e-9);
+    try std.testing.expect(try engine.evalBoolean("(get round-state :paused)"));
+    const paused_time = engine.ent.animations.timeOf(model_id).?;
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(0.5);
+    engine.input.endFrame();
+    try std.testing.expectApproxEqAbs(paused_time, engine.ent.animations.timeOf(model_id).?, 1e-9);
+    // P again resumes; R during a paused round also restores normal time.
+    engine.input.poll(.{ .keys = &.{80} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expectApproxEqAbs(@as(f64, 1), engine.game.time_scale, 1e-9);
+    try std.testing.expect(try engine.evalBoolean("(not (get round-state :paused))"));
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
 
     // Punch the first enemy from point-blank: the hit sets the flash timer.
     _ = try engine.eval("(import combat :as combat)");

@@ -68,7 +68,7 @@ Janet examples include a network REPL and hot reload.
 | [Navigation Agents](https://rafaeldelboni.github.io/fabula/examples/fabula-nav-agents.html) | `run-nav-agents` | Agents use a Recast navigation mesh to find paths around a wall |
 | [Navigation and Physics](https://rafaeldelboni.github.io/fabula/examples/fabula-nav-physics.html) | `run-nav-physics` | Agents navigate a level with static colliders and pushable crates |
 | [Physics Shapes](https://rafaeldelboni.github.io/fabula/examples/fabula-physics-shapes.html) | `run-physics-shapes` | Jolt physics with boxes, capsules, and spheres you can launch |
-| [Robot Arena](https://rafaeldelboni.github.io/fabula/examples/fabula-robot-arena.html) | `run-robot-arena` | A Janet game with combat, knockback, scoring, a settings menu, and UI scaling |
+| [Robot Arena](https://rafaeldelboni.github.io/fabula/examples/fabula-robot-arena.html) | `run-robot-arena` | A Janet game with combat, knockback, scoring, pause, a settings menu, UI scaling, and post effects |
 | [Save Data Demo](https://rafaeldelboni.github.io/fabula/examples/fabula-save-demo.html) | `run-save-demo` | Persistent key/value save data on native files and the browser |
 | [Shadow Boxes](https://rafaeldelboni.github.io/fabula/examples/fabula-shadow-boxes.html) | `run-shadow-boxes` | A spotlight casts shadows in a room lit from Janet |
 | [Shadowmap](https://rafaeldelboni.github.io/fabula/examples/fabula-shadowmap.html) | `run-shadowmap` | Directional shadows with a moving light and an animated robot |

@@ -19,9 +19,10 @@ example input-demo "Input Demo" "Action-based input with WASD to move and click 
 example nav-agents "Navigation Agents" "Agents use a Recast navigation mesh to find paths around a wall" 0 nav -sSTACK_SIZE=8388608
 example nav-physics "Navigation and Physics" "Agents navigate a level with static colliders and pushable crates" 0 phys-nav -sSTACK_SIZE=8388608
 example physics-shapes "Physics Shapes" "Jolt physics with boxes, capsules, and spheres you can launch" 0 phys -sSTACK_SIZE=8388608
-example robot-arena "Robot Arena" "A Janet game with combat, knockback, scoring, a settings menu, and UI scaling" 0 phys-nav \
+example robot-arena "Robot Arena" "A Janet game with combat, knockback, scoring, pause, a settings menu, UI scaling, and post effects" 0 phys-nav \
     --preload-file assets/examples/robot.glb@/assets/examples/robot.glb \
-    --preload-file assets/ui@/assets/ui -sSTACK_SIZE=8388608
+    --preload-file assets/ui@/assets/ui \
+    --preload-file examples/robot-arena/assets@/examples/robot-arena/assets -sSTACK_SIZE=8388608
 example save-demo "Save Data Demo" "Persistent key/value save data on native files and the browser" 0 script
 example shadow-boxes "Shadow Boxes" "A spotlight casts shadows in a room lit from Janet" 0 script -sSTACK_SIZE=8388608
 example shadowmap "Shadowmap" "Directional shadows with a moving light and an animated robot" 0 script \

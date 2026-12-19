@@ -26,11 +26,11 @@
   "Draw the round score, controls, result, and reticle."
   [state]
   (let [health ((fbl.ent/data (state :player)) :health)]
-    (fbl.draw/rectangle! [16 12 720 116] panel-color)
-    (fbl.draw/rectangle-wires! [16 12 720 116] panel-border)
+    (fbl.draw/rectangle! [16 12 860 116] panel-color)
+    (fbl.draw/rectangle-wires! [16 12 860 116] panel-border)
     (ui/draw-text! (string "Health  " health "/" player/max-health) 30 20 24 hud-color)
     (ui/draw-text! (string "Score  " (state :score) "/" (length arena/spawns)) 30 52 24 score-color)
-    (ui/draw-text! "WASD Move   Space Jump   Left click Punch   R Restart   B Debug   G Graphics"
+    (ui/draw-text! "WASD Move   Space Jump   Left click Punch   P Pause   R Restart   B Debug   G Graphics"
                    30 86 16 muted-color)
     (case (state :result)
       :won (do
@@ -42,6 +42,10 @@
               (fbl.draw/rectangle-wires! [16 140 470 46] lose-color)
               (ui/draw-text! "Robot down. Press R to play again." 30 152 22 lose-color))
       nil)
+    (when (state :paused)
+      (fbl.draw/rectangle! [16 140 260 46] panel-color)
+      (fbl.draw/rectangle-wires! [16 140 260 46] panel-border)
+      (ui/draw-text! "Paused — P to resume" 30 152 22 hud-color))
     (when-let [pointer (ui/pointer-units)]
       (fbl.draw/circle-wires! pointer 7 [0 0 0])
       (fbl.draw/circle-wires! pointer 6 [245 245 245]))))
