@@ -168,6 +168,47 @@ asset. `props` maps these keys:
 Keys merge; a `false` value clears that key. `clear-material!` drops all
 overrides and returns the entity to its base material.
 
+### `(fbl.ent/anim-play! entity clip opts?)`
+
+Start a clip on one entity's mesh. Options are a map:
+
+- `:loop` — boolean, default `false`. A one-shot clip holds its final pose.
+- `:speed` — playback speed factor, default keeps the current speed
+  (starts at `1`). `0` freezes the clip.
+- `:fade` — crossfade seconds from the current clip to the new one,
+  default `0` (instant switch).
+- `:start` — start time in seconds, default `0`.
+
+Entities sharing one mesh handle keep independent playback state. Two
+active clips blend during a crossfade; the outgoing clip keeps its own
+time. Playback advances with the engine's scaled delta.
+
+### `(fbl.ent/anim-stop! entity)`
+
+Stop playback on the entity. Morph weights stay set.
+
+### `(fbl.ent/anim-speed! entity speed)`
+
+Set the entity's playback speed factor. Must be a finite number `>= 0`.
+
+### `(fbl.ent/anim-clip entity)` / `(fbl.ent/anim-time entity)`
+
+Return the active clip index and playback time in seconds, or `nil` when
+the entity is not playing.
+
+### `(fbl.ent/anim-events entity)`
+
+Return an array of keywords for the animation events fired since the last
+call, then clear the queue. Markers are registered with
+`fbl.render/anim-events!`. Fading-out clips do not fire events.
+
+### `(fbl.ent/anim-weights! entity weights)` / `(fbl.ent/anim-weights entity)`
+
+Set or read the entity's morph target weights. `weights` is a sequence of
+numbers with one entry per morph target (`fbl.render/morph-count`). The
+default read returns zeros. Weights can be updated every frame and apply
+to the entity's mesh without touching other entities sharing the handle.
+
 ## Input actions (`fbl.input/`)
 
 Game code queries actions defined by the input configuration.
@@ -504,7 +545,23 @@ Playback uses elapsed render time and the clip's authored duration. A one-shot
 clip holds its final pose. A loop returns to its first pose at the end, so
 author matching poses for a seamless loop. Entities sharing one handle also
 share its playback state. Calling `anim-frame!` returns that handle to manual
-playback.
+playback. For per-entity playback, crossfades, events, and speed control, use
+`fbl.ent/anim-play!`.
+
+### `(fbl.render/anim-events! handle anim events)`
+
+Register event markers for a clip on an asset. Pass an array or tuple of
+maps `{:time seconds :name keyword}`. Playback from `fbl.ent/anim-play!`
+fires an event when the active clip reaches or passes its time, including
+loops. Pass an empty sequence to clear the markers. Entity queues are read
+with `fbl.ent/anim-events`.
+
+### `(fbl.render/morph-count handle)`
+
+Return the number of glTF morph targets on the asset (0 when none). Morph
+weights are per vertex-delta targets and are driven from scripts with
+`fbl.ent/anim-weights!`. The count is the number of weights expected by
+that function.
 
 ### `(fbl.render/gen-mesh! spec color?)` → mesh handle
 
@@ -579,7 +636,9 @@ set until changed.
 ### `(fbl.render/set-fog! props)` / `(fbl.render/set-fog! nil)`
 
 Enable distance fog in the lit shader. `props` accepts `:color [r g b]`,
-`:density n` (`0` disables), and `:enabled bool`. `nil` disables fog.
+`:density n` (`0` disables), `:start n` (clear distance in front of the
+camera before fog begins, default `0`), and `:enabled bool`. `nil`
+disables fog and resets the start distance.
 
 ### `(fbl.render/set-skybox! props)` / `(fbl.render/set-skybox! nil)`
 

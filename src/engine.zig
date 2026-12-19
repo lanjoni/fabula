@@ -21,8 +21,10 @@ pub const render_settings_api = @import("render_settings_api.zig");
 pub const scene_graph = @import("scene_graph.zig");
 pub const scene_api = @import("scene_api.zig");
 pub const render_assets = @import("render_assets.zig");
+pub const gltf_nodes = @import("gltf_nodes.zig");
 pub const render_assets_api = @import("render_assets_api.zig");
 pub const ent_api = @import("ent_api.zig");
+pub const animation = @import("animation.zig");
 pub const phys_api = @import("phys_api.zig");
 pub const nav_api = @import("nav_api.zig");
 pub const draw = @import("draw.zig");
@@ -424,6 +426,7 @@ pub const Engine = struct {
         if (comptime features.phys) {
             if (self.phys) |p| p.stepFrame(dt);
         }
+        self.ent.stepAnimations(dt);
         self.audio.tick();
         try game_result;
         try scene_result;
@@ -1138,16 +1141,29 @@ test "robot-arena HUD and settings use the UI font and runtime UI scale" {
         }
     };
     st.setBakeHooks(.{ .ctx = @ptrCast(st), .bake = B.bake });
+    const S = struct {
+        fn load(_: *anyopaque, _: u32, _: [:0]const u8, _: [:0]const u8) bool {
+            return true;
+        }
+        fn unload(_: *anyopaque, _: u32) void {}
+        fn uniform(_: *anyopaque, _: u32, _: []const u8, _: effects.UniformKind, _: [4]f32) void {}
+    };
+    engine.effects.setHooks(.{ .ctx = @ptrCast(@constCast(&engine)), .load = S.load, .unload = S.unload, .set_uniform = S.uniform });
     const A = struct {
         fn count(_: *anyopaque, _: u32) callconv(.c) c_int {
-            return 1;
+            return 14;
         }
         fn frame(_: *anyopaque, _: u32, _: c_int, _: f64) callconv(.c) void {}
         fn play(_: *anyopaque, _: u32, _: c_int, _: bool) bool {
             return true;
         }
+        fn info(_: *anyopaque, _: u32, anim: c_int, out: *render_assets.ClipInfo) bool {
+            if (anim < 0 or anim >= 14) return false;
+            out.* = .{ .duration = 1.0, .pose_duration = 1.0 };
+            return true;
+        }
     };
-    st.setAnimHooks(.{ .ctx = @ptrCast(st), .count = A.count, .frame = A.frame, .play = A.play });
+    st.setAnimHooks(.{ .ctx = @ptrCast(st), .count = A.count, .frame = A.frame, .play = A.play, .info = A.info });
 
     _ = try engine.evalFile("examples/robot-arena/scripts/main.janet");
     try engine.runFrame(1.0 / 60.0);
@@ -1163,6 +1179,12 @@ test "robot-arena HUD and settings use the UI font and runtime UI scale" {
         }
     }
     try std.testing.expect(saw_health);
+    try std.testing.expect(engine.effects.fog.enabled);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.075), engine.effects.fog.density, 0.0001);
+    try std.testing.expectApproxEqAbs(@as(f32, 11), engine.effects.fog.start, 0.0001);
+    try std.testing.expect(engine.effects.post.enabled());
+    try std.testing.expect(engine.effects.post.shader != null);
+    try std.testing.expectEqual(@as(usize, 1), engine.effects.shaders.count());
 
     // G opens settings; ']' moves the overlay UI scale from 1.0 to 1.25.
     engine.input.poll(.{ .keys = &.{71} });
@@ -1189,6 +1211,53 @@ test "robot-arena HUD and settings use the UI font and runtime UI scale" {
     }
     try std.testing.expect(saw_scale);
 
+    // F toggles fog off, L toggles the fisheye post off.
+    engine.input.poll(.{ .keys = &.{70} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expect(!engine.effects.fog.enabled);
+    engine.input.poll(.{ .keys = &.{76} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expect(!engine.effects.post.enabled());
+    // Turn fog back on and step its density with the arrow keys.
+    engine.input.poll(.{ .keys = &.{70} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expect(engine.effects.fog.enabled);
+    engine.input.poll(.{ .keys = &.{265} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expectApproxEqAbs(@as(f32, 0.083), engine.effects.fog.density, 0.0001);
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    engine.input.poll(.{ .keys = &.{264} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expectApproxEqAbs(@as(f32, 0.075), engine.effects.fog.density, 0.0001);
+    try std.testing.expectApproxEqAbs(@as(f32, 11), engine.effects.fog.start, 0.0001);
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    // Turn fog back off before teardown; post is still off.
+    engine.input.poll(.{ .keys = &.{70} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expect(!engine.effects.fog.enabled);
+
     // Close settings and pop the remaining scenes; the HUD destroy hook
     // releases the font and restores the default UI scale.
     engine.input.poll(.{ .keys = &.{71} });
@@ -1202,6 +1271,108 @@ test "robot-arena HUD and settings use the UI font and runtime UI scale" {
     }
     try std.testing.expectEqual(@as(usize, 0), engine.ui.fonts.count());
     try std.testing.expectEqual(@as(f32, 1), engine.ui.scale());
+    try std.testing.expect(!engine.effects.fog.enabled);
+    try std.testing.expect(!engine.effects.post.enabled());
+    try std.testing.expectEqual(@as(usize, 0), engine.effects.shaders.count());
+}
+
+test "animation-demo script exercises per-entity clips, events, crossfades, speed, and morph targets" {
+    const engine = try Engine.boot(.{ .repl = false, .scripts = "examples/animation-demo/scripts" });
+    defer engine.shutdown();
+    const st = engine.assets;
+    const G = struct {
+        fn gen(_: *anyopaque, _: u32, _: render_assets.GenSpec) bool {
+            return true;
+        }
+    };
+    st.setGenHooks(.{ .ctx = @ptrCast(st), .gen = G.gen });
+    const L = struct {
+        fn load(_: *anyopaque, _: u32, _: [:0]const u8) bool {
+            return true;
+        }
+        fn unload(_: *anyopaque, _: u32) void {}
+    };
+    st.setLoader(.{ .ctx = @ptrCast(st), .load = L.load, .unload = L.unload });
+    const A = struct {
+        fn count(_: *anyopaque, handle: u32) callconv(.c) c_int {
+            return if (handle == 2) 14 else 0;
+        }
+        fn frame(_: *anyopaque, _: u32, _: c_int, _: f64) callconv(.c) void {}
+        fn info(_: *anyopaque, handle: u32, anim: c_int, out: *render_assets.ClipInfo) bool {
+            if (handle != 2 or anim < 0 or anim >= 14) return false;
+            out.* = switch (anim) {
+                0 => .{ .duration = 3.333, .pose_duration = 3.333 },
+                2 => .{ .duration = 3.333, .pose_duration = 3.333 },
+                5 => .{ .duration = 0.833, .pose_duration = 0.833 },
+                10 => .{ .duration = 0.958, .pose_duration = 0.958 },
+                else => .{ .duration = 1.0, .pose_duration = 1.0 },
+            };
+            return true;
+        }
+    };
+    st.setAnimHooks(.{ .ctx = @ptrCast(st), .count = A.count, .frame = A.frame, .info = A.info });
+
+    _ = try engine.evalFile("examples/animation-demo/scripts/main.janet");
+    var i: usize = 0;
+    while (i < 9) : (i += 1) {
+        try engine.runFrame(1.0 / 60.0);
+        engine.input.endFrame();
+    }
+    // Floor, walker, dancer, hero, blob.
+    try std.testing.expectEqual(@as(usize, 5), engine.ent.store.entries.items.len);
+    try std.testing.expectEqual(@as(usize, 2), st.morphCount(3));
+    // Per-entity clips: hero idle (2), walker walking (10), dancer dance (0).
+    try std.testing.expectEqual(@as(?usize, 2), engine.ent.animations.clipOf(4));
+    try std.testing.expectEqual(@as(?usize, 10), engine.ent.animations.clipOf(2));
+    try std.testing.expectEqual(@as(?usize, 0), engine.ent.animations.clipOf(3));
+    // Morph weights are driven each frame.
+    const weights = engine.ent.animMorph(5).?;
+    try std.testing.expectEqual(@as(usize, 2), weights.len);
+    try std.testing.expect(weights[0] > 0 or weights[1] > 0);
+
+    // Walker footstep events fire during the loop.
+    i = 0;
+    while (i < 60) : (i += 1) {
+        try engine.runFrame(1.0 / 60.0);
+        engine.input.endFrame();
+    }
+    const steps = try engine.eval("walker-steps");
+    try std.testing.expect(j.janet_unwrap_integer(steps) >= 1);
+
+    // Space starts the punch one-shot with a fade; the recover marker returns to idle.
+    engine.input.poll(.{ .keys = &.{32} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expectEqual(@as(?usize, 5), engine.ent.animations.clipOf(4));
+    engine.input.poll(.{ .keys = &.{} });
+    i = 0;
+    while (i < 60) : (i += 1) {
+        try engine.runFrame(1.0 / 60.0);
+        engine.input.endFrame();
+    }
+    try std.testing.expectEqual(@as(?usize, 2), engine.ent.animations.clipOf(4));
+    const hits = try engine.eval("punch-hits");
+    try std.testing.expectEqual(@as(c_int, 1), j.janet_unwrap_integer(hits));
+
+    // Speed keys step the hero playback speed (press, release, press).
+    engine.input.poll(.{ .keys = &.{61} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    engine.input.poll(.{ .keys = &.{61} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    engine.input.poll(.{ .keys = &.{} });
+    try std.testing.expectApproxEqAbs(@as(f64, 1.5), engine.ent.animations.speedOf(4).?, 1e-9);
+
+    // Scene teardown frees animation state with the entities.
+    _ = try engine.eval("(fbl.scene/pop!)");
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expectEqual(@as(usize, 0), engine.ent.store.entries.items.len);
+    try std.testing.expect(engine.ent.animations.clipOf(4) == null);
 }
 
 test "effects-demo script exercises materials, skybox, fog, post, and custom shaders" {
@@ -1321,20 +1492,75 @@ test "robot-arena enemies blink on damage through the entity material override" 
         }
     };
     st.setBakeHooks(.{ .ctx = @ptrCast(st), .bake = B.bake });
+    const S = struct {
+        fn load(_: *anyopaque, _: u32, _: [:0]const u8, _: [:0]const u8) bool {
+            return true;
+        }
+        fn unload(_: *anyopaque, _: u32) void {}
+        fn uniform(_: *anyopaque, _: u32, _: []const u8, _: effects.UniformKind, _: [4]f32) void {}
+    };
+    engine.effects.setHooks(.{ .ctx = @ptrCast(@constCast(&engine)), .load = S.load, .unload = S.unload, .set_uniform = S.uniform });
     const A = struct {
         fn count(_: *anyopaque, _: u32) callconv(.c) c_int {
-            return 1;
+            return 14;
         }
         fn frame(_: *anyopaque, _: u32, _: c_int, _: f64) callconv(.c) void {}
         fn play(_: *anyopaque, _: u32, _: c_int, _: bool) bool {
             return true;
         }
+        fn info(_: *anyopaque, _: u32, anim: c_int, out: *render_assets.ClipInfo) bool {
+            if (anim < 0 or anim >= 14) return false;
+            out.* = .{ .duration = 1.0, .pose_duration = 1.0 };
+            return true;
+        }
     };
-    st.setAnimHooks(.{ .ctx = @ptrCast(st), .count = A.count, .frame = A.frame, .play = A.play });
+    st.setAnimHooks(.{ .ctx = @ptrCast(st), .count = A.count, .frame = A.frame, .play = A.play, .info = A.info });
 
     _ = try engine.evalFile("examples/robot-arena/scripts/main.janet");
     try engine.runFrame(1.0 / 60.0);
     engine.input.endFrame();
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+
+    // The player's idle clip crossfades into walk when moving.
+    const model_id: u32 = @intFromFloat(c.janet_unwrap_number(try engine.eval("(get round-state :model)")));
+    try std.testing.expectEqual(@as(?usize, 2), engine.ent.animations.clipOf(model_id));
+    engine.input.poll(.{ .keys = &.{87} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    {
+        const pose = engine.ent.animPose(model_id).?;
+        try std.testing.expectEqual(@as(usize, 2), pose.a_anim);
+        try std.testing.expectEqual(@as(?usize, 6), pose.b_anim);
+    }
+    engine.input.poll(.{ .keys = &.{87} });
+    try engine.runFrame(0.20);
+    engine.input.endFrame();
+    try std.testing.expectEqual(@as(?usize, 6), engine.ent.animations.clipOf(model_id));
+    try std.testing.expect(engine.ent.animPose(model_id).?.b_anim == null);
+    try std.testing.expectApproxEqAbs(@as(f64, 1.25), engine.ent.animations.speedOf(model_id).?, 1e-4);
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+
+    // P pauses the round: time scale drops to zero and animation freezes.
+    engine.input.poll(.{ .keys = &.{80} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expectApproxEqAbs(@as(f64, 0), engine.game.time_scale, 1e-9);
+    try std.testing.expect(try engine.evalBoolean("(get round-state :paused)"));
+    const paused_time = engine.ent.animations.timeOf(model_id).?;
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(0.5);
+    engine.input.endFrame();
+    try std.testing.expectApproxEqAbs(paused_time, engine.ent.animations.timeOf(model_id).?, 1e-9);
+    // P again resumes; R during a paused round also restores normal time.
+    engine.input.poll(.{ .keys = &.{80} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expectApproxEqAbs(@as(f64, 1), engine.game.time_scale, 1e-9);
+    try std.testing.expect(try engine.evalBoolean("(not (get round-state :paused))"));
+    engine.input.poll(.{ .keys = &.{} });
     try engine.runFrame(1.0 / 60.0);
     engine.input.endFrame();
 

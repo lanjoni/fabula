@@ -1,5 +1,6 @@
 const std = @import("std");
 const rm = @import("raymath");
+const fbl = @import("fbl.zig");
 
 // Minimal glTF scene-graph reader for fbl.render/gltf-nodes (protocol.md
 // render/). raylib's LoadModel flattens the node hierarchy into merged
@@ -39,11 +40,50 @@ pub const Node = struct {
 
 pub const Error = error{ ParseFailed, OutOfMemory };
 
+// glTF morph targets as per-vertex deltas. meshes is aligned with
+// raylib's mesh order (one entry per triangle primitive in node order).
+pub const MorphTarget = struct {
+    pos: []const f32,
+    normal: ?[]const f32 = null,
+};
+
+pub const MorphMesh = struct {
+    vertex_count: usize,
+    targets: []const MorphTarget = &.{},
+};
+
+pub const Morph = struct {
+    meshes: []const MorphMesh = &.{},
+    max_targets: usize = 0,
+};
+
+// out must have the length of base. Targets shorter/longer than out are
+// skipped, and weights beyond the target list default to zero.
+pub fn blendPosition(base: []const f32, targets: []const MorphTarget, weights: []const f32, out: []f32) void {
+    @memcpy(out, base);
+    for (targets, 0..) |target, ti| {
+        const w = if (ti < weights.len) weights[ti] else 0;
+        if (w == 0 or target.pos.len != out.len) continue;
+        for (out, target.pos) |*o, delta| o.* += w * delta;
+    }
+}
+
+pub fn blendNormal(base: []const f32, targets: []const MorphTarget, weights: []const f32, out: []f32) void {
+    @memcpy(out, base);
+    for (targets, 0..) |target, ti| {
+        const w = if (ti < weights.len) weights[ti] else 0;
+        const delta = target.normal orelse continue;
+        if (w == 0 or delta.len != out.len) continue;
+        for (out, delta) |*o, d| o.* += w * d;
+    }
+}
+
 // Owns the parsed document: all Json/string memory and the node list.
 // Free with deinit (destroying the arena invalidates every view into it).
 pub const Doc = struct {
     arena: *std.heap.ArenaAllocator,
     nodes: []Node,
+    morph: Morph = .{},
 
     pub fn deinit(self: *Doc) void {
         const child = self.arena.child_allocator;
@@ -62,13 +102,18 @@ pub fn emptyDoc(child: std.mem.Allocator) Error!Doc {
 }
 
 pub fn parse(child: std.mem.Allocator, bytes: []const u8) Error!Doc {
+    return parseWithPath(child, bytes, null);
+}
+
+pub fn parseWithPath(child: std.mem.Allocator, bytes: []const u8, path: ?[]const u8) Error!Doc {
     var arena = try child.create(std.heap.ArenaAllocator);
     arena.* = std.heap.ArenaAllocator.init(child);
     errdefer {
         arena.deinit();
         child.destroy(arena);
     }
-    const json_bytes_raw = (try glbJsonChunk(bytes)) orelse bytes;
+    const glb = try glbParts(bytes);
+    const json_bytes_raw = if (glb) |g| g.json else bytes;
     // All plain slices point into the PARSED buffer; dupe the input
     // into the arena so the doc owns every byte and outlives the file
     // read.
@@ -92,6 +137,13 @@ pub fn parse(child: std.mem.Allocator, bytes: []const u8) Error!Doc {
     const meshes = arrayOf(member(r, "meshes"));
     const accessors = arrayOf(member(r, "accessors"));
     const lights = arrayOf(field(field(member(r, "extensions"), "KHR_lights_punctual"), "lights"));
+    const morph_enabled = hasMorphTargets(meshes);
+    const buffer_views = arrayOf(member(r, "bufferViews"));
+    const buffers: []?[]const u8 = if (morph_enabled)
+        try resolveBuffers(alloc, r, bytes, path, if (glb) |g| g.bin else null)
+    else
+        &.{};
+    var morph_list: std.ArrayListUnmanaged(MorphMesh) = .empty;
     var primitive_start: usize = 0;
     for (list, 0..) |item, i| {
         const obj = switch (item) {
@@ -145,6 +197,13 @@ pub fn parse(child: std.mem.Allocator, bytes: []const u8) Error!Doc {
                 nodes[i].primitive_count += 1;
                 const position = field(field(primitive, "attributes"), "POSITION");
                 if (!mergeBounds(accessors, position, &bounds)) have_bounds = false;
+                if (morph_enabled) try morph_list.append(alloc, try parsePrimitiveMorph(
+                    alloc,
+                    primitive,
+                    accessors,
+                    buffer_views,
+                    buffers,
+                ));
             }
             if (have_bounds and nodes[i].primitive_count > 0) nodes[i].bounds = bounds;
         }
@@ -154,7 +213,187 @@ pub fn parse(child: std.mem.Allocator, bytes: []const u8) Error!Doc {
         }
     }
     try resolveNodes(alloc, nodes, r);
-    return .{ .arena = arena, .nodes = nodes };
+    var morph: Morph = .{};
+    if (morph_enabled) {
+        morph.meshes = morph_list.items;
+        for (morph.meshes) |mesh| morph.max_targets = @max(morph.max_targets, mesh.targets.len);
+    }
+    return .{ .arena = arena, .nodes = nodes, .morph = morph };
+}
+
+fn hasMorphTargets(meshes: []const Json) bool {
+    for (meshes) |mesh| {
+        for (arrayOf(field(mesh, "primitives"))) |primitive| {
+            for (arrayOf(field(primitive, "targets"))) |_| return true;
+        }
+    }
+    return false;
+}
+
+fn accessorCount(accessors: []const Json, position: ?Json) Error!usize {
+    const index = try indexOf(position orelse return error.ParseFailed, accessors.len);
+    const value = member(switch (accessors[index]) {
+        .object => |m| m,
+        else => return error.ParseFailed,
+    }, "count") orelse return error.ParseFailed;
+    const n = switch (value) {
+        .number => |num| num,
+        else => return error.ParseFailed,
+    };
+    if (!(n >= 1 and n <= @as(f64, @floatFromInt(std.math.maxInt(u32))) and @floor(n) == n))
+        return error.ParseFailed;
+    return @intFromFloat(n);
+}
+
+fn parsePrimitiveMorph(
+    alloc: std.mem.Allocator,
+    primitive: Json,
+    accessors: []const Json,
+    buffer_views: []const Json,
+    buffers: []const ?[]const u8,
+) Error!MorphMesh {
+    const vertex_count = try accessorCount(accessors, field(field(primitive, "attributes"), "POSITION"));
+    const raw_targets = arrayOf(field(primitive, "targets"));
+    if (raw_targets.len == 0) return .{ .vertex_count = vertex_count };
+    const targets = try alloc.alloc(MorphTarget, raw_targets.len);
+    for (raw_targets, 0..) |target, ti| {
+        const pos_index = try indexOf(field(target, "POSITION") orelse return error.ParseFailed, accessors.len);
+        const pos = try readVec3Accessor(alloc, accessors, buffer_views, buffers, pos_index);
+        if (pos.len != vertex_count * 3) return error.ParseFailed;
+        var normal: ?[]const f32 = null;
+        if (field(target, "NORMAL")) |normal_ref| {
+            const normal_index = try indexOf(normal_ref, accessors.len);
+            const values = try readVec3Accessor(alloc, accessors, buffer_views, buffers, normal_index);
+            if (values.len != vertex_count * 3) return error.ParseFailed;
+            normal = values;
+        }
+        targets[ti] = .{ .pos = pos, .normal = normal };
+    }
+    return .{ .vertex_count = vertex_count, .targets = targets };
+}
+
+fn readVec3Accessor(
+    alloc: std.mem.Allocator,
+    accessors: []const Json,
+    buffer_views: []const Json,
+    buffers: []const ?[]const u8,
+    index: usize,
+) Error![]const f32 {
+    const accessor = switch (accessors[index]) {
+        .object => |m| m,
+        else => return error.ParseFailed,
+    };
+    const type_name = stringOf(member(accessor, "type")) orelse return error.ParseFailed;
+    if (!std.mem.eql(u8, type_name, "VEC3")) return error.ParseFailed;
+    const comp = member(accessor, "componentType") orelse return error.ParseFailed;
+    if (comp != .number or comp.number != 5126) return error.ParseFailed;
+    const count_f = switch (member(accessor, "count") orelse return error.ParseFailed) {
+        .number => |n| n,
+        else => return error.ParseFailed,
+    };
+    if (!(count_f >= 1 and count_f <= @as(f64, @floatFromInt(std.math.maxInt(u32))) and @floor(count_f) == count_f))
+        return error.ParseFailed;
+    const count: usize = @intFromFloat(count_f);
+    const view_index = try indexOf(member(accessor, "bufferView") orelse return error.ParseFailed, buffer_views.len);
+    const accessor_offset: usize = try nonNegativeInt(member(accessor, "byteOffset") orelse .nil);
+    const view = switch (buffer_views[view_index]) {
+        .object => |m| m,
+        else => return error.ParseFailed,
+    };
+    const buffer_index = try indexOf(member(view, "buffer") orelse return error.ParseFailed, buffers.len);
+    const data = buffers[buffer_index] orelse return error.ParseFailed;
+    const view_offset: usize = try nonNegativeInt(member(view, "byteOffset") orelse .nil);
+    const view_length: usize = try nonNegativeInt(member(view, "byteLength") orelse return error.ParseFailed);
+    if (view_offset > data.len or view_length > data.len - view_offset) return error.ParseFailed;
+    const view_bytes = data[view_offset .. view_offset + view_length];
+    const stride: usize = if (member(view, "byteStride")) |stride_value|
+        try nonNegativeInt(stride_value)
+    else
+        12;
+    if (stride < 12) return error.ParseFailed;
+    const needed = std.math.mul(usize, count - 1, stride) catch return error.ParseFailed;
+    if (accessor_offset > view_bytes.len or needed + 12 > view_bytes.len - accessor_offset) return error.ParseFailed;
+    const out = try alloc.alloc(f32, count * 3);
+    for (0..count) |i| {
+        const offset = accessor_offset + i * stride;
+        for (0..3) |axis| {
+            const bits = std.mem.readInt(u32, view_bytes[offset + axis * 4 ..][0..4], .little);
+            const value: f32 = @bitCast(bits);
+            if (!std.math.isFinite(value)) return error.ParseFailed;
+            out[i * 3 + axis] = value;
+        }
+    }
+    return out;
+}
+
+fn nonNegativeInt(v: Json) Error!usize {
+    const n = switch (v) {
+        .nil => return 0,
+        .number => |num| num,
+        else => return error.ParseFailed,
+    };
+    if (!(n >= 0 and n <= @as(f64, @floatFromInt(std.math.maxInt(u32))) and @floor(n) == n))
+        return error.ParseFailed;
+    return @intFromFloat(n);
+}
+
+fn resolveBuffers(
+    alloc: std.mem.Allocator,
+    root: []const Member,
+    bytes: []const u8,
+    path: ?[]const u8,
+    glb_bin: ?[]const u8,
+) Error![]?[]const u8 {
+    _ = bytes;
+    const raw = arrayOf(member(root, "buffers"));
+    const out = try alloc.alloc(?[]const u8, raw.len);
+    for (raw, 0..) |buffer_json, i| {
+        out[i] = null;
+        const obj = switch (buffer_json) {
+            .object => |m| m,
+            else => return error.ParseFailed,
+        };
+        const uri_value = member(obj, "uri") orelse {
+            if (i == 0) out[i] = glb_bin;
+            continue;
+        };
+        const uri = switch (uri_value) {
+            .string => |s| s,
+            else => return error.ParseFailed,
+        };
+        if (std.mem.startsWith(u8, uri, "data:")) {
+            const comma = std.mem.indexOfScalar(u8, uri, ',') orelse return error.ParseFailed;
+            out[i] = try decodeBase64(alloc, uri[comma + 1 ..]);
+        } else if (path) |asset_path| {
+            const dir_end = std.mem.lastIndexOfScalar(u8, asset_path, '/') orelse 0;
+            if (uri.len == 0 or std.mem.indexOfScalar(u8, uri, 0) != null) return error.ParseFailed;
+            const joined = if (dir_end > 0)
+                try std.mem.concat(alloc, u8, &.{ asset_path[0 .. dir_end + 1], uri })
+            else
+                try alloc.dupe(u8, uri);
+            out[i] = fbl.readFile(alloc, joined) catch return error.ParseFailed;
+        }
+    }
+    return out;
+}
+
+fn decodeBase64(alloc: std.mem.Allocator, text: []const u8) Error![]const u8 {
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var buffer: u32 = 0;
+    var bits: u5 = 0;
+    for (text) |c| {
+        if (c == 13 or c == 10 or c == ' ' or c == 9) continue;
+        if (c == '=') break;
+        const index = std.mem.indexOfScalar(u8, alphabet, c) orelse return error.ParseFailed;
+        buffer = (buffer << 6) | @as(u32, @intCast(index));
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            try out.append(alloc, @intCast((buffer >> bits) & 0xff));
+        }
+    }
+    return out.items;
 }
 
 fn mergeBounds(accessors: []const Json, position: ?Json, bounds: *[2][3]f64) bool {
@@ -226,25 +465,30 @@ fn field(v: ?Json, key: []const u8) ?Json {
     return if (value == .object) member(value.object, key) else null;
 }
 
+const GlbParts = struct { json: []const u8, bin: ?[]const u8 };
+
 // GLB binary container: magic "glTF", version, total length, then the
-// JSON chunk header (length + "JSON"). Returns the JSON bytes or null
-// when the input is a plain JSON document.
-fn glbJsonChunk(bytes: []const u8) Error!?[]const u8 {
+// JSON chunk header (length + "JSON") and an optional BIN chunk. Returns
+// null when the input is a plain JSON document.
+fn glbParts(bytes: []const u8) Error!?GlbParts {
     if (!std.mem.startsWith(u8, bytes, "glTF")) return null;
     if (bytes.len < 20 or std.mem.readInt(u32, bytes[4..8], .little) != 2)
         return error.ParseFailed;
     if (std.mem.readInt(u32, bytes[8..12], .little) != bytes.len or
         !std.mem.eql(u8, bytes[16..20], "JSON")) return error.ParseFailed;
     const json_len = std.mem.readInt(u32, bytes[12..16], .little);
+    var parts: GlbParts = .{ .json = bytes[20..][0..json_len], .bin = null };
     var offset: usize = 12;
     while (offset < bytes.len) {
         if (bytes.len - offset < 8) return error.ParseFailed;
         const length = std.mem.readInt(u32, bytes[offset..][0..4], .little);
+        const kind = std.mem.readInt(u32, bytes[offset + 4 ..][0..4], .little);
         offset += 8;
         if (length % 4 != 0 or length > bytes.len - offset) return error.ParseFailed;
+        if (kind == 0x004E4942 and parts.bin == null) parts.bin = bytes[offset..][0..length];
         offset += length;
     }
-    return bytes[20..][0..json_len];
+    return parts;
 }
 
 fn readMatrix(values: [16]f64) Error!rm.Matrix {
@@ -561,7 +805,6 @@ test "node extras keep escapes, numbers, nested values" {
 // 32 with extras) and the GLB container path (robot.glb). File reads go
 // through fbl's libc stdio seam (std.Io needs a threaded io instance in
 // tests; the seam is what production load uses anyway).
-const fbl = @import("fbl.zig");
 
 test "gltf fixture parses with names and extras" {
     const bytes = try fbl.readFile(std.testing.allocator, "assets/test/gltf/waterfallGuide18.gltf");
@@ -609,6 +852,45 @@ test "node hierarchy keeps local transforms and resolves the default scene" {
     try std.testing.expectError(error.ParseFailed, expectDoc(
         \\{"nodes":[{"children":[1]},{"children":[0]}]}
     ));
+}
+
+test "morph targets parse from the generated GLB fixture" {
+    const bytes = try fbl.readFile(std.testing.allocator, "assets/examples/morph.glb");
+    defer std.testing.allocator.free(bytes);
+    var doc = try parseWithPath(std.testing.allocator, bytes, "assets/examples/morph.glb");
+    defer doc.deinit();
+    try std.testing.expectEqual(@as(usize, 2), doc.morph.max_targets);
+    try std.testing.expectEqual(@as(usize, 1), doc.morph.meshes.len);
+    const mesh = doc.morph.meshes[0];
+    try std.testing.expectEqual(@as(usize, 425), mesh.vertex_count);
+    try std.testing.expectEqual(@as(usize, 2), mesh.targets.len);
+    try std.testing.expectEqual(@as(usize, 425 * 3), mesh.targets[0].pos.len);
+    try std.testing.expect(mesh.targets[0].normal != null);
+    try std.testing.expect(mesh.targets[1].normal == null);
+    // The bulge target is +0.4 along the unit sphere normal.
+    try std.testing.expectApproxEqAbs(@as(f32, 0.4), mesh.targets[0].pos[1], 0.001);
+    // Weighted blend: base + w0 * bulge + w1 * stretch.
+    const base = try std.testing.allocator.alloc(f32, mesh.targets[0].pos.len);
+    defer std.testing.allocator.free(base);
+    const out = try std.testing.allocator.alloc(f32, base.len);
+    defer std.testing.allocator.free(out);
+    for (base, 0..) |*value, i| value.* = if (i % 3 == 1) 1.0 else 0.0;
+    blendPosition(base, mesh.targets, &.{ 0.5, 0.0 }, out);
+    try std.testing.expectApproxEqAbs(@as(f32, 1.2), out[1], 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.0), out[0], 0.001);
+    blendPosition(base, mesh.targets, &.{ 0.0, 1.0 }, out);
+    try std.testing.expectApproxEqAbs(@as(f32, 1.55), out[1], 0.001);
+    blendNormal(base, mesh.targets, &.{ 0.5, 0.0 }, out);
+    try std.testing.expectApproxEqAbs(@as(f32, 1.2), out[1], 0.001);
+    blendNormal(base, mesh.targets, &.{ 0.0, 1.0 }, out);
+    try std.testing.expectApproxEqAbs(@as(f32, 1.0), out[1], 0.001);
+
+    // No morphs on the non-morph robot asset.
+    const robot = try fbl.readFile(std.testing.allocator, "assets/examples/robot.glb");
+    defer std.testing.allocator.free(robot);
+    var robot_doc = try expectDoc(robot);
+    defer robot_doc.deinit();
+    try std.testing.expectEqual(@as(usize, 0), robot_doc.morph.max_targets);
 }
 
 test "malformed input fails cleanly" {

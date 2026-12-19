@@ -266,6 +266,9 @@ const GltfStore = struct {
     // Per-handle skinned-asset animations (protocol render/): the
     // robot.glb dance in the shadowmap port, and any future skinned prop.
     anims: std.AutoHashMapUnmanaged(u32, AnimSet) = .empty,
+    // Per-handle morphed-mesh base vertex copies (lazy, glTF morph targets
+    // need the untouched vertices restored before applying weights).
+    morph_bases: std.AutoHashMapUnmanaged(u32, MorphBase) = .empty,
     // Material/effects textures loaded from script-provided paths
     // (material map overrides, skybox panorama), and custom shaders.
     textures: std.StringHashMapUnmanaged(rl.Texture2D) = .empty,
@@ -285,6 +288,17 @@ const GltfStore = struct {
         ptr: [*]rl.ModelAnimation,
         count: c_int,
         playback: ?render_assets.Playback = null,
+        pose_frame: f32 = 0,
+        pose_anim: usize = 0,
+    };
+
+    const MorphBaseMesh = struct {
+        vertices: []f32 = &.{},
+        normals: ?[]f32 = null,
+    };
+
+    const MorphBase = struct {
+        meshes: []MorphBaseMesh,
     };
 
     extern fn LoadGLTFAnimationsWithEndPose(path: [*:0]const u8, count: *c_int) [*c]rl.ModelAnimation;
@@ -330,18 +344,111 @@ const GltfStore = struct {
         return true;
     }
 
+    fn animInfo(ctx: *anyopaque, handle: u32, anim: c_int, out: *render_assets.ClipInfo) bool {
+        const self: *GltfStore = @ptrCast(@alignCast(ctx));
+        const a = self.anims.get(handle) orelse return false;
+        if (anim < 0 or anim >= a.count) return false;
+        const clip = a.ptr[@intCast(anim)];
+        out.* = .{
+            .duration = clip.durationSeconds,
+            .pose_duration = clip.poseDurationSeconds,
+        };
+        return true;
+    }
+
     fn advanceAnimations(self: *GltfStore, dt: f64) void {
         var it = self.anims.iterator();
         while (it.next()) |entry| {
             const a = entry.value_ptr;
             const playback = if (a.playback) |*p| p else continue;
-            const model = self.models.get(entry.key_ptr.*) orelse continue;
             const clip = a.ptr[playback.anim];
             const frame = playback.advance(dt, clip.durationSeconds, clip.poseDurationSeconds);
-            rl.UpdateModelAnimation(model.model, clip, @floatCast(frame));
-            if ((!playback.loop or clip.durationSeconds == 0) and playback.time >= clip.durationSeconds)
-                a.playback = null;
+            a.pose_frame = @floatCast(frame);
+            a.pose_anim = playback.anim;
         }
+    }
+
+    fn freeMorphBase(base: *MorphBase) void {
+        const allocator = fblAlloc();
+        for (base.meshes) |mesh| {
+            if (mesh.vertices.len > 0) allocator.free(mesh.vertices);
+            if (mesh.normals) |normals| allocator.free(normals);
+        }
+        allocator.free(base.meshes);
+    }
+
+    fn ensureMorphBase(
+        self: *GltfStore,
+        handle: u32,
+        model: rl.Model,
+        morph: *const eng.gltf_nodes.Morph,
+    ) ?*MorphBase {
+        if (self.morph_bases.getPtr(handle)) |base| return base;
+        const allocator = fblAlloc();
+        const mesh_count: usize = @intCast(model.meshCount);
+        const meshes = allocator.alloc(MorphBaseMesh, mesh_count) catch return null;
+        for (meshes) |*mesh| mesh.* = .{};
+        var filled: usize = 0;
+        errdefer {
+            for (meshes[0..filled]) |mesh| {
+                if (mesh.vertices.len > 0) allocator.free(mesh.vertices);
+                if (mesh.normals) |normals| allocator.free(normals);
+            }
+            allocator.free(meshes);
+        }
+        const limit = @min(mesh_count, morph.meshes.len);
+        for (0..limit) |i| {
+            if (morph.meshes[i].targets.len == 0) continue;
+            const mesh = &model.meshes[i];
+            const vc = morph.meshes[i].vertex_count;
+            if (mesh.vertices == null or mesh.vertexCount <= 0 or @as(usize, @intCast(mesh.vertexCount)) != vc) continue;
+            const vertices = allocator.dupe(f32, mesh.vertices[0 .. vc * 3]) catch return null;
+            var normals: ?[]f32 = null;
+            if (mesh.normals != null) {
+                normals = allocator.dupe(f32, mesh.normals[0 .. vc * 3]) catch {
+                    allocator.free(vertices);
+                    return null;
+                };
+            }
+            meshes[i] = .{ .vertices = vertices, .normals = normals };
+            filled = i + 1;
+        }
+        self.morph_bases.put(allocator, handle, .{ .meshes = meshes }) catch {
+            for (meshes[0..filled]) |mesh| {
+                if (mesh.vertices.len > 0) allocator.free(mesh.vertices);
+                if (mesh.normals) |normals| allocator.free(normals);
+            }
+            allocator.free(meshes);
+            return null;
+        };
+        return self.morph_bases.getPtr(handle);
+    }
+
+    fn applyMorph(
+        self: *GltfStore,
+        morph: *const eng.gltf_nodes.Morph,
+        handle: u32,
+        model: rl.Model,
+        weights: ?[]const f32,
+    ) bool {
+        const base = self.ensureMorphBase(handle, model, morph) orelse return false;
+        var changed = false;
+        var mi: usize = 0;
+        while (mi < base.meshes.len and mi < @as(usize, @intCast(model.meshCount))) : (mi += 1) {
+            const bm = base.meshes[mi];
+            if (bm.vertices.len == 0) continue;
+            const mesh = &model.meshes[mi];
+            if (mesh.vertices == null or @as(usize, @intCast(mesh.vertexCount)) * 3 != bm.vertices.len) continue;
+            const targets = if (mi < morph.meshes.len) morph.meshes[mi].targets else &.{};
+            const ws = weights orelse &.{};
+            eng.gltf_nodes.blendPosition(bm.vertices, targets, ws, mesh.vertices[0..bm.vertices.len]);
+            if (bm.normals) |bn| {
+                if (mesh.normals != null)
+                    eng.gltf_nodes.blendNormal(bn, targets, ws, mesh.normals[0..bn.len]);
+            }
+            changed = true;
+        }
+        return changed;
     }
 
     // rlgl state fns compiled into raylib but absent from raylib.h
@@ -398,6 +505,10 @@ const GltfStore = struct {
 
     fn unload(ctx: *anyopaque, handle: u32) void {
         const self: *GltfStore = @ptrCast(@alignCast(ctx));
+        if (self.morph_bases.fetchRemove(handle)) |kv| {
+            var base = kv.value;
+            GltfStore.freeMorphBase(&base);
+        }
         if (self.anims.fetchRemove(handle)) |kv| rl.UnloadModelAnimations(kv.value.ptr, kv.value.count);
         if (self.bakes.fetchRemove(handle)) |kb| {
             for (kb.value) |*b| rl.UnloadMesh(b.mesh);
@@ -787,6 +898,58 @@ fn drawMeshMaterial(
     rl.DrawMesh(mesh, mat, ident_mat);
 }
 
+fn prepareModel(
+    store: *GltfStore,
+    assets: *eng.render_assets.State,
+    handle: u32,
+    model: rl.Model,
+    pose: ?eng.animation.Pose,
+    weights: ?[]const f32,
+) void {
+    var morph_changed = false;
+    if (assets.morphOf(handle)) |morph| {
+        morph_changed = store.applyMorph(morph, handle, model, weights);
+    }
+    var animated = false;
+    if (store.anims.get(handle)) |a| {
+        if (pose) |p| {
+            const count: usize = @intCast(a.count);
+            if (p.b_anim) |b| {
+                if (p.a_anim < count and b < count and p.blend > 0) {
+                    rl.UpdateModelAnimationEx(
+                        model,
+                        a.ptr[p.a_anim],
+                        p.a_frame,
+                        a.ptr[b],
+                        p.b_frame,
+                        p.blend,
+                    );
+                    animated = true;
+                } else if (b < count) {
+                    rl.UpdateModelAnimation(model, a.ptr[b], p.b_frame);
+                    animated = true;
+                }
+            } else if (p.a_anim < count) {
+                rl.UpdateModelAnimation(model, a.ptr[p.a_anim], p.a_frame);
+                animated = true;
+            }
+        } else if (a.playback != null and a.pose_anim < @as(usize, @intCast(a.count))) {
+            rl.UpdateModelAnimation(model, a.ptr[a.pose_anim], a.pose_frame);
+            animated = true;
+        }
+    }
+    if (!morph_changed or model.meshCount <= 0) return;
+    var mi: usize = 0;
+    while (mi < @as(usize, @intCast(model.meshCount))) : (mi += 1) {
+        const mesh = &model.meshes[mi];
+        if (animated and mesh.boneWeights != null) continue;
+        if (mesh.vboId == null) continue;
+        const bytes: c_int = @intCast(@as(usize, @intCast(mesh.vertexCount)) * 3 * @sizeOf(f32));
+        if (mesh.vertices != null) rl.UpdateMeshBuffer(mesh.*, 0, mesh.vertices, bytes, 0);
+        if (mesh.normals != null) rl.UpdateMeshBuffer(mesh.*, 2, mesh.normals, bytes, 0);
+    }
+}
+
 fn drawMeshEntities(
     e: *eng.Engine,
     store: *GltfStore,
@@ -817,6 +980,7 @@ fn drawMeshEntities(
         }
         const asset = store.models.get(handle) orelse continue;
         const model = asset.model;
+        prepareModel(store, e.assets, handle, model, e.ent.animPose(id), e.ent.animMorph(id));
         rlPushMatrix();
         rlMultMatrixf(@ptrCast(&m));
         var smi: usize = 0;
@@ -1107,7 +1271,7 @@ fn frameOnce(h: *Harness, web_now: f64) void {
         h.shadow_set = false;
     }
     h.script_lights = hookup != null;
-    lit_shader.setFog(lit, h.material_locs, e.effects.fog.enabled, e.effects.fog.color, e.effects.fog.density);
+    lit_shader.setFog(lit, h.material_locs, e.effects.fog.enabled, e.effects.fog.color, e.effects.fog.density, e.effects.fog.start);
 
     e.render.beginFrame();
 
@@ -1190,6 +1354,7 @@ fn frameOnce(h: *Harness, web_now: f64) void {
         .fovy = e.cam.fovy_degrees,
         .projection = rl.CAMERA_PERSPECTIVE,
     };
+    lit_shader.setViewPos(lit, h.shadow_locs, cam.position);
 
     // Render into the internal-resolution texture when set; aspect-fit
     // the frame back onto the viewport afterwards.
@@ -1513,7 +1678,13 @@ pub fn run(opts: Opts) !void {
         .bounds = GltfStore.bounds,
         .geometry = GltfStore.geometry,
     });
-    e.assets.setAnimHooks(.{ .ctx = @ptrCast(store), .count = GltfStore.animCount, .frame = GltfStore.animFrame, .play = GltfStore.animPlay });
+    e.assets.setAnimHooks(.{
+        .ctx = @ptrCast(store),
+        .count = GltfStore.animCount,
+        .frame = GltfStore.animFrame,
+        .play = GltfStore.animPlay,
+        .info = GltfStore.animInfo,
+    });
     e.assets.setGenHooks(.{ .ctx = @ptrCast(store), .gen = GltfStore.gen });
     e.assets.setBakeHooks(.{ .ctx = @ptrCast(store), .bake = GltfStore.bake });
     e.assets.cubicmap_loader = .{ .ctx = @ptrCast(store), .load = GltfStore.loadCubicmap };
@@ -1604,6 +1775,11 @@ fn shutdown(e: eng.Engine, store: ?*GltfStore, shader: ?rl.Shader, harness: ?*Ha
         fblAlloc().destroy(s);
     }
     if (store) |s| {
+        {
+            var it = s.morph_bases.valueIterator();
+            while (it.next()) |base| GltfStore.freeMorphBase(base);
+        }
+        s.morph_bases.deinit(fblAlloc());
         s.models.deinit(fblAlloc());
         s.bakes.deinit(fblAlloc());
         s.anims.deinit(fblAlloc());

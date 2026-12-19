@@ -3371,3 +3371,104 @@ Agents read this first; the latest entry is the current truth.
   toggle and shader loading. Gates: `zig build test`, native
   effects-demo fisheye screenshot, wasm bundles with web-guard, and
   `scripts/example-index check`.
+
+- 2026-12-19 — Phase 7 animation instances and blending. New
+  `src/animation.zig` owns per-entity playback state (tracks, active +
+  fading previous clip, speed, event queue, morph weights) behind
+  `fbl.ent/anim-play!`, `anim-stop!`, `anim-speed!`, `anim-time`,
+  `anim-clip`, `anim-events`, `anim-weights!`, and `anim-weights`. Clip
+  metadata comes through the new `render_assets.AnimHooks.info` hook
+  (duration + pose duration); the host stores the legacy shared-handle
+  playback frame and applies per-entity poses with
+  `UpdateModelAnimationEx` (crossfade blend A/B) or `UpdateModelAnimation`
+  right before each entity draw, so entities sharing a mesh handle no
+  longer share playback state. Events are registered per asset clip via
+  `fbl.render/anim-events!` (`{:time :name}` markers); the active track
+  fires on crossing and loop wrap, the fading track stays silent, and
+  draining clears the entity queue. Morph targets: `src/gltf_nodes.zig`
+  parses glTF morph targets (POSITION/NORMAL deltas, GLB BIN/data-URI/
+  external buffers) into a doc-level `Morph` aligned with raylib mesh
+  order and exposes pure weight-blend helpers; `fbl.render/morph-count`
+  reports the target count and the harness lazily snapshots base vertex
+  arrays per handle, blends morph weights per entity before skinning, and
+  uploads the mutated vertex/normal buffers. Added
+  `examples/animation-demo` (three robots sharing robot.glb with walk/
+  dance/idle and crossfade/punch markers, speed keys, and the committed
+  CC0 morph.glb fixture driven through `anim-weights!`). Gaps noted: glTF
+  animation weight channels
+  are not parsed (morph weights are script-driven), and per-entity pose
+  application still runs the CPU-skinning path per entity/pass (no GPU
+  bone-matrix skinning in the lit shader yet). Gates: `zig fmt
+  build.zig src/ --check`, `zig build test` (155 total), native
+  animation-demo screenshot, wasm bundles with web-guard, and
+  `scripts/example-index check`.
+
+- 2026-12-19 — Robot Arena player animation now uses the per-entity API
+  (`fbl.ent/anim-play!` on the robot mesh entity) with short clip
+  crossfades (idle/walk/jump/punch/damage/die), replacing the shared
+  handle playback that snapped between clips. Engine test covers the
+  idle -> walk fade blend, and the Robot Arena native screenshot still
+  boots clean.
+
+- 2026-12-19 — Robot Arena walk clip plays at 1.4x speed so the stride
+  matches the player's 4.2 movement speed better; per-clip speed is
+  explicit in the animation module so idle/jump/punch keep their authored
+  timing.
+
+- 2026-12-19 — Robot Arena clip mapping updated: Robot_Running (6)
+  drives the walk state at authored speed 1.0, and Robot_Yes (13) fills
+  the damage flinch slot instead of Robot_No.
+
+- 2026-12-19 — Robot Arena running clip sped up to 1.25x to reduce the
+  foot-slide/floating look against the 4.2 movement speed.
+
+- 2026-12-19 — Robot Arena pause and visual effects: `P` toggles a
+  paused round (time scale 0, gameplay updates skipped, HUD overlay
+  shows Paused; R restart and scene teardown restore time scale 1 and
+  pause state). Added `examples/robot-arena/scripts/fx.janet` owning
+  arena fog (`color [0.55 0.65 0.74]`, `density 0.042`) and the fisheye
+  post shader (`strength 0.32`), both togglable
+  from the Graphics settings panel with `F` and `L`; the fisheye shader
+  sources are preloaded from `examples/robot-arena/assets/`. While
+  tuning the fog toggle, found the lit shader's `viewPos` uniform was
+  never uploaded unless specular was enabled, so fog distance was measured
+  from the world origin instead of the camera (which just darkened the
+  arena at the old dark fog color). Added `lit_shader.setViewPos` and the
+  harness now uploads the camera position every frame; retuned the arena
+  fog to a lighter haze (a pixel diff of the fog on/off captures moved
+  from ~3 to ~22 average channel levels) and lowered the effects-demo fog
+  density to 0.018 so its look stays close under the corrected camera
+  distance. Engine
+  tests cover pause freeze/resume, effects defaults, F/L toggles, and
+  teardown cleanup.
+
+- 2026-12-19 — Robot Arena fog density is now adjustable in Graphics
+  settings with Up/Down (step 0.008, clamped to 0.008..0.12, default
+  0.042), matching the raylib fog-example control shape; the panel shows
+  the live density value.
+
+- 2026-12-19 — Fog matched to the raylib fog-rendering example: added
+  `:start` to `fbl.render/set-fog!` (clear distance before fog begins,
+  default 0; `nil` resets it) and `fogStart` in the lit shader. Robot
+  Arena now uses `:start 11`, density 0.075, and a fog color matching the
+  clear background, so the player and nearby enemies stay crisp while
+  the far arena fades into the background; Up/Down still steps density.
+
+- 2026-12-19 — Floor grid and arena walls moved from flat `fbl.draw`
+  primitives to lit/baked scene meshes so they respect lighting and fog
+  (the flat primitives bypass the lit shader). The arena grid is two
+  baked thin-cube batches and the boundary walls are lit cube entities.
+
+- 2026-12-19 — Robot Arena floor and pillar textures now match the Kenney
+  Prototype Textures sample look: the floor tiles the colored Green grid
+  texture (`floor.png`, 4x4 repeats) and the pillars use the Dark grid
+  texture (`pillar.png`) at full color (no tint), giving crisp white grid
+  lines on colored/dark prototype panels. The CC0 license file is
+  committed beside them and credited in README. The floor stays a
+  lit/fogged mesh, so its grid fades with distance; boundary walls remain
+  lit cube entities.
+
+- 2026-12-19 — Robot Arena textures reverted to the softer blue palette:
+  Light grid floor (tinted `[0.30 0.45 0.50]`) and Light checker pillars
+  (tinted `[0.50 0.65 0.72]`) so the crisp green floor and high-contrast
+  dark grid lines no longer strain the eyes or alias on the pillars.

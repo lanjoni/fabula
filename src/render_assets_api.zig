@@ -42,6 +42,8 @@ pub fn register(env: [*c]j.JanetTable, s: *render_assets.State) fbl.Error!void {
         "(fbl.render/anim-frame! mesh-handle anim frame)\n\nApply a skinned-asset animation pose. Fractional frames blend adjacent poses. The host wraps the frame at the animation's keyframe count.",
     );
     j.janet_def(mod, "anim-play!", j.janet_wrap_cfunction(&cfunAnimPlay), "(fbl.render/anim-play! handle anim loop?)\n\nPlay a clip using its authored duration. Pass true to loop. A one-shot clip holds its final pose.");
+    j.janet_def(mod, "anim-events!", j.janet_wrap_cfunction(&cfunAnimEvents), "(fbl.render/anim-events! handle anim events)\n\nRegister animation event markers for a clip. events is an array or tuple of maps {:time seconds :name keyword}. Pass an empty sequence to clear. Events fire during per-entity playback from fbl.ent/anim-play! when playback crosses their time.");
+    j.janet_def(mod, "morph-count", j.janet_wrap_cfunction(&cfunMorphCount), "(fbl.render/morph-count handle) -> n\n\nNumber of glTF morph targets on the asset (0 when none). Controls the weight count for fbl.ent/anim-weights!.");
     j.janet_def(
         mod,
         "gen-mesh!",
@@ -371,6 +373,77 @@ fn cfunAnimPlay(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     if (!play(hooks.ctx, id, anim, j.janet_unwrap_boolean(argv[2]) != 0))
         j.janet_panic("fbl.render/anim-play!: unknown animation");
     return j.janet_wrap_nil();
+}
+
+fn cfunAnimEvents(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 3);
+    const st = registered orelse j.janet_panic("asset state not initialized");
+    if (j.janet_checktype(argv[0], j.JANET_NUMBER) == 0)
+        j.janet_panic("fbl.render/anim-events! expects a mesh handle");
+    const id = readHandle(argv[0], "anim-events!");
+    if (!st.exists(id)) j.janet_panic("fbl.render/anim-events!: unknown mesh handle");
+    const anim = animIndex(argv[1], "anim-events!");
+    if (anim < 0 or anim >= st.animCountOf(id))
+        j.janet_panic("fbl.render/anim-events!: unknown animation clip");
+    const list = argv[2];
+    if (j.janet_checktype(list, j.JANET_NIL) != 0) {
+        st.setAnimEvents(id, @intCast(anim), &.{}) catch j.janet_panic("fbl.render/anim-events!: out of memory");
+        return j.janet_wrap_nil();
+    }
+    const len = if (j.janet_checktype(list, j.JANET_ARRAY) != 0 or
+        j.janet_checktype(list, j.JANET_TUPLE) != 0)
+        j.janet_length(list)
+    else
+        j.janet_panic("fbl.render/anim-events!: events must be an array or tuple");
+    var inputs: std.ArrayListUnmanaged(render_assets.EventInput) = .empty;
+    defer inputs.deinit(st.allocator);
+    inputs.ensureTotalCapacity(st.allocator, @intCast(@max(0, len))) catch
+        j.janet_panic("fbl.render/anim-events!: out of memory");
+    for (0..@intCast(@max(0, len))) |i| {
+        const item = j.janet_get(list, j.janet_wrap_integer(@intCast(i)));
+        if (!fbl.isMap(item)) j.janet_panic("fbl.render/anim-events!: event entries must be maps");
+        var time: ?f64 = null;
+        var name: ?[]const u8 = null;
+        var key = j.janet_wrap_nil();
+        while (true) {
+            key = j.janet_next(item, key);
+            if (j.janet_checktype(key, j.JANET_NIL) != 0) break;
+            const key_name = fbl.valueName(key) orelse
+                j.janet_panic("fbl.render/anim-events!: event keys must be keywords or symbols");
+            const value = j.janet_get(item, key);
+            if (std.mem.eql(u8, key_name, "time")) {
+                time = fbl.finiteFloat(value) orelse
+                    j.janet_panic("fbl.render/anim-events!: :time must be a finite number");
+                if (time.? < 0) j.janet_panic("fbl.render/anim-events!: :time must be >= 0");
+                time = @floatCast(time.?);
+            } else if (std.mem.eql(u8, key_name, "name")) {
+                const n = fbl.valueName(value) orelse
+                    j.janet_panic("fbl.render/anim-events!: :name must be a keyword, symbol, or string");
+                if (n.len == 0 or std.mem.indexOfScalar(u8, n, 0) != null)
+                    j.janet_panic("fbl.render/anim-events!: :name must be nonempty");
+                name = n;
+            } else {
+                fbl.panicFmt(&msg_buf, "fbl.render/anim-events!: unknown event key :{s}", .{key_name});
+            }
+        }
+        inputs.appendAssumeCapacity(.{
+            .time = time orelse j.janet_panic("fbl.render/anim-events!: event needs :time"),
+            .name = name orelse j.janet_panic("fbl.render/anim-events!: event needs :name"),
+        });
+    }
+    st.setAnimEvents(id, @intCast(anim), inputs.items) catch
+        j.janet_panic("fbl.render/anim-events!: out of memory");
+    return j.janet_wrap_nil();
+}
+
+fn cfunMorphCount(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 1);
+    const st = registered orelse j.janet_panic("asset state not initialized");
+    if (j.janet_checktype(argv[0], j.JANET_NUMBER) == 0)
+        j.janet_panic("fbl.render/morph-count expects a mesh handle");
+    const id = readHandle(argv[0], "morph-count");
+    if (!st.exists(id)) j.janet_panic("fbl.render/morph-count: unknown mesh handle");
+    return j.janet_wrap_integer(@intCast(st.morphCount(id)));
 }
 
 fn animIndex(v: j.Janet, comptime fname: []const u8) c_int {

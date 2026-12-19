@@ -5,6 +5,7 @@ const jz = @import("jz.zig");
 const ecs = @import("ecs.zig");
 const render_assets = @import("render_assets.zig");
 const effects = @import("effects.zig");
+const animation = @import("animation.zig");
 
 // The fbl.ent/ cfuns (docs/protocol.md ent/): data-first entities over
 // the ECS store. new! copies the props into an engine-owned mutable
@@ -32,6 +33,14 @@ pub fn register(env: [*c]j.JanetTable, s: *State) fbl.Error!void {
     j.janet_def(mod, "set-material!", j.janet_wrap_cfunction(&cfunSetMaterial), "(fbl.ent/set-material! id props)\n\nOverride an entity's material per draw. props merges keys: :tint [r g b a], :alpha n, :emissive [r g b], :roughness n (0 shiny to 1 matte), :normal-map path, :emissive-map path, :roughness-map path, and :shader handle. A false value clears that key.");
     j.janet_def(mod, "clear-material!", j.janet_wrap_cfunction(&cfunClearMaterial), "(fbl.ent/clear-material! id)\n\nDrop every material override on an entity.");
     j.janet_def(mod, "data", j.janet_wrap_cfunction(&cfunData), "(fbl.ent/data id)\n\nThe per-entity mutable table (FSM state, timers, counters). Engine-owned; seeded from the spawn props' script keys. Keep immutable values inside and swap whole values — no per-frame allocation. Unknown ids throw.");
+    j.janet_def(mod, "anim-play!", j.janet_wrap_cfunction(&cfunAnimPlay), "(fbl.ent/anim-play! entity clip opts?)\n\nStart a clip on one entity. opts: :loop bool (default false), :speed number (default keeps current, starts at 1), :fade seconds (crossfade from the current clip, default 0), :start seconds (default 0). A one-shot clip holds its final pose.");
+    j.janet_def(mod, "anim-stop!", j.janet_wrap_cfunction(&cfunAnimStop), "(fbl.ent/anim-stop! entity)\n\nStop playback on an entity. Morph weights stay set.");
+    j.janet_def(mod, "anim-speed!", j.janet_wrap_cfunction(&cfunAnimSpeed), "(fbl.ent/anim-speed! entity speed)\n\nSet the playback speed factor for an entity's animation (0 freezes, 1 is authored speed).");
+    j.janet_def(mod, "anim-time", j.janet_wrap_cfunction(&cfunAnimTime), "(fbl.ent/anim-time entity) -> seconds or nil\n\nCurrent playback time of the entity's active clip.");
+    j.janet_def(mod, "anim-clip", j.janet_wrap_cfunction(&cfunAnimClip), "(fbl.ent/anim-clip entity) -> clip index or nil\n\nActive clip index for the entity, or nil when stopped.");
+    j.janet_def(mod, "anim-events", j.janet_wrap_cfunction(&cfunAnimEvents), "(fbl.ent/anim-events entity) -> array\n\nAnimation events fired for the entity since the last call. Returns an array of keywords and clears the queue.");
+    j.janet_def(mod, "anim-weights!", j.janet_wrap_cfunction(&cfunAnimWeights), "(fbl.ent/anim-weights! entity weights)\n\nSet morph target weights for the entity's mesh. weights is a sequence of numbers, one per morph target (see fbl.render/morph-count).");
+    j.janet_def(mod, "anim-weights", j.janet_wrap_cfunction(&cfunAnimWeightsGet), "(fbl.ent/anim-weights entity) -> tuple\n\nCurrent morph target weights for the entity's mesh (zeros when unset).");
     try fbl.merge(env, "ent");
 }
 
@@ -88,9 +97,16 @@ pub const State = struct {
     // entity id -> mesh handle (engine-managed prop, drawn by the host)
     meshes: std.AutoHashMapUnmanaged(u32, u32) = .empty,
     mesh_revision: u64 = 0,
+    animations: animation.State,
 
     pub fn init(allocator: std.mem.Allocator, assets: *render_assets.State, effects_state: *effects.State) State {
-        return .{ .allocator = allocator, .store = ecs.Store.init(allocator), .assets = assets, .effects_state = effects_state };
+        return .{
+            .allocator = allocator,
+            .store = ecs.Store.init(allocator),
+            .assets = assets,
+            .effects_state = effects_state,
+            .animations = animation.State.init(allocator),
+        };
     }
 
     pub fn deinit(self: *State) void {
@@ -102,11 +118,13 @@ pub const State = struct {
             while (it.next()) |m| freeOverride(self.allocator, m);
         }
         self.materials.deinit(self.allocator);
+        self.animations.deinit();
         self.store.deinit();
         self.* = undefined;
     }
 
     fn release(self: *State, id: u32) void {
+        self.animations.remove(id);
         if (self.meshes.get(id)) |h| {
             self.assets.release(h);
             _ = self.meshes.remove(id);
@@ -121,6 +139,18 @@ pub const State = struct {
 
     pub fn materialOf(self: *const State, id: u32) ?*const MaterialOverride {
         return self.materials.getPtr(id);
+    }
+
+    pub fn stepAnimations(self: *State, dt: f64) void {
+        self.animations.step(self.assets, dt);
+    }
+
+    pub fn animPose(self: *const State, id: u32) ?animation.Pose {
+        return self.animations.poseFor(id);
+    }
+
+    pub fn animMorph(self: *const State, id: u32) ?[]const f32 {
+        return self.animations.morphFor(id);
     }
 
     fn teardown(self: *State, e: ecs.Entity) void {
@@ -494,6 +524,173 @@ fn cfunData(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
     return bag;
 }
 
+fn aliveEntity(st: *State, v: j.Janet, comptime fname: []const u8) ecs.Entity {
+    const e = idOf(v, fname);
+    if (!st.store.alive(e)) fbl.panicFmt(&msg_buf, "fbl.ent/{s}: unknown entity id", .{fname});
+    return e;
+}
+
+fn entityMeshHandle(st: *State, e: ecs.Entity, comptime fname: []const u8) u32 {
+    return st.meshes.get(e.id()) orelse
+        fbl.panicFmt(&msg_buf, "fbl.ent/{s}: entity has no :mesh", .{fname});
+}
+
+fn clipIndexOf(v: j.Janet, comptime fname: []const u8) usize {
+    if (j.janet_checktype(v, j.JANET_NUMBER) == 0)
+        fbl.panicFmt(&msg_buf, "fbl.ent/{s}: clip must be a non-negative integer", .{fname});
+    const n = j.janet_unwrap_number(v);
+    if (!(n >= 0 and n <= std.math.maxInt(c_int) and @floor(n) == n))
+        fbl.panicFmt(&msg_buf, "fbl.ent/{s}: clip must be a non-negative integer", .{fname});
+    return @intFromFloat(n);
+}
+
+fn animOptNumber(props: j.Janet, key: [*:0]const u8, comptime fname: []const u8, min_value: f64) ?f64 {
+    const value = j.janet_get(props, j.janet_ckeywordv(key));
+    if (j.janet_checktype(value, j.JANET_NIL) != 0) return null;
+    const n = fbl.finiteFloat(value) orelse
+        fbl.panicFmt(&msg_buf, "fbl.ent/{s}: :{s} must be a finite number", .{ fname, key });
+    if (@as(f64, n) < min_value)
+        fbl.panicFmt(&msg_buf, "fbl.ent/{s}: :{s} must be >= {d}", .{ fname, key, min_value });
+    return @floatCast(n);
+}
+
+fn cfunAnimPlay(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    if (argc != 2 and argc != 3) j.janet_arity(argc, 2, 3);
+    const st = state();
+    const e = aliveEntity(st, argv[0], "anim-play!");
+    const handle = entityMeshHandle(st, e, "anim-play!");
+    const clip = clipIndexOf(argv[1], "anim-play!");
+    var opts = animation.PlayOptions{};
+    if (argc == 3) {
+        if (!fbl.isMap(argv[2])) j.janet_panic("fbl.ent/anim-play!: opts must be a table or struct");
+        const props = argv[2];
+        var key = j.janet_wrap_nil();
+        while (true) {
+            key = j.janet_next(props, key);
+            if (j.janet_checktype(key, j.JANET_NIL) != 0) break;
+            const name = fbl.valueName(key) orelse
+                j.janet_panic("fbl.ent/anim-play!: opts keys must be keywords or symbols");
+            const value = j.janet_get(props, key);
+            if (std.mem.eql(u8, name, "loop")) {
+                if (j.janet_checktype(value, j.JANET_BOOLEAN) == 0)
+                    j.janet_panic("fbl.ent/anim-play!: :loop must be a boolean");
+                opts.loop = j.janet_unwrap_boolean(value) != 0;
+            } else if (std.mem.eql(u8, name, "speed")) {
+                opts.speed = animOptNumber(props, "speed", "anim-play!", 0);
+            } else if (std.mem.eql(u8, name, "fade")) {
+                opts.fade = animOptNumber(props, "fade", "anim-play!", 0) orelse 0;
+            } else if (std.mem.eql(u8, name, "start")) {
+                opts.start = animOptNumber(props, "start", "anim-play!", 0) orelse 0;
+            } else {
+                fbl.panicFmt(&msg_buf, "fbl.ent/anim-play!: unknown option :{s}", .{name});
+            }
+        }
+    }
+    st.animations.play(e.id(), handle, clip, opts, st.assets) catch |err| switch (err) {
+        error.UnknownClip => j.janet_panic("fbl.ent/anim-play!: unknown animation clip"),
+        error.OutOfMemory => j.janet_panic("fbl.ent/anim-play!: out of memory"),
+    };
+    return j.janet_wrap_nil();
+}
+
+fn cfunAnimStop(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 1);
+    const st = state();
+    const e = aliveEntity(st, argv[0], "anim-stop!");
+    st.animations.stop(e.id());
+    return j.janet_wrap_nil();
+}
+
+fn cfunAnimSpeed(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 2);
+    const st = state();
+    const e = aliveEntity(st, argv[0], "anim-speed!");
+    const handle = entityMeshHandle(st, e, "anim-speed!");
+    const speed = fbl.finiteFloat(argv[1]) orelse
+        j.janet_panic("fbl.ent/anim-speed!: speed must be a finite number");
+    if (speed < 0) j.janet_panic("fbl.ent/anim-speed!: speed must be >= 0");
+    st.animations.setSpeed(e.id(), handle, speed) catch j.janet_panic("fbl.ent/anim-speed!: out of memory");
+    return j.janet_wrap_nil();
+}
+
+fn cfunAnimTime(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 1);
+    const st = state();
+    const e = aliveEntity(st, argv[0], "anim-time");
+    const time = st.animations.timeOf(e.id()) orelse return j.janet_wrap_nil();
+    return j.janet_wrap_number(time);
+}
+
+fn cfunAnimClip(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 1);
+    const st = state();
+    const e = aliveEntity(st, argv[0], "anim-clip");
+    const clip = st.animations.clipOf(e.id()) orelse return j.janet_wrap_nil();
+    return j.janet_wrap_integer(@intCast(clip));
+}
+
+fn cfunAnimEvents(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 1);
+    const st = state();
+    const e = aliveEntity(st, argv[0], "anim-events");
+    const events = st.animations.eventsOf(e.id());
+    const arr = j.janet_array(@intCast(events.len));
+    const arr_value = j.janet_wrap_array(arr);
+    j.janet_gcroot(arr_value);
+    for (events) |name| {
+        j.janet_array_push(arr, j.janet_keywordv(name.ptr, @as(i32, @intCast(name.len))));
+    }
+    _ = j.janet_gcunroot(arr_value);
+    st.animations.clearEvents(e.id());
+    return arr_value;
+}
+
+fn cfunAnimWeights(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 2);
+    const st = state();
+    const e = aliveEntity(st, argv[0], "anim-weights!");
+    const handle = entityMeshHandle(st, e, "anim-weights!");
+    const expected = st.assets.morphCount(handle);
+    const len = seqLen(argv[1]) orelse
+        j.janet_panic("fbl.ent/anim-weights!: weights must be a sequence of numbers");
+    if (len != @as(i32, @intCast(expected)))
+        fbl.panicFmt(&msg_buf, "fbl.ent/anim-weights!: expected {d} weights", .{expected});
+    var stack_buf: [16]f32 = undefined;
+    var heap: std.ArrayListUnmanaged(f32) = .empty;
+    defer heap.deinit(st.allocator);
+    const values: []f32 = if (expected <= stack_buf.len)
+        stack_buf[0..expected]
+    else blk: {
+        heap.ensureTotalCapacity(st.allocator, expected) catch
+            j.janet_panic("fbl.ent/anim-weights!: out of memory");
+        break :blk heap.allocatedSlice()[0..expected];
+    };
+    for (values, 0..) |*slot, i| {
+        const item = j.janet_get(argv[1], j.janet_wrap_integer(@intCast(i)));
+        const n = fbl.finiteFloat(item) orelse
+            j.janet_panic("fbl.ent/anim-weights!: weights must be finite numbers");
+        slot.* = n;
+    }
+    st.animations.setWeights(e.id(), handle, values) catch
+        j.janet_panic("fbl.ent/anim-weights!: out of memory");
+    return j.janet_wrap_nil();
+}
+
+fn cfunAnimWeightsGet(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
+    j.janet_fixarity(argc, 1);
+    const st = state();
+    const e = aliveEntity(st, argv[0], "anim-weights");
+    const handle = entityMeshHandle(st, e, "anim-weights");
+    const count = st.assets.morphCount(handle);
+    const weights = st.animations.weightsOf(e.id());
+    const tuple = j.janet_tuple_begin(@intCast(count));
+    for (0..count) |i| {
+        const value: f32 = if (weights) |w| (if (i < w.len) w[i] else 0) else 0;
+        tuple[@intCast(i)] = j.janet_wrap_number(value);
+    }
+    return j.janet_wrap_tuple(j.janet_tuple_end(tuple));
+}
+
 test "ent cfuns: spawn, data bag, transforms, teardown" {
     const engine = try @import("engine.zig").Engine.boot(.{});
     defer engine.shutdown();
@@ -548,6 +745,102 @@ test "ent cfuns: spawn, data bag, transforms, teardown" {
     try std.testing.expectEqual(@as(u64, 1), engine.ent.mesh_revision);
     _ = try engine.eval("(fbl.ent/remove-by-origin! :mesh)");
     try std.testing.expectEqual(@as(u64, 2), engine.ent.mesh_revision);
+}
+
+test "ent animation cfuns drive per-entity playback, events, speed, and morph weights" {
+    const engine = try @import("engine.zig").Engine.boot(.{});
+    defer engine.shutdown();
+    const st = engine.assets;
+    const L = struct {
+        fn load(_: *anyopaque, _: u32, _: [:0]const u8) bool {
+            return true;
+        }
+        fn unload(_: *anyopaque, _: u32) void {}
+    };
+    st.setLoader(.{ .ctx = @ptrCast(st), .load = L.load, .unload = L.unload });
+    const A = struct {
+        fn count(_: *anyopaque, handle: u32) callconv(.c) c_int {
+            return if (handle == 1) 4 else 0;
+        }
+        fn frame(_: *anyopaque, _: u32, _: c_int, _: f64) callconv(.c) void {}
+        fn info(_: *anyopaque, handle: u32, anim: c_int, out: *render_assets.ClipInfo) bool {
+            if (handle != 1 or anim < 0 or anim >= 4) return false;
+            out.* = switch (anim) {
+                0 => .{ .duration = 1.0, .pose_duration = 1.0 },
+                1 => .{ .duration = 2.0, .pose_duration = 2.0 },
+                2 => .{ .duration = 0.5, .pose_duration = 0.5 },
+                else => .{ .duration = 0, .pose_duration = 0 },
+            };
+            return true;
+        }
+    };
+    st.setAnimHooks(.{ .ctx = @ptrCast(st), .count = A.count, .frame = A.frame, .info = A.info });
+
+    // Handle 1 is robot.glb (anim hooks), handle 2 is morph.glb (2 targets).
+    _ = try engine.eval("(fbl.render/load-gltf \"assets/examples/robot.glb\")");
+    _ = try engine.eval("(fbl.render/load-gltf \"assets/examples/morph.glb\")");
+    try std.testing.expectEqual(@as(c_int, 2), j.janet_unwrap_integer(try engine.eval("(fbl.render/morph-count 2)")));
+
+    _ = try engine.eval("(fbl.ent/new! :anim {:mesh 1})");
+    _ = try engine.eval("(fbl.ent/new! :morph {:mesh 2})");
+    _ = try engine.eval("(fbl.render/anim-events! 1 0 [{:time 0.25 :name :step} {:time 0.75 :name :step}])");
+
+    // Two entities sharing handle 1 keep independent playback state.
+    _ = try engine.eval("(fbl.ent/new! :anim {:mesh 1})");
+    _ = try engine.eval("(fbl.ent/anim-play! 1 0 {:loop true :speed 2})");
+    _ = try engine.eval("(fbl.ent/anim-play! 3 1 {:loop true :speed 0.5})");
+    try std.testing.expectEqual(@as(c_int, 0), j.janet_unwrap_integer(try engine.eval("(fbl.ent/anim-clip 1)")));
+    try std.testing.expectEqual(@as(c_int, 1), j.janet_unwrap_integer(try engine.eval("(fbl.ent/anim-clip 3)")));
+    // Start event fires immediately and is drained.
+    try std.testing.expectEqual(@as(c_int, 0), j.janet_unwrap_integer(try engine.eval("(length (fbl.ent/anim-events 1))")));
+    try engine.runFrame(1.0 / 8.0);
+    // 2x speed over 0.125 s: time 0.25, crossed :step.
+    try std.testing.expectApproxEqAbs(@as(f64, 0.25), j.janet_unwrap_number(try engine.eval("(fbl.ent/anim-time 1)")), 1e-9);
+    try std.testing.expectApproxEqAbs(@as(f64, 0.0625), j.janet_unwrap_number(try engine.eval("(fbl.ent/anim-time 3)")), 1e-9);
+    try std.testing.expect(try engine.evalBoolean("(= :step ((fbl.ent/anim-events 1) 0))"));
+    try std.testing.expectEqual(@as(c_int, 0), j.janet_unwrap_integer(try engine.eval("(length (fbl.ent/anim-events 1))")));
+
+    // Crossfade: clip 0 fades into clip 1; pose exposes previous + active.
+    _ = try engine.eval("(fbl.ent/anim-play! 1 1 {:loop true :fade 0.5})");
+    {
+        const p = engine.ent.animPose(1).?;
+        try std.testing.expectEqual(@as(usize, 0), p.a_anim);
+        try std.testing.expectEqual(@as(?usize, 1), p.b_anim);
+    }
+    try engine.runFrame(0.25);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.5), engine.ent.animPose(1).?.blend, 1e-6);
+    try engine.runFrame(0.25);
+    try std.testing.expect(engine.ent.animPose(1).?.b_anim == null);
+
+    // Speed control and stop.
+    _ = try engine.eval("(fbl.ent/anim-speed! 1 0)");
+    const frozen = j.janet_unwrap_number(try engine.eval("(fbl.ent/anim-time 1)"));
+    try engine.runFrame(0.5);
+    try std.testing.expectApproxEqAbs(frozen, j.janet_unwrap_number(try engine.eval("(fbl.ent/anim-time 1)")), 1e-9);
+    _ = try engine.eval("(fbl.ent/anim-stop! 1)");
+    try std.testing.expect(try engine.evalBoolean("(nil? (fbl.ent/anim-clip 1))"));
+    try std.testing.expect(try engine.evalBoolean("(nil? (fbl.ent/anim-time 1))"));
+
+    // Morph weights on the morph asset entity; defaults are zeros.
+    try std.testing.expect(try engine.evalBoolean("(= [0 0] (fbl.ent/anim-weights 2))"));
+    _ = try engine.eval("(fbl.ent/anim-weights! 2 [0.25 0.75])");
+    try std.testing.expectEqualSlices(f32, &.{ 0.25, 0.75 }, engine.ent.animMorph(2).?);
+    try std.testing.expect(try engine.evalBoolean("(= 0.75 ((fbl.ent/anim-weights 2) 1))"));
+    // Validation errors.
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/anim-play! 1 99 {})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/anim-play! 1 0 {:speed -1})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/anim-play! 1 0 {:blob 1})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/anim-play! 2 0 {})"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/anim-weights! 2 [1])"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/anim-weights! 1 [1 0])"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.ent/anim-speed! 1 -2)"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/anim-events! 1 9 [])"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/anim-events! 1 0 [{:time -1 :name :bad}])"));
+    try std.testing.expectError(error.EvalFailed, engine.eval("(fbl.render/anim-events! 1 0 [{:time 1}])"));
+
+    // Destroying an entity frees its animation state.
+    _ = try engine.eval("(fbl.ent/destroy! 2)");
+    try std.testing.expect(engine.ent.animMorph(2) == null);
 }
 
 test "ent material cfuns override tint, alpha, maps, and clean up on destroy" {

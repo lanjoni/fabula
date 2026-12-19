@@ -40,6 +40,7 @@
     (put data :grace 0)
     (put data :facing [0 -1])
     (put data :mesh mesh)
+    (put data :model model)
     (animation/start! data :idle)
     (put state :player player)
     (put state :model model)))

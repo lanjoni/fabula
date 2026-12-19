@@ -1,3 +1,4 @@
+(import fx :as fx)
 (import ui :as ui)
 (import fbl/draw :as fbl.draw)
 (import fbl/input :as fbl.input)
@@ -44,7 +45,11 @@
   (when (fbl.input/just-pressed? :fps-up) (step-cap! 1))
   (when (fbl.input/just-pressed? :fps-down) (step-cap! -1))
   (when (fbl.input/just-pressed? :ui-scale-up) (ui/step-scale! 1))
-  (when (fbl.input/just-pressed? :ui-scale-down) (ui/step-scale! -1)))
+  (when (fbl.input/just-pressed? :ui-scale-down) (ui/step-scale! -1))
+  (when (fbl.input/just-pressed? :fog) (fx/toggle-fog!))
+  (when (fbl.input/just-pressed? :lens) (fx/toggle-lens!))
+  (when (fbl.input/just-pressed? :fog-up) (fx/step-density! 1))
+  (when (fbl.input/just-pressed? :fog-down) (fx/step-density! -1)))
 
 (defn draw!
   "Draw the settings panel in overlay UI units."
@@ -52,8 +57,8 @@
   (let [rig (fbl.render/settings)
         viewport (rig :viewport)
         resolution (rig :resolution)]
-    (fbl.draw/rectangle! [20 150 820 170] panel-bg)
-    (fbl.draw/rectangle-wires! [20 150 820 170] panel-border)
+    (fbl.draw/rectangle! [20 150 820 220] panel-bg)
+    (fbl.draw/rectangle-wires! [20 150 820 220] panel-border)
     (ui/draw-text! "Graphics settings   G closes" 36 164 24 title-color)
     (ui/draw-text!
       (string "Viewport " (viewport 0) "x" (viewport 1)
@@ -64,4 +69,10 @@
       (string "UI scale " (ui/scale-label) "   [ / ] adjusts overlay UI")
       36 236 18 ink-color)
     (ui/draw-text! "1 25%   2 50%   3 100%   4 200%   -/+ FPS: 30 60 120 240"
-                   36 268 16 hint-color)))
+                   36 268 16 hint-color)
+    (ui/draw-text!
+      (string "Fog " (if (fx/fog-on?) "on" "off")
+              " [" (/ (math/round (* 1000 (fx/fog-density))) 1000) "]"
+              "   Fisheye " (if (fx/lens-on?) "on" "off"))
+      36 304 18 ink-color)
+    (ui/draw-text! "F Fog   Up/Down Fog density   L Fisheye" 36 336 16 hint-color)))

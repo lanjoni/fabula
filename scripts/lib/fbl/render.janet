@@ -8,6 +8,12 @@
 Number of skinned glTF animations on the asset (0 when none)."
   nil)
 
+(def anim-events!
+  "(fbl.render/anim-events! handle anim events)
+
+Register animation event markers for a clip. events is an array or tuple of maps {:time seconds :name keyword}. Pass an empty sequence to clear. Events fire during per-entity playback from fbl.ent/anim-play! when playback crosses their time."
+  nil)
+
 (def anim-frame!
   "(fbl.render/anim-frame! mesh-handle anim frame)
 
@@ -93,6 +99,12 @@ Load an image file as a texture and return a texture handle. Use it with fbl.dra
 Scene-space bounds of a loaded/generated/baked mesh handle: {:min [x y z] :max [x y z]} or nil when unavailable. Read-only helper for instance layouts and camera framing."
   nil)
 
+(def morph-count
+  "(fbl.render/morph-count handle) -> n
+
+Number of glTF morph targets on the asset (0 when none). Controls the weight count for fbl.ent/anim-weights!."
+  nil)
+
 (def set-ambient!
   "(fbl.render/set-ambient! [r g b])
 
@@ -102,7 +114,7 @@ Scene ambient color the lit shader adds to every fragment (default from the engi
 (def set-fog!
   "(fbl.render/set-fog! props) / (fbl.render/set-fog! nil)
 
-Scene distance fog in the lit shader. props accepts :color [r g b] floats, :density n (0 disables), and :enabled bool. nil turns fog off."
+Scene distance fog in the lit shader. props accepts :color [r g b] floats, :density n (0 disables), :start (clear distance before fog begins, default 0), and :enabled bool. nil turns fog off."
   nil)
 
 (def set-fps-cap!

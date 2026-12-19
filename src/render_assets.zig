@@ -122,7 +122,13 @@ pub const BakeHooks = struct {
 
 // Skinned-asset animations (protocol render/): the host loads the
 // ModelAnimations at load time and applies
-// poses; the engine only validates handles and forwards.
+// poses; the engine owns per-entity playback state and the host only
+// supplies clip metadata and pose uploads.
+pub const ClipInfo = struct {
+    duration: f64 = 0,
+    pose_duration: f64 = 0,
+};
+
 pub const AnimHooks = struct {
     ctx: *anyopaque,
     // 0 when the asset has no animations.
@@ -132,6 +138,22 @@ pub const AnimHooks = struct {
     // semantics).
     frame: *const fn (ctx: *anyopaque, handle: u32, anim: c_int, frame: f64) callconv(.c) void,
     play: ?*const fn (ctx: *anyopaque, handle: u32, anim: c_int, loop: bool) bool = null,
+    info: ?*const fn (ctx: *anyopaque, handle: u32, anim: c_int, out: *ClipInfo) bool = null,
+};
+
+pub const EventInput = struct {
+    time: f64,
+    name: []const u8,
+};
+
+pub const EventMarker = struct {
+    time: f64,
+    name: []u8,
+};
+
+pub const ClipKey = struct {
+    handle: u32,
+    anim: usize,
 };
 
 pub const Playback = struct {
@@ -198,6 +220,7 @@ pub const State = struct {
     gen_hooks: ?GenHooks = null,
     bake_hooks: ?BakeHooks = null,
     cubicmap_loader: ?CubicmapLoader = null,
+    anim_events: std.AutoHashMapUnmanaged(ClipKey, []EventMarker) = .empty,
 
     pub fn init(allocator: std.mem.Allocator) State {
         return .{ .allocator = allocator };
@@ -220,6 +243,12 @@ pub const State = struct {
             entry.doc.deinit();
         }
         self.entries.deinit(self.allocator);
+        var ev_it = self.anim_events.valueIterator();
+        while (ev_it.next()) |list| {
+            for (list.*) |marker| self.allocator.free(marker.name);
+            self.allocator.free(list.*);
+        }
+        self.anim_events.deinit(self.allocator);
         self.* = undefined;
     }
 
@@ -237,6 +266,61 @@ pub const State = struct {
 
     pub fn setBakeHooks(self: *State, b: BakeHooks) void {
         self.bake_hooks = b;
+    }
+
+    pub fn animCountOf(self: *State, handle: u32) c_int {
+        const hooks = self.anims orelse return 0;
+        return hooks.count(hooks.ctx, handle);
+    }
+
+    pub fn animClipInfo(self: *State, handle: u32, anim: usize) ?ClipInfo {
+        const hooks = self.anims orelse return null;
+        const info = hooks.info orelse return null;
+        var out: ClipInfo = .{};
+        if (!info(hooks.ctx, handle, @intCast(anim), &out)) return null;
+        if (!std.math.isFinite(out.duration) or !std.math.isFinite(out.pose_duration)) return null;
+        if (out.duration < 0 or out.pose_duration < 0) return null;
+        return out;
+    }
+
+    pub fn setAnimEvents(self: *State, handle: u32, anim: usize, events: []const EventInput) !void {
+        const key = ClipKey{ .handle = handle, .anim = anim };
+        if (self.anim_events.fetchRemove(key)) |old| {
+            for (old.value) |marker| self.allocator.free(marker.name);
+            self.allocator.free(old.value);
+        }
+        if (events.len == 0) return;
+        const list = try self.allocator.alloc(EventMarker, events.len);
+        var filled: usize = 0;
+        errdefer {
+            for (list[0..filled]) |marker| self.allocator.free(marker.name);
+            self.allocator.free(list);
+        }
+        for (events, list) |event, *marker| {
+            marker.* = .{ .time = event.time, .name = try self.allocator.dupe(u8, event.name) };
+            filled += 1;
+        }
+        std.sort.insertion(EventMarker, list, {}, struct {
+            fn less(_: void, a: EventMarker, b: EventMarker) bool {
+                return a.time < b.time;
+            }
+        }.less);
+        try self.anim_events.put(self.allocator, key, list);
+    }
+
+    pub fn animEvents(self: *const State, handle: u32, anim: usize) []const EventMarker {
+        return self.anim_events.get(.{ .handle = handle, .anim = anim }) orelse &.{};
+    }
+
+    pub fn morphOf(self: *const State, handle: u32) ?*const gltf_nodes.Morph {
+        const doc = self.docOf(handle) orelse return null;
+        if (doc.morph.max_targets == 0) return null;
+        return &doc.morph;
+    }
+
+    pub fn morphCount(self: *const State, handle: u32) usize {
+        const doc = self.docOf(handle) orelse return 0;
+        return doc.morph.max_targets;
     }
 
     // Allocates the entry for a hook-built handle. False drops it.
@@ -327,7 +411,7 @@ pub const State = struct {
             else => return error.LoadFailed,
         };
         defer self.allocator.free(bytes);
-        var doc = try gltf_nodes.parse(self.allocator, bytes);
+        var doc = try gltf_nodes.parseWithPath(self.allocator, bytes, path);
         errdefer doc.deinit();
 
         const handle = self.next_handle;
@@ -396,6 +480,22 @@ pub const State = struct {
             self.allocator.free(e.deps);
             e.doc.deinit();
             _ = self.entries.remove(handle);
+            self.clearAnimEvents(handle);
+        }
+    }
+
+    fn clearAnimEvents(self: *State, handle: u32) void {
+        var doomed: std.ArrayListUnmanaged(ClipKey) = .empty;
+        defer doomed.deinit(self.allocator);
+        var it = self.anim_events.keyIterator();
+        while (it.next()) |key| {
+            if (key.handle == handle) doomed.append(self.allocator, key.*) catch {};
+        }
+        for (doomed.items) |key| {
+            if (self.anim_events.fetchRemove(key)) |kv| {
+                for (kv.value) |marker| self.allocator.free(marker.name);
+                self.allocator.free(kv.value);
+            }
         }
     }
 };

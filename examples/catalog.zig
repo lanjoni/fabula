@@ -1,5 +1,6 @@
 const std = @import("std");
 
+const animation_demo = @import("animation-demo/main.zig");
 const audio_demo = @import("audio-demo/main.zig");
 const batch_view = @import("batch-view/main.zig");
 const effects_demo = @import("effects-demo/main.zig");
@@ -24,6 +25,7 @@ const Entry = struct {
 };
 
 const entries = [_]Entry{
+    .{ .name = "animation-demo", .run = animation_demo.run },
     .{ .name = "audio-demo", .run = audio_demo.run },
     .{ .name = "batch-view", .run = batch_view.run },
     .{ .name = "effects-demo", .run = effects_demo.run },

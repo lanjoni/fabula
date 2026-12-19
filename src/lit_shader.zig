@@ -100,6 +100,7 @@ const fs_gl33 = "#version 330\n" ++ spot_limit ++
     \\uniform float fogEnabled;
     \\uniform vec3 fogColor;
     \\uniform float fogDensity;
+    \\uniform float fogStart;
     \\vec3 mappedNormal(vec3 n, vec2 uv) {
     \\    vec3 up = abs(n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
     \\    vec3 tangent = normalize(cross(up, n));
@@ -164,7 +165,7 @@ const fs_gl33 = "#version 330\n" ++ spot_limit ++
     \\    if (hasEmissiveMap > 0.5) emissive *= texture(texture5, fragTexCoord).rgb;
     \\    vec3 color = texelColor.rgb * colDiffuse.rgb * fragColor.rgb * lit + emissive;
     \\    if (fogEnabled > 0.5) {
-    \\        float fogDist = length(viewPos - fragPos);
+    \\        float fogDist = max(0.0, length(viewPos - fragPos) - fogStart);
     \\        float fog = 1.0 - exp(-pow(fogDensity * fogDist, 2.0));
     \\        color = mix(color, fogColor, clamp(fog, 0.0, 1.0));
     \\    }
@@ -239,6 +240,7 @@ const fs_es2 = "#version 100\n" ++ spot_limit ++
     \\uniform float fogEnabled;
     \\uniform vec3 fogColor;
     \\uniform float fogDensity;
+    \\uniform float fogStart;
     \\vec3 mappedNormal(vec3 n, vec2 uv) {
     \\    vec3 up = abs(n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
     \\    vec3 tangent = normalize(cross(up, n));
@@ -303,7 +305,7 @@ const fs_es2 = "#version 100\n" ++ spot_limit ++
     \\    if (hasEmissiveMap > 0.5) emissive *= texture2D(texture5, fragTexCoord).rgb;
     \\    vec3 color = texelColor.rgb * colDiffuse.rgb * fragColor.rgb * lit + emissive;
     \\    if (fogEnabled > 0.5) {
-    \\        float fogDist = length(viewPos - fragPos);
+    \\        float fogDist = max(0.0, length(viewPos - fragPos) - fogStart);
     \\        float fog = 1.0 - exp(-pow(fogDensity * fogDist, 2.0));
     \\        color = mix(color, fogColor, clamp(fog, 0.0, 1.0));
     \\    }
@@ -440,11 +442,17 @@ pub fn setSpots(shader: rl.Shader, spots: []const Spot, caster: ?usize) void {
     if (caster) |i| rl.SetShaderValue(shader, rl.GetShaderLocation(shader, "spotCasterPos"), &positions[i], rl.SHADER_UNIFORM_VEC3);
 }
 
+// The camera position feeds the fog distance term (and the optional
+// specular term) every frame.
+pub fn setViewPos(shader: rl.Shader, locs: ShadowLocs, view_pos: rl.Vector3) void {
+    if (locs.view != -1) rl.SetShaderValue(shader, locs.view, &view_pos, rl.SHADER_UNIFORM_VEC3);
+}
+
 // Metal glints (the raylib example's specular term). The camera
 // position feeds it every frame while enabled.
 pub fn setSpecular(shader: rl.Shader, locs: ShadowLocs, view_pos: rl.Vector3) void {
     var on: f32 = 1.0;
-    if (locs.view != -1) rl.SetShaderValue(shader, locs.view, &view_pos, rl.SHADER_UNIFORM_VEC3);
+    setViewPos(shader, locs, view_pos);
     const spec_loc = rl.GetShaderLocation(shader, "specEnabled");
     rl.SetShaderValue(shader, spec_loc, &on, rl.SHADER_UNIFORM_FLOAT);
 }
@@ -473,6 +481,7 @@ pub const MaterialLocs = struct {
     fog_enabled: c_int,
     fog_color: c_int,
     fog_density: c_int,
+    fog_start: c_int,
 };
 
 pub const MaterialParams = struct {
@@ -495,6 +504,7 @@ pub fn materialLocs(shader: rl.Shader) MaterialLocs {
         .fog_enabled = rl.GetShaderLocation(shader, "fogEnabled"),
         .fog_color = rl.GetShaderLocation(shader, "fogColor"),
         .fog_density = rl.GetShaderLocation(shader, "fogDensity"),
+        .fog_start = rl.GetShaderLocation(shader, "fogStart"),
     };
 }
 
@@ -511,9 +521,10 @@ pub fn setMaterial(shader: rl.Shader, locs: MaterialLocs, p: MaterialParams) voi
     rl.SetShaderValue(shader, locs.has_emissive, &has_e, rl.SHADER_UNIFORM_FLOAT);
 }
 
-pub fn setFog(shader: rl.Shader, locs: MaterialLocs, enabled: bool, color: [3]f32, density: f32) void {
+pub fn setFog(shader: rl.Shader, locs: MaterialLocs, enabled: bool, color: [3]f32, density: f32, start: f32) void {
     var on: f32 = if (enabled) 1 else 0;
     rl.SetShaderValue(shader, locs.fog_enabled, &on, rl.SHADER_UNIFORM_FLOAT);
     rl.SetShaderValue(shader, locs.fog_color, &color, rl.SHADER_UNIFORM_VEC3);
     rl.SetShaderValue(shader, locs.fog_density, &density, rl.SHADER_UNIFORM_FLOAT);
+    rl.SetShaderValue(shader, locs.fog_start, &start, rl.SHADER_UNIFORM_FLOAT);
 }
