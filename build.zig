@@ -365,6 +365,45 @@ pub fn build(b: *std.Build) void {
     const run_ui_demo_step = b.step("run-ui-demo", "Run the native UI demo");
     run_ui_demo_step.dependOn(&ui_demo_run.step);
 
+    // Save data demo: persistent key/value storage behind fbl.storage.
+    const save_demo_mod = b.createModule(.{
+        .root_source_file = b.path("examples/save-demo/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "host", .module = host_mod },
+        },
+    });
+    const save_demo_exe = b.addExecutable(.{
+        .name = "fabula-save-demo",
+        .root_module = save_demo_mod,
+    });
+    b.installArtifact(save_demo_exe);
+
+    const save_demo_run = b.addRunArtifact(save_demo_exe);
+    const run_save_demo_step = b.step("run-save-demo", "Run the native save data demo");
+    run_save_demo_step.dependOn(&save_demo_run.step);
+
+    // Time demo: one global time scale coordinates scripts, Jolt, Recast
+    // agents, camera damping, and GLB animation playback.
+    const time_demo_mod = b.createModule(.{
+        .root_source_file = b.path("examples/time-demo/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "host", .module = host_mod },
+        },
+    });
+    const time_demo_exe = b.addExecutable(.{
+        .name = "fabula-time-demo",
+        .root_module = time_demo_mod,
+    });
+    b.installArtifact(time_demo_exe);
+
+    const time_demo_run = b.addRunArtifact(time_demo_exe);
+    const run_time_demo_step = b.step("run-time-demo", "Run the native time scale demo");
+    run_time_demo_step.dependOn(&time_demo_run.step);
+
     // Dark room of boxes under a sweeping spot, pure Janet over
     // the harness — the Zig side is one host.run call.
     const shadow_boxes_mod = b.createModule(.{

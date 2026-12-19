@@ -20,9 +20,21 @@ Ask the host to stop the game loop (takes effect after the current frame)."
 Schedule a hot reload, applied at the start of the next frame: game script modules are dropped from Janet's module cache, active scenes run :destroy and registration clears, then the engine-loaded main re-evaluates in the same environment (re-definitions replace). Dev builds also reload automatically when an engine-loaded script file changes (native: mtime watch; web: the shell poller feeds the virtual FS)."
   nil)
 
+(def set-time-scale!
+  "(fbl.game/set-time-scale! factor)
+
+Scale engine time for the next frame. Use 0 to pause, 0.5 for slow motion, or 1 for normal speed. The same scaled delta reaches the game hook, scene updates, physics, camera damping, and animation playback. Input, drawing, and the frame counter keep running."
+  nil)
+
 (def set-update!
   "(fbl.game/set-update! fn)
 
-Install the per-frame hook. fn runs every frame with {:frame n :delta dt} (dt = raw frame delta; scene delta factors do not apply to this hook). Called before the active scenes' updates."
+Install the per-frame hook. fn runs every frame with {:frame n :delta dt} (dt = global time-scaled frame delta; scene delta factors do not apply to this hook). Called before the active scenes' updates."
+  nil)
+
+(def time-scale
+  "(fbl.game/time-scale) -> n
+
+Current global time scale (default 1)."
   nil)
 

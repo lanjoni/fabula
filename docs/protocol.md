@@ -95,7 +95,9 @@ Change the active stack at the end of the frame. Scenes that leave run
 ### `(fbl.scene/set-delta-factor! key factor)`
 
 Scale the delta passed to one scene's update callback for effects such
-as slow motion or pause. Physics and other scenes keep their usual delta.
+as slow motion or pause. It multiplies the global time scale from
+`fbl.game/set-time-scale!`. Other scenes and physics keep their usual
+delta.
 
 ## Entities (`fbl.ent/`)
 
@@ -259,6 +261,36 @@ Set or read the master volume from 0 to 1.
 ### `(fbl.audio/ready?)`
 
 Return true when the audio device is initialized.
+
+## Save storage (`fbl.storage/`)
+
+Persistent key/value storage for save data on native and web builds.
+Keys are strings of 1 to 128 bytes without `/`, `\`, or control
+characters. Values are byte strings. Use Janet's `marshal` and
+`unmarshal` to store structured data, for example
+`(fbl.storage/write! "slot-1" (string (marshal state)))`.
+
+Native builds write one file per key under the save directory
+(`FABULA_SAVE_DIR`, default `save/`). Web builds store values in browser
+`localStorage` behind a per-game prefix. Browser storage is small and
+synchronous; keep save data compact.
+
+### `(fbl.storage/write! key value)`
+
+Store a byte string under a key. Throws when the key is invalid or the
+storage backend cannot write.
+
+### `(fbl.storage/read key)` → string or nil
+
+Read a stored value. Returns `nil` when the key is missing.
+
+### `(fbl.storage/delete! key)` → bool
+
+Delete a key. Returns true when a value existed.
+
+### `(fbl.storage/has? key)` → bool
+
+Return true when a value exists for the key.
 
 ## Jolt physics (`fbl.phys/`)
 
@@ -677,11 +709,27 @@ Request that the game stop.
 ### `(fbl.game/set-update! fn)`
 
 Register a callback that runs every frame with `{:frame n :delta dt}`.
-The callback gets the raw frame delta before any scene-specific scaling.
+The callback gets the global time-scaled frame delta. Scene-specific
+delta factors do not apply to this hook.
+
+### `(fbl.game/set-time-scale! factor)`
+
+Set the global time scale for the next frame. Use `0` to pause, `0.5`
+for slow motion, `1` for normal speed, and values above `1` to speed
+up. The same scaled delta reaches the game hook, scene updates, physics
+steps, camera damping, and animation playback. Input, drawing, and the
+frame counter keep running, so paused scenes can still draw HUD and
+read input. The factor must be a finite number greater than or equal to
+`0`.
+
+### `(fbl.game/time-scale)`
+
+Return the current global time scale, default `1`.
 
 ### `(fbl.game/frame)`
 
-Returns the current frame counter.
+Returns the current frame counter. The counter advances every rendered
+frame even while time is paused.
 
 ### `(fbl.game/reload!)`
 

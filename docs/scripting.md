@@ -59,7 +59,10 @@ the player or enemies.
 
 - The game, HUD, menus, and debug views are scenes. Keep scene state in
   its own table and clean it up in `:destroy` when switching scenes.
-- Use `fbl.scene/set-delta-factor!` for slow motion or pause in a scene.
+- Use `fbl.scene/set-delta-factor!` for slow motion or pause in one scene.
+  Use `fbl.game/set-time-scale!` to slow or pause the whole game: the
+  same scaled delta reaches scripts, physics, camera damping, and GLB
+  animation playback. Input and drawing keep running while paused.
 - Drawing and text coordinates use viewport pixels. For a layout that
   keeps its proportions when the window or canvas size changes, read
   `(fbl.render/settings)` `:viewport` and scale from a design size. The
@@ -148,6 +151,23 @@ relative path:
   click, tap, or key press; the web shell unlocks it automatically.
 - Assets travel inside the web bundle. Keep them small: the bundle
   budget is 20 MB.
+
+## Save data
+
+`fbl.storage` stores byte strings by key. Native builds write files under
+the save directory (`FABULA_SAVE_DIR`, default `save/`); web builds use
+browser storage. Marshal Janet data to a string before saving:
+
+```janet
+(fbl.storage/write! "slot-1" (string (marshal {:score 12})))
+(def save (if (fbl.storage/has? "slot-1")
+            (unmarshal (fbl.storage/read "slot-1"))
+            nil))
+```
+
+Check `fbl.storage/has?` before reading. Missing keys return `nil`, and
+`delete!` is safe to call twice. See the
+[save demo](../examples/save-demo/scripts/main.janet).
 
 ## Hot reload
 

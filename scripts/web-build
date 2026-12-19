@@ -388,6 +388,7 @@ webb_link() {
         -o "$WEBB_OUT/${WEBB_PREFIX}$bundle.html" \
         --shell-file "$R/minshell.html" \
         --js-library "$WEBB_ROOT/scripts/web-pointer.js" \
+        --js-library "$WEBB_ROOT/scripts/web-storage.js" \
         -sALLOW_MEMORY_GROWTH=1 -sUSE_GLFW=3 -sMAX_WEBGL_VERSION=2 \
         -sEXPORTED_RUNTIME_METHODS=ccall -sEXPORT_ALL \
         $async_flag \

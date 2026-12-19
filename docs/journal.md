@@ -3232,3 +3232,33 @@ Agents read this first; the latest entry is the current truth.
   safe native build, native ui-demo screenshot, all 15 WASM bundles
   with web-guard, and a headless Chromium screenshot of the ui-demo
   bundle.
+
+- 2026-12-19 — Phase 7 items 3 and 4: save storage and coordinated
+  time scale. Save data: `src/storage.zig` + `src/storage_api.zig` add
+  fbl.storage write!/read/delete!/has? over byte strings. Native builds
+  write one file per key under `FABULA_SAVE_DIR` (default `save/`); wasm
+  installs hooks in `src/storage_host.zig` that map keys onto browser
+  localStorage through `scripts/web-storage.js` (base64 byte values, a
+  per-game `fabula:<scripts>:` prefix so examples sharing an origin do
+  not collide). localStorage is synchronous and needs no Asyncify; the
+  tradeoff is its small quota, documented in protocol.md. Keys are
+  validated (1-128 bytes, no separators or control chars); missing reads
+  return nil and delete! is idempotent. Janet values serialize with
+  `(string (marshal value))` because marshal returns a buffer. New
+  `examples/save-demo` uses a score slot with Space/S/L/D and boots from
+  the saved slot on both targets. Time scale: fbl.game/set-time-scale! +
+  time-scale hold one global scale; Engine.runFrame computes the scaled
+  delta once and passes it to the game hook, scene updates (before
+  per-scene factors), and Jolt's fixed-step accumulator. The host reads
+  the same delta through scaleDelta/lastDelta for camera ticks and raylib
+  GLB animation playback, so slow motion and pause stay in sync across
+  raylib, Jolt, and script-driven Recast agents (Detour has no clock of
+  its own; nav movement follows the scene delta). Input, drawing, audio
+  streaming, and the frame counter stay real time; scale 0 pauses motion
+  while updates still draw and read input. New `examples/time-demo`
+  combines a bouncing Jolt sphere, a Recast pathing agent, and the
+  robot.glb clip under 1x/0.5x/0.25x/2x/pause keys. Gates: engine tests
+  cover storage hooks/validation, file-backend round trips, save-demo
+  save/load/delete, and time-demo pause/resume with physics and agent
+  state (137 total); native and wasm builds plus web-guard run in
+  scripts/check.

@@ -6,8 +6,8 @@ const std = @import("std");
 const j = @import("janet_h.zig");
 
 pub const namespaces = [_][]const u8{
-    "scene",  "ent",  "input",  "phys", "nav",   "audio",
-    "render", "draw", "camera", "game", "level",
+    "scene",   "ent",    "input", "phys",   "nav",  "audio",
+    "storage", "render", "draw",  "camera", "game", "level",
 };
 
 pub const Error = error{ EvalFailed, OutOfMemory };

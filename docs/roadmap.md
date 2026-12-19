@@ -413,8 +413,18 @@ After each step implemented add a example related to the new features added.
       fbl.draw text! opts/text-size, texture!/sprite!, filled 2D shapes
       and splines, fbl.camera/world-to-screen, fbl.input/chars;
       `examples/ui-demo`; details in docs/journal.md)
-- [ ] Save data and persistence: storage abstraction for native files
-      and browser storage (localStorage/IndexedDB).
+- [x] Save data and persistence: storage abstraction for native files
+      and browser storage (localStorage/IndexedDB). (2026-12-19;
+      `src/storage.zig` + `src/storage_api.zig`: fbl.storage write!/read/
+      delete!/has? over byte strings; native files under
+      FABULA_SAVE_DIR (default save/), web localStorage through
+      scripts/web-storage.js with a per-game prefix; `examples/save-demo`)
+- [x] Enable coordinated slowdown/pause of time/delta between raylib/jolt/recast
+      (2026-12-19; fbl.game/set-time-scale! + time-scale: one scaled
+      delta drives the game hook, scene updates, Jolt fixed-step
+      accumulation, camera damping, and raylib animation playback;
+      input/drawing/frame counter stay real time; `examples/time-demo`
+      combines physics, Recast agents, and an animated GLB)
 - [ ] Materials and visual effects: per-entity tint or material
       override, alpha blending, normal/emissive/roughness maps, skybox
       and fog, post-processing (tonemap/bloom/AA), custom shaders,
