@@ -397,6 +397,7 @@ gameplay surfaces around systems that already work. Items 1–5 close
 the "ship a small game" gap; items 6–13 follow. The full 1:1 raylib
 API (619 functions) was reviewed and is not a roadmap goal.
 After each step implemented add a example related to the new features added.
+If possible always improve robot-arena with new features
 
 - [x] Audio: compile `raudio.c` in the native and web builds, add the
       audio system to the startup graph, expose Sound and Music handles,
@@ -480,6 +481,9 @@ After each step implemented add a example related to the new features added.
 - [ ] Refactor old examples (pre phase 7) to incorporate new features like
       UI, Visuals, Etc. (use when-let on when followed by let, same of if;
       preffer merge-with instead multiple puts in a data map)
+- [ ] Make robot-arena a full game wave based, progressivelly increasing in 
+      difficulty and saving the player best score. Add a spacial skymap and
+      make sure to use most of features implemented.
 
 ## Later / optional
 
