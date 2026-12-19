@@ -46,6 +46,40 @@ selected() {
     return 1
 }
 
+# Shared host objects: compile only the feature profiles the selected
+# examples need, before the parallel bundle jobs.
+declare -A NEEDED_PROFILES=()
+collect_example() {
+    local name=$1
+    shift 4
+    selected "$name" || return 0
+    [ "$1" = triangle ] || NEEDED_PROFILES+=(["$1"]=1)
+}
+example() { collect_example "$@"; }
+. ./scripts/web-bundles
+HOST_PIDS=()
+for profile in "${!NEEDED_PROFILES[@]}"; do
+    case "$profile" in
+        script) phys=0; nav=0 ;;
+        phys) phys=1; nav=0 ;;
+        nav) phys=0; nav=1 ;;
+        phys-nav) phys=1; nav=1 ;;
+        *) ;;
+    esac
+    if [ -n "${phys+x}" ]; then
+        features=$(webb_features_file "$profile" "$phys" "$nav")
+        webb_example_host_obj "$profile" "$features" "$phys" "$nav" &
+        HOST_PIDS+=("$!")
+        unset phys nav
+    fi
+done
+for pid in "${HOST_PIDS[@]}"; do
+    if ! wait "$pid"; then
+        echo "wasm-compile-examples: shared host object build failed" >&2
+        exit 1
+    fi
+done
+
 build_example() {
     local name=$1 async=$4 profile=$5 phys=0 nav=0
     shift 5
@@ -70,10 +104,10 @@ build_example() {
     if [ "$phys" = 1 ]; then archives+=("$WEBB_TMP/joltc.a"); fi
     if [ "$nav" = 1 ]; then archives+=("$WEBB_TMP/zrecast.a"); fi
     if [ "${#archives[@]}" -gt 0 ]; then cxx=(-sDEFAULT_TO_CXX); fi
-    features=$(webb_features_file "$profile" "$phys" "$nav")
-    webb_zig_obj "$name" "examples/$name/main.zig" "$features" "$phys" "$nav"
+    webb_example_entry_obj "$name"
     webb_hotreload "examples/$name/scripts" "$RELEASE"
-    webb_link "$name" "$async" "$WEBB_TMP/$name.o" "$WEBB_TMP/janet.o" "${archives[@]}" \
+    webb_link "$name" "$async" "$WEBB_TMP/$name.o" "$WEBB_TMP/examples-host-$profile.o" \
+        "$WEBB_TMP/janet.o" "${archives[@]}" \
         "${raylib[@]}" "$WEBB_TMP/rmodels.o" "$WEBB_TMP/raudio.o" -- \
         --preload-file "$WEBB_ROOT/scripts/lib@/scripts/lib" \
         --preload-file "examples/$name/scripts@/examples/$name/scripts" \

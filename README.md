@@ -67,8 +67,10 @@ Janet examples include a network REPL and hot reload.
 | [Navigation and Physics](https://rafaeldelboni.github.io/fabula/examples/fabula-nav-physics.html) | `run-nav-physics` | Agents navigate a level with static colliders and pushable crates |
 | [Physics Shapes](https://rafaeldelboni.github.io/fabula/examples/fabula-physics-shapes.html) | `run-physics-shapes` | Jolt physics with boxes, capsules, and spheres you can launch |
 | [Robot Arena](https://rafaeldelboni.github.io/fabula/examples/fabula-robot-arena.html) | `run-robot-arena` | A Janet game with combat, knockback, scoring, and a debug overlay |
+| [Save Data Demo](https://rafaeldelboni.github.io/fabula/examples/fabula-save-demo.html) | `run-save-demo` | Persistent key/value save data on native files and the browser |
 | [Shadow Boxes](https://rafaeldelboni.github.io/fabula/examples/fabula-shadow-boxes.html) | `run-shadow-boxes` | A spotlight casts shadows in a room lit from Janet |
 | [Shadowmap](https://rafaeldelboni.github.io/fabula/examples/fabula-shadowmap.html) | `run-shadowmap` | Directional shadows with a moving light and an animated robot |
+| [Time Demo](https://rafaeldelboni.github.io/fabula/examples/fabula-time-demo.html) | `run-time-demo` | One time scale slows or pauses scripts, physics, nav agents, and animation together |
 | [Triangle](https://rafaeldelboni.github.io/fabula/examples/fabula-triangle.html) | `run-triangle` | A raylib triangle using OpenGL 3.3 on Linux and WebGL2 on the web |
 | [UI Demo](https://rafaeldelboni.github.io/fabula/examples/fabula-ui-demo.html) | `run-ui-demo` | TTF fonts, wrapped text, sprites, 2D shapes and splines, world markers, and char input |
 <!-- examples:end -->

@@ -18,11 +18,7 @@
   (var found nil)
   (each p fixture-paths
     (when (nil? found)
-      # Fiber probe: a failed load yields a non-dead fiber; no protect
-      # shape guessing.
-      (let [f (fiber/new (fn [] (fbl.render/load-gltf p)) :ti)
-            res (resume f)]
-        (when (= (fiber/status f) :dead) (set found res)))))
+      (set found (try (fbl.render/load-gltf p) ([_err] nil)))))
   (or found (error "load-gltf: waterfall fixture not found")))
 
 (var fixture nil)

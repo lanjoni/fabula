@@ -46,6 +46,16 @@ the bundle after changing an asset. glTF models load the same way with
 
 The starter cube uses the CC0 texture `assets/cube.png`.
 
+## Save data
+
+Use `fbl.storage` to save data. Native builds write files under `save/`
+(or `FABULA_SAVE_DIR`). Web builds use browser storage. Marshal Janet
+data to a string before saving:
+
+```janet
+(fbl.storage/write! "slot-1" (string (marshal {:score 12})))
+```
+
 ## Release
 
 Use `-Dnetrepl=false` to disable hot reload and the native REPL.

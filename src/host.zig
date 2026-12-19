@@ -19,6 +19,7 @@ const audio_host_mod = @import("audio_host.zig");
 const AudioHost = audio_host_mod.AudioHost;
 const ui_host_mod = @import("ui_host.zig");
 const UiHost = ui_host_mod.UiHost;
+const storage_host = @import("storage_host.zig");
 
 extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
 // Web main loop: frames run from rAF callbacks, so the
@@ -871,7 +872,7 @@ fn frameOnce(h: *Harness, web_now: f64) void {
     };
 
     const camera_mode = e.cam.mode;
-    if (camera_mode != .follow) e.cam.tick(@floatCast(dt));
+    if (camera_mode != .follow) e.cam.tick(@floatCast(e.scaleDelta(dt)));
 
     // A per-frame script error must NOT skip the present: an aborted
     // frame here used to freeze the window (and starve FABULA_SHOT's
@@ -883,9 +884,10 @@ fn frameOnce(h: *Harness, web_now: f64) void {
         h.capture_requested = e.input.capture_requested;
         setPointerCapture(h.capture_requested);
     }
-    store.advanceAnimations(dt);
+    const game_dt = e.lastDelta();
+    store.advanceAnimations(game_dt);
     // During input, follow-mode picking uses the camera the player last saw.
-    if (camera_mode != e.cam.mode or e.cam.mode != .orbit) e.cam.tick(@floatCast(dt));
+    if (camera_mode != e.cam.mode or e.cam.mode != .orbit) e.cam.tick(@floatCast(game_dt));
 
     // Protocol: just-pressed flags clear at end of frame, after the
     // update callbacks.
@@ -1309,6 +1311,19 @@ pub fn run(opts: Opts) !void {
     e.assets.setGenHooks(.{ .ctx = @ptrCast(store), .gen = GltfStore.gen });
     e.assets.setBakeHooks(.{ .ctx = @ptrCast(store), .bake = GltfStore.bake });
     e.assets.cubicmap_loader = .{ .ctx = @ptrCast(store), .load = GltfStore.loadCubicmap };
+
+    // Save storage: native files under FABULA_SAVE_DIR (default save/);
+    // web localStorage behind a per-game prefix derived from the scripts
+    // root so examples sharing an origin do not collide.
+    if (comptime is_web) {
+        var prefix_buf: [512]u8 = undefined;
+        const prefix = std.mem.printSentinel(&prefix_buf, "fabula:{s}:", .{opts.scripts}, 0) catch
+            return error.OutOfMemory;
+        storage_host.installWeb(@constCast(&e), prefix);
+    } else {
+        const save_dir = getenv("FABULA_SAVE_DIR");
+        try e.storage.setDir(if (save_dir) |dir| std.mem.span(dir) else "save");
+    }
 
     if (opts.setup) |setup| try setup(@constCast(&e));
 

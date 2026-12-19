@@ -11,6 +11,8 @@ pub const input = @import("input.zig");
 pub const input_api = @import("input_api.zig");
 pub const audio = @import("audio.zig");
 pub const audio_api = @import("audio_api.zig");
+pub const storage = @import("storage.zig");
+pub const storage_api = @import("storage_api.zig");
 pub const render_stats = @import("render_stats.zig");
 pub const render_stats_api = @import("render_stats_api.zig");
 pub const render_settings = @import("render_settings.zig");
@@ -98,6 +100,7 @@ pub const Engine = struct {
     settings: *render_settings.State,
     scene: *scene_api.State,
     audio: *audio.State,
+    storage: *storage.State,
     draw: *draw.Queue,
     ui: *ui.State,
     game: *game_api.State,
@@ -158,6 +161,13 @@ pub const Engine = struct {
             au.deinit();
             fbl.allocator.destroy(au);
         }
+        const ss = try fbl.allocator.create(storage.State);
+        ss.* = storage.State.init(fbl.allocator) catch return error.OutOfMemory;
+        errdefer {
+            storage_api.clearRegistered(ss);
+            ss.deinit();
+            fbl.allocator.destroy(ss);
+        }
         const dq = try fbl.allocator.create(draw.Queue);
         dq.* = draw.Queue.init(fbl.allocator);
         errdefer {
@@ -208,6 +218,7 @@ pub const Engine = struct {
         try render_settings_api.register(env, rst);
         try scene_api.register(env, sc);
         try audio_api.register(env, au);
+        try storage_api.register(env, ss);
         try draw_api.register(env, dq, uis);
         try game_api.register(env, gm);
         try ent_api.register(env, en);
@@ -294,7 +305,7 @@ pub const Engine = struct {
                 }
             }
         }
-        const out = Engine{ .env = env, .input = st, .render = rs, .settings = rst, .scene = sc, .audio = au, .draw = dq, .ui = uis, .game = gm, .cam = cm, .ent = en, .assets = ra, .lights = lg, .phys = out_phys, .nav = out_nav, .repl = out_repl, .reload = out_reload };
+        const out = Engine{ .env = env, .input = st, .render = rs, .settings = rst, .scene = sc, .audio = au, .storage = ss, .draw = dq, .ui = uis, .game = gm, .cam = cm, .ent = en, .assets = ra, .lights = lg, .phys = out_phys, .nav = out_nav, .repl = out_repl, .reload = out_reload };
         return out;
     }
 
@@ -312,6 +323,9 @@ pub const Engine = struct {
         audio_api.clearRegistered(self.audio);
         self.audio.deinit();
         fbl.allocator.destroy(self.audio);
+        storage_api.clearRegistered(self.storage);
+        self.storage.deinit();
+        fbl.allocator.destroy(self.storage);
         draw_api.clearRegistered(self.draw);
         self.draw.deinit();
         fbl.allocator.destroy(self.draw);
@@ -388,10 +402,11 @@ pub const Engine = struct {
             try rld.tick(self);
         }
         self.audio.setListener(.{ .pos = self.cam.pos, .target = self.cam.target, .up = self.cam.up });
-        const game_result = self.game.tick(self.game.frame, dt_raw);
-        const scene_result = self.scene.step(self.game.frame, dt_raw);
+        const dt = self.game.scaleDelta(dt_raw);
+        const game_result = self.game.tick(self.game.frame, dt);
+        const scene_result = self.scene.step(self.game.frame, dt);
         if (comptime features.phys) {
-            if (self.phys) |p| p.stepFrame(dt_raw);
+            if (self.phys) |p| p.stepFrame(dt);
         }
         self.audio.tick();
         try game_result;
@@ -400,6 +415,14 @@ pub const Engine = struct {
 
     pub fn shouldQuit(self: Engine) bool {
         return self.game.shouldQuit();
+    }
+
+    pub fn scaleDelta(self: Engine, raw: f64) f64 {
+        return self.game.scaleDeltaRaw(raw);
+    }
+
+    pub fn lastDelta(self: Engine) f64 {
+        return self.game.last_delta;
     }
 
     pub fn eval(self: Engine, source: [:0]const u8) Error!c.Janet {
@@ -1069,4 +1092,99 @@ test "ui-demo scales its layout with the viewport" {
         }
     }
     try std.testing.expect(saw_title);
+}
+
+test "time-demo script coordinates time scale across physics, nav, and input" {
+    const engine = try Engine.boot(.{});
+    defer engine.shutdown();
+    const st = engine.assets;
+    const L = struct {
+        fn load(_: *anyopaque, _: u32, _: [:0]const u8) bool {
+            return true;
+        }
+        fn unload(_: *anyopaque, _: u32) void {}
+        fn bounds(_: *anyopaque, _: u32) ?[2][3]f32 {
+            return .{ .{ -0.5, 0, -0.5 }, .{ 0.5, 1.8, 0.5 } };
+        }
+    };
+    st.setLoader(.{ .ctx = @ptrCast(st), .load = L.load, .unload = L.unload, .bounds = L.bounds });
+    const A = struct {
+        fn count(_: *anyopaque, _: u32) callconv(.c) c_int {
+            return 1;
+        }
+        fn frame(_: *anyopaque, _: u32, _: c_int, _: f64) callconv(.c) void {}
+        fn play(_: *anyopaque, _: u32, _: c_int, _: bool) bool {
+            return true;
+        }
+    };
+    st.setAnimHooks(.{ .ctx = @ptrCast(st), .count = A.count, .frame = A.frame, .play = A.play });
+
+    _ = try engine.evalFile("examples/time-demo/scripts/main.janet");
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expect(engine.nav.?.navmesh != null);
+    try std.testing.expect(try engine.evalBoolean("(= 1 (fbl.game/time-scale))"));
+    try std.testing.expect(engine.ent.store.entries.items.len >= 4);
+
+    // Key 2 selects 0.5x.
+    var key_scale = [_]u32{50};
+    engine.input.poll(.{ .keys = &key_scale });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expect(try engine.evalBoolean("(= 0.5 (fbl.game/time-scale))"));
+
+    // Space pauses: physics and the nav agent stop while updates keep
+    // running with a zero delta.
+    var key_pause = [_]u32{32};
+    engine.input.poll(.{ .keys = &key_pause });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expect(try engine.evalBoolean("(= 0 (fbl.game/time-scale))"));
+    const ball_before = try engine.eval("(fbl.phys/body-pos ball)");
+    const agent_before_x = try engine.eval("(get (get agent :pos) 0)");
+    const agent_before_z = try engine.eval("(get (get agent :pos) 2)");
+    var i: usize = 0;
+    while (i < 10) : (i += 1) {
+        try engine.runFrame(1.0 / 60.0);
+        engine.input.endFrame();
+    }
+    const ball_after = try engine.eval("(fbl.phys/body-pos ball)");
+    const agent_after_x = try engine.eval("(get (get agent :pos) 0)");
+    const agent_after_z = try engine.eval("(get (get agent :pos) 2)");
+    try std.testing.expectEqual(
+        c.janet_unwrap_number(c.janet_get(ball_before, c.janet_wrap_integer(1))),
+        c.janet_unwrap_number(c.janet_get(ball_after, c.janet_wrap_integer(1))),
+    );
+    try std.testing.expectEqual(c.janet_unwrap_number(agent_before_x), c.janet_unwrap_number(agent_after_x));
+    try std.testing.expectEqual(c.janet_unwrap_number(agent_before_z), c.janet_unwrap_number(agent_after_z));
+
+    // Arriving with an empty path picks the next goal instead of
+    // erroring on the previous goal index.
+    _ = try engine.eval("(put agent :path @[]) (update-agent 0)");
+    try std.testing.expect(try engine.evalBoolean("(> (length (get agent :path)) 0)"));
+
+    // Space resumes to the previous 0.5x scale.
+    engine.input.poll(.{ .keys = &key_pause });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expect(try engine.evalBoolean("(= 0.5 (fbl.game/time-scale))"));
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    const agent_resumed_x = try engine.eval("(get (get agent :pos) 0)");
+    const agent_resumed_z = try engine.eval("(get (get agent :pos) 2)");
+    try std.testing.expect(
+        c.janet_unwrap_number(agent_resumed_x) != c.janet_unwrap_number(agent_after_x) or
+            c.janet_unwrap_number(agent_resumed_z) != c.janet_unwrap_number(agent_after_z),
+    );
 }

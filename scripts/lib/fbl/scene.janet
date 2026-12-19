@@ -23,7 +23,7 @@ Register scenes. Each def is a table/struct with optional :preload, :create, :up
 (def set-delta-factor!
   "(fbl.scene/set-delta-factor! key factor)
 
-Time-scale one scene's :update delta (slow-mo, pause with 0) without touching other scenes or physics. Immediate."
+Time-scale one scene's :update delta (slow-mo, pause with 0) on top of the global time scale without touching other scenes or physics. Immediate."
   nil)
 
 (def switch!

@@ -55,7 +55,7 @@ pub fn register(env: [*c]j.JanetTable, s: *State) fbl.Error!void {
         mod,
         "set-delta-factor!",
         j.janet_wrap_cfunction(&cfunSetDeltaFactor),
-        "(fbl.scene/set-delta-factor! key factor)\n\nTime-scale one scene's :update delta (slow-mo, pause with 0) without touching other scenes or physics. Immediate.",
+        "(fbl.scene/set-delta-factor! key factor)\n\nTime-scale one scene's :update delta (slow-mo, pause with 0) on top of the global time scale without touching other scenes or physics. Immediate.",
     );
     // Re-merge so the merged prefix bindings see the cfuns just bound.
     try fbl.merge(env, "scene");

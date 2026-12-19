@@ -39,6 +39,8 @@ See the [scripting guide](scripting.md) for that workflow.
    possible later phase, not a roadmap deliverable.
 6. **No filesystem assumptions.** Assets load through an asset-manager
    abstraction from day one so the wasm virtual-FS build stays trivial.
+   Save data goes through `fbl.storage`: native files under the save
+   directory, browser storage on the web.
 
 ## Renderer
 
@@ -62,7 +64,11 @@ rendering API, which keeps raylib calls inside the engine. The
   to check bundle size, expected physics and navigation libraries, and
   Asyncify settings. The example builder launches all selected bundles
   in parallel and accepts example names to rebuild only those bundles
-  (`scripts/wasm-compile-examples ui-demo`).
+  (`scripts/wasm-compile-examples ui-demo`). Example bundles share one
+  host object per feature profile (cached by source mtime) and add a
+  tiny entry object; native examples build one `fabula-examples`
+  launcher, and the `run-<example>` steps pass the example name. Host
+  and engine compile once instead of once per example.
 
 ## Distribution
 
@@ -169,8 +175,15 @@ Adopted from prior art (feles-tales):
   multiple steps per frame; skip stepping while the window is hidden.
 - Per-frame order: scene update callbacks -> physics step -> input
   post-update (clear just-pressed flags).
+- **Global time scale**: `fbl.game/set-time-scale!` scales the frame
+  delta once before the systems run. Scripts, the game hook, Jolt's
+  fixed-step accumulator, camera damping, and raylib animation playback
+  consume the same scaled delta, so slow motion and pause stay in sync.
+  Input, drawing, and the frame counter use real frames. A value of `0`
+  pauses simulation and animation.
 - **Per-scene delta factor**: scenes can time-scale their own delta
-  (slow-mo, pause) without touching other scenes or physics.
+  (slow-mo, pause) on top of the global scale without touching other
+  scenes or physics.
 - Frame counter is exposed to scripts (for every-N-frames logic).
 - Physics determinism: single-threaded Jolt (`num_threads = 0`; jobs run
   on the calling thread), fixed 1/60 step, accumulator capped at 5

@@ -23,9 +23,7 @@
   (var found nil)
   (each p paths
     (when (nil? found)
-      (let [f (fiber/new (fn [] (fbl.render/load-gltf p)) :ti)
-            res (resume f)]
-        (when (= (fiber/status f) :dead) (set found res)))))
+      (set found (try (fbl.render/load-gltf p) ([_err] nil)))))
   (or found (error (string "load-gltf: not found: " (first paths)))))
 
 # Original example's light control: travel accumulates x/z at 3/s with
