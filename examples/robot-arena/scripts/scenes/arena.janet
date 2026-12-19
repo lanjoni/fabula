@@ -49,23 +49,15 @@
       (static-box! pos blocker-size))
 
     (let [width (* 2 size)
-          floor (fbl.render/gen-mesh! {:kind :cube :size [width 1 width]} [0.19 0.29 0.33])
+          floor (fbl.render/gen-mesh! {:kind :cube :size [width 1 width]
+                                       :texture "examples/robot-arena/assets/floor.png"})
           block (fbl.render/gen-mesh! {:kind :cube :size (map |(* 2 $) blocker-size)}
                                        [0.40 0.52 0.56])
           batch (fbl.render/bake! (map |{:mesh block :pos $} blockers))
-          grid-x (fbl.render/gen-mesh! {:kind :cube :size [width 0.02 0.04]} [0.21 0.31 0.34])
-          grid-z (fbl.render/gen-mesh! {:kind :cube :size [0.04 0.02 width]} [0.21 0.31 0.34])
           wall-x (fbl.render/gen-mesh! {:kind :cube :size [0.5 0.8 26]} [0.18 0.25 0.29])
-          wall-z (fbl.render/gen-mesh! {:kind :cube :size [26 0.8 0.5]} [0.18 0.25 0.29])
-          grid-entries-x @[]
-          grid-entries-z @[]]
-      (for step -12 13
-        (array/push grid-entries-x {:mesh grid-x :pos [0 0.012 step]})
-        (array/push grid-entries-z {:mesh grid-z :pos [step 0.012 0]}))
+          wall-z (fbl.render/gen-mesh! {:kind :cube :size [26 0.8 0.5]} [0.18 0.25 0.29])]
       (fbl.ent/new! :arena-world {:mesh floor :pos [0 -0.5 0]})
       (fbl.ent/new! :arena-world {:mesh batch})
-      (fbl.ent/new! :arena-world {:mesh (fbl.render/bake! grid-entries-x)})
-      (fbl.ent/new! :arena-world {:mesh (fbl.render/bake! grid-entries-z)})
       (each wall walls
         (fbl.ent/new! :arena-world {:mesh (if (= ((wall :half) 0) 0.25) wall-x wall-z)
                                     :pos (wall :pos)}))
