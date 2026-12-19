@@ -3460,7 +3460,8 @@ Agents read this first; the latest entry is the current truth.
   baked thin-cube batches and the boundary walls are lit cube entities.
 
 - 2026-12-19 — Robot Arena floor replaced the baked line batches with a
-  tiled prototype-style grid texture (`examples/robot-arena/assets/floor.png`,
-  26x26 cells on the 26-unit floor). The floor stays a lit/fogged mesh,
+  subtle tiled prototype-style texture (`examples/robot-arena/assets/floor.png`,
+  13x13 dark teal cells with inset bevels and faint crosses). The floor
+  stays a lit/fogged mesh,
   so the grid now fades with distance; boundary walls remain lit cube
   entities.
