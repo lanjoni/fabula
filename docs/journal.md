@@ -3409,3 +3409,8 @@ Agents read this first; the latest entry is the current truth.
   handle playback that snapped between clips. Engine test covers the
   idle -> walk fade blend, and the Robot Arena native screenshot still
   boots clean.
+
+- 2026-12-19 — Robot Arena walk clip plays at 1.4x speed so the stride
+  matches the player's 4.2 movement speed better; per-clip speed is
+  explicit in the animation module so idle/jump/punch keep their authored
+  timing.
