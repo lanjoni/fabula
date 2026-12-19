@@ -74,6 +74,13 @@ Load a TTF font at a base pixel size and return a font handle. Use the handle wi
 Load a glTF/GLB asset and return an opaque mesh handle. Node data (names, transforms, glTF extras) is available through fbl.render/gltf-nodes. GPU resources release when the last entity using the mesh is destroyed."
   nil)
 
+(def load-shader!
+  "(fbl.render/load-shader! vertex-path fragment-path) -> handle
+(fbl.render/load-shader! {:vertex path :fragment path :vertex-es2 path? :fragment-es2 path?}) -> handle
+
+Load a custom GLSL shader from source files (native or web virtual FS paths). The map form can carry separate ES2 sources for web builds; the 2-path form uses the same files on both targets. Custom shaders use raylib's material attribute/uniform names (vertexPosition, vertexTexCoord, vertexNormal, vertexColor, mvp, matModel, matNormal, texture0, colDiffuse). Use the handle with fbl.ent/set-material! :shader and set uniforms with fbl.render/shader-set!."
+  nil)
+
 (def load-texture!
   "(fbl.render/load-texture! path)
 
@@ -92,6 +99,12 @@ Scene-space bounds of a loaded/generated/baked mesh handle: {:min [x y z] :max [
 Scene ambient color the lit shader adds to every fragment (default from the engine's tuned viewer config)."
   nil)
 
+(def set-fog!
+  "(fbl.render/set-fog! props) / (fbl.render/set-fog! nil)
+
+Scene distance fog in the lit shader. props accepts :color [r g b] floats, :density n (0 disables), and :enabled bool. nil turns fog off."
+  nil)
+
 (def set-fps-cap!
   "(fbl.render/set-fps-cap! n)
 
@@ -104,10 +117,22 @@ Set the target FPS cap; 0 uncaps (web falls back to the display-paced rAF loop).
 Gamma-correct output (pow 1/2.2): the brighter, warmed raylib-example look. Default off."
   nil)
 
+(def set-post!
+  "(fbl.render/set-post! props) / (fbl.render/set-post! nil)
+
+3D scene post-processing: :tonemap (:none, :reinhard, :aces), :bloom n (0 disables), and :aa (:none, :fxaa). nil resets all post effects off. The 2D overlay stays crisp."
+  nil)
+
 (def set-resolution!
   "(fbl.render/set-resolution! [w h])
 
 Set the internal 3D render resolution (render resolution separate from viewport size; the host scales the frame back onto the viewport). [w h] keeps the viewport aspect (the host adjusts h). The default is the viewport itself (direct rendering)."
+  nil)
+
+(def set-skybox!
+  "(fbl.render/set-skybox! props) / (fbl.render/set-skybox! nil)
+
+Full-screen skybox behind the 3D scene. props accepts :texture (equirectangular image path), :top/:horizon/:bottom gradient colors [r g b], and :enabled bool (default true). nil turns the skybox off."
   nil)
 
 (def set-ui-scale!
@@ -120,6 +145,12 @@ Set the overlay UI scale (default 1, range 0.25 to 8). 2D fbl.draw calls queued 
   "(fbl.render/settings) -> {:viewport [w h] :resolution [w h] :fps-cap n :ui-scale n}
 
 Snapshot of the render rig as the host feeds it: window size, internal render resolution, the FPS cap, and the overlay UI scale."
+  nil)
+
+(def shader-set!
+  "(fbl.render/shader-set! handle props)
+
+Set custom shader uniforms. props maps uniform names to a number or a 1-4 number tuple. Values stay set until changed."
   nil)
 
 (def stats
@@ -144,6 +175,12 @@ Return the current overlay UI scale (default 1)."
   "(fbl.render/unload-font! handle)
 
 Release a font handle."
+  nil)
+
+(def unload-shader!
+  "(fbl.render/unload-shader! handle)
+
+Release a custom shader handle."
   nil)
 
 (def unload-texture!

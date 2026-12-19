@@ -170,6 +170,27 @@ relative path:
 - Assets travel inside the web bundle. Keep them small: the bundle
   budget is 20 MB.
 
+## Materials and effects
+
+Entity materials are shared with their mesh asset, so visual changes per
+entity go through `fbl.ent/set-material!` (or `fbl.ent/set-tint!`). The
+host copies the material for each draw, which keeps other entities using
+the same mesh unchanged. Use `:alpha` below 1 for transparency, and
+`:normal-map`, `:emissive-map`, and `:roughness-map` with asset paths.
+A `false` value clears one key; `fbl.ent/clear-material!` removes all
+overrides. Damage flashes are a good use: set a bright `:tint` and
+`:emissive` while a timer runs, then clear when it ends. The
+[Robot Arena](../examples/robot-arena/scripts/entities/enemy/visual.janet)
+enemies blink this way, and the
+[effects demo](../examples/effects-demo/scripts/main.janet) shows the
+full surface with skybox, fog, post-processing, and a custom shader.
+
+Scene-wide looks live in `fbl.render`: `set-fog!`,
+`set-skybox!`, `set-post!`, and custom shaders from `load-shader!`
+(assign with `:shader` in the material map and update uniforms with
+`shader-set!`). Post-processing renders the 3D scene offscreen and
+leaves 2D overlay drawing untouched.
+
 ## Save data
 
 `fbl.storage` stores byte strings by key. Native builds write files under

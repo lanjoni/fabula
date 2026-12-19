@@ -3311,3 +3311,51 @@ Agents read this first; the latest entry is the current truth.
   Robot Arena settings scale probe), safe native build with a Robot
   Arena screenshot, all wasm bundles with web-guard, and
   `scripts/example-index check`.
+
+- 2026-12-19 — Phase 7 materials and visual effects. `src/effects.zig` +
+  `src/effects_api.zig` add custom shader handles (`load-shader!` map
+  form carries GL33 and optional ES2 sources, `shader-set!` uploads
+  number/1-4 tuple uniforms through host hooks), `set-fog!`,
+  `set-skybox!` (equirectangular texture or gradient), and `set-post!`
+  (`:tonemap` none/reinhard/aces, `:bloom`, `:aa` fxaa). Entity visual
+  overrides live in `ent_api` (`:tint` spawn prop, `set-tint!`,
+  `get-tint`, `set-material!`, `clear-material!`): tint/alpha, emissive,
+  roughness, texture map paths, and custom shader handle, merged per
+  entity and freed with entity teardown. The host copies material maps
+  on the stack per draw, so shared meshes stay untouched, and splits
+  opaque and alpha-blended passes (transparent pass has depth writes
+  off). The lit shader gained normal/roughness/emissive map sampling,
+  roughness-driven specular, emissive output, exponential fog, and a
+  point-light shadow-caster slot (single downward perspective map; spot
+  casters unchanged). `src/host_fx.zig` owns the GL33/ES2 skybox and
+  post-process shaders; post renders the 3D scene into an offscreen
+  render texture and leaves the 2D overlay crisp. Robot Arena enemies
+  now store a `:flash` timer set by punch hits and blink red through
+  `set-material!`/`clear-material!` on their body and head meshes.
+  Added `examples/effects-demo` (tint/flash, alpha glass, normal/
+  emissive/roughness-mapped cube, skybox, fog, tonemap/bloom/FXAA, and
+  a custom pulsing shader) with generated CC0 assets, plus engine tests
+  for material cfuns, shader/fog/skybox/post cfuns, point shadow
+  casters, the effects-demo script, and the Robot Arena damage blink.
+  Gates: `zig fmt build.zig src/ --check`, `zig build test` (147 total),
+  safe native build, native effects-demo screenshot (shaders compiled,
+  all effects visible), headless Chromium effects-demo bundle (ES2
+  shaders compiled and the scene rendered), wasm example bundles with
+  web-guard, and `scripts/example-index check`.
+
+- 2026-12-19 — Effects demo polish after review: fog now uses squared
+  exponential distance in the lit shader and the demo uses denser,
+  horizon-matched fog so the depth fade is obvious. Bloom radius and
+  strength increased in the post shader and the demo adds a bright
+  emissive orb so post on/off is visibly different. The skybox uses a
+  real CC0 Poly Haven panorama (`kloofendal_48d_partly_cloudy_puresky`,
+  Greg Zaal / Jarod Guest) converted to `assets/sky.png`, with credit
+  and license note in README and `sky-LICENSE.txt`. Robot Arena damage
+  blink uses the original opaque per-entity material override (red tint
+  + emissive) on the enemy body and head; a translucent duplicate shell
+  was tried and rolled back because it does not fit animated glTF
+  meshes. The transparent mesh pass still draws before script 3D
+  primitives with depth writes enabled so future alpha effects stay
+  correctly ordered. Gates: engine tests, safe native build,
+  effects-demo native + headless Chromium screenshots, and
+  `scripts/check`.

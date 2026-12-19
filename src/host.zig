@@ -20,6 +20,8 @@ const AudioHost = audio_host_mod.AudioHost;
 const ui_host_mod = @import("ui_host.zig");
 const UiHost = ui_host_mod.UiHost;
 const storage_host = @import("storage_host.zig");
+const host_fx = @import("host_fx.zig");
+const effects_mod = eng.effects;
 
 extern fn getenv(name: [*:0]const u8) ?[*:0]u8;
 // Web main loop: frames run from rAF callbacks, so the
@@ -40,6 +42,10 @@ extern fn rlPushMatrix() void;
 extern fn rlPopMatrix() void;
 extern fn rlMultMatrixf(matf: *const f32) void;
 extern fn rlFramebufferComplete(id: c_uint) bool;
+extern fn rlSetBlendMode(mode: c_int) void;
+extern fn rlEnableDepthMask() void;
+extern fn rlDisableDepthTest() void;
+extern fn rlGetTextureIdDefault() c_uint;
 
 pub const Opts = struct {
     title: [:0]const u8,
@@ -215,6 +221,7 @@ fn casterFor(h: *Harness, cs: eng.light_api.Caster) render_shadow.Caster {
             .bias = d.bias,
         }),
         .spot => |sp| render_shadow.Caster.fromSpot(sp.pos, .{ sp.pos[0], 0, sp.pos[2] }, 150, sp.range),
+        .point => |pt| render_shadow.Caster.fromSpot(pt.pos, .{ pt.pos[0], pt.pos[1] - 1, pt.pos[2] }, 160, pt.range),
     };
 }
 
@@ -222,12 +229,14 @@ fn onSetShadow(lit: rl.Shader, h: *Harness, cs: eng.light_api.Caster, light_vp: 
     switch (cs) {
         .directional => |d| lit_shader.setShadow(lit, h.shadow_locs, light_vp, d.bias, true),
         .spot => |sp| lit_shader.setShadow(lit, h.shadow_locs, light_vp, sp.bias, true),
+        .point => |pt| lit_shader.setShadow(lit, h.shadow_locs, light_vp, pt.bias, true),
     }
     // setShadow resets the strength slot; per-frame uploads must keep
     // the light's own tone (the shadow-boxes rule).
     lit_shader.setShadowStrength(lit, h.shadow_locs, switch (cs) {
         .directional => |d| d.strength,
         .spot => |sp| sp.strength,
+        .point => |pt| pt.strength,
     });
 }
 
@@ -250,12 +259,17 @@ fn fblAlloc() std.mem.Allocator {
 // outlives the batch).
 const GltfStore = struct {
     lit: rl.Shader,
+    material_locs: lit_shader.MaterialLocs = undefined,
     models: std.AutoHashMapUnmanaged(u32, LoadedModel) = .empty,
     // Per-handle baked batch meshes (fbl.render/bake!).
     bakes: std.AutoHashMapUnmanaged(u32, []BakeMesh) = .empty,
     // Per-handle skinned-asset animations (protocol render/): the
     // robot.glb dance in the shadowmap port, and any future skinned prop.
     anims: std.AutoHashMapUnmanaged(u32, AnimSet) = .empty,
+    // Material/effects textures loaded from script-provided paths
+    // (material map overrides, skybox panorama), and custom shaders.
+    textures: std.StringHashMapUnmanaged(rl.Texture2D) = .empty,
+    shaders: std.AutoHashMapUnmanaged(u32, rl.Shader) = .empty,
 
     const LoadedModel = struct {
         model: rl.Model,
@@ -393,7 +407,7 @@ const GltfStore = struct {
         if (self.models.fetchRemove(handle)) |kv| unloadModel(kv.value.model);
     }
 
-    extern fn rlGetTextureIdDefault() c_uint;
+    extern fn rlGetShaderIdDefault() c_uint;
 
     fn unloadModel(model: rl.Model) void {
         const default_texture = rlGetTextureIdDefault();
@@ -413,6 +427,57 @@ const GltfStore = struct {
             }
         }
         rl.UnloadModel(model);
+    }
+
+    fn textureFor(self: *GltfStore, path: []const u8) ?rl.Texture2D {
+        if (self.textures.get(path)) |tex| return tex;
+        var buf: [1024]u8 = undefined;
+        const z = std.mem.printSentinel(&buf, "{s}", .{path}, 0) catch return null;
+        const tex = rl.LoadTexture(z.ptr);
+        if (!rl.IsTextureValid(tex)) return null;
+        const key = fblAlloc().dupe(u8, path) catch {
+            rl.UnloadTexture(tex);
+            return null;
+        };
+        self.textures.put(fblAlloc(), key, tex) catch {
+            fblAlloc().free(key);
+            rl.UnloadTexture(tex);
+            return null;
+        };
+        return tex;
+    }
+
+    fn shaderLoad(ctx: *anyopaque, handle: u32, vs: [:0]const u8, fs: [:0]const u8) bool {
+        const self: *GltfStore = @ptrCast(@alignCast(ctx));
+        const shader = rl.LoadShaderFromMemory(vs.ptr, fs.ptr);
+        if (shader.id == 0 or shader.locs == null or shader.id == rlGetShaderIdDefault()) return false;
+        self.shaders.put(fblAlloc(), handle, shader) catch {
+            rl.UnloadShader(shader);
+            return false;
+        };
+        return true;
+    }
+
+    fn shaderUnload(ctx: *anyopaque, handle: u32) void {
+        const self: *GltfStore = @ptrCast(@alignCast(ctx));
+        if (self.shaders.fetchRemove(handle)) |kv| rl.UnloadShader(kv.value);
+    }
+
+    fn shaderUniform(ctx: *anyopaque, handle: u32, name: []const u8, kind: effects_mod.UniformKind, values: [4]f32) void {
+        const self: *GltfStore = @ptrCast(@alignCast(ctx));
+        const shader = self.shaders.get(handle) orelse return;
+        var buf: [256]u8 = undefined;
+        const z = std.mem.printSentinel(&buf, "{s}", .{name}, 0) catch return;
+        const loc = rl.GetShaderLocation(shader, z.ptr);
+        if (loc == -1) return;
+        const uniform_type: c_int = switch (kind) {
+            .float => rl.SHADER_UNIFORM_FLOAT,
+            .vec2 => rl.SHADER_UNIFORM_VEC2,
+            .vec3 => rl.SHADER_UNIFORM_VEC3,
+            .vec4 => rl.SHADER_UNIFORM_VEC4,
+        };
+        var vals = values;
+        rl.SetShaderValue(shader, loc, &vals, uniform_type);
     }
 
     fn setShader(self: *GltfStore, shader: rl.Shader) void {
@@ -646,22 +711,104 @@ const ident_mat = rl.Matrix{ .m0 = 1, .m5 = 1, .m10 = 1, .m15 = 1 };
 // Draws every live entity carrying a mesh. Auto-drawn meshes render
 // first, script fbl.draw primitives after (overlay order); DrawMesh is
 // immediate while primitives batch, so no flush seam is needed.
+// Per-entity material overrides copy the borrowed material maps on the
+// stack, so shared mesh assets stay untouched. Transparent entities draw
+// in their own pass with depth writes off.
+const max_material_maps = 11;
+
+const DrawPass = enum { shadow, solid, blended };
+
+fn scaleChannel(v: u8, f: f32) u8 {
+    const scaled = @as(f32, @floatFromInt(v)) * f;
+    return @intFromFloat(@round(std.math.clamp(scaled, 0, 255)));
+}
+
+fn drawMeshMaterial(
+    store: *GltfStore,
+    mesh: rl.Mesh,
+    base_mat: *const rl.Material,
+    override: ?*const eng.ent_api.MaterialOverride,
+    shadow: bool,
+) void {
+    var maps: [max_material_maps]rl.MaterialMap = undefined;
+    for (0..max_material_maps) |i| maps[i] = base_mat.maps[i];
+    var mat = base_mat.*;
+    mat.maps = &maps;
+    if (!shadow) {
+        mat.shader = store.lit;
+        var params = lit_shader.MaterialParams{};
+        const base_em = maps[rl.MATERIAL_MAP_EMISSION].color;
+        params.emissive = .{
+            @as(f32, @floatFromInt(base_em.r)) / 255.0,
+            @as(f32, @floatFromInt(base_em.g)) / 255.0,
+            @as(f32, @floatFromInt(base_em.b)) / 255.0,
+        };
+        if (override) |ov| {
+            if (ov.shader) |handle| {
+                if (store.shaders.get(handle)) |custom| mat.shader = custom;
+            }
+            const albedo = &maps[rl.MATERIAL_MAP_ALBEDO];
+            if (ov.tint) |t| {
+                albedo.color.r = scaleChannel(albedo.color.r, t[0]);
+                albedo.color.g = scaleChannel(albedo.color.g, t[1]);
+                albedo.color.b = scaleChannel(albedo.color.b, t[2]);
+                albedo.color.a = scaleChannel(albedo.color.a, t[3]);
+            }
+            if (ov.alpha) |a| albedo.color.a = scaleChannel(albedo.color.a, a);
+            if (ov.normal_map) |path| {
+                if (store.textureFor(path)) |tex| maps[rl.MATERIAL_MAP_NORMAL].texture = tex;
+            }
+            if (ov.roughness_map) |path| {
+                if (store.textureFor(path)) |tex| maps[rl.MATERIAL_MAP_ROUGHNESS].texture = tex;
+            }
+            if (ov.emissive_map) |path| {
+                if (store.textureFor(path)) |tex| maps[rl.MATERIAL_MAP_EMISSION].texture = tex;
+            }
+            if (ov.emissive) |c| params.emissive = c;
+            if (ov.roughness) |r| {
+                params.roughness = r;
+                params.roughness_use = true;
+            }
+        }
+        const default_tex = rlGetTextureIdDefault();
+        const normal_tex = maps[rl.MATERIAL_MAP_NORMAL].texture;
+        const rough_tex = maps[rl.MATERIAL_MAP_ROUGHNESS].texture;
+        const emit_tex = maps[rl.MATERIAL_MAP_EMISSION].texture;
+        params.has_normal = normal_tex.id != 0 and normal_tex.id != default_tex;
+        params.has_roughness = rough_tex.id != 0 and rough_tex.id != default_tex;
+        params.has_emissive = emit_tex.id != 0 and emit_tex.id != default_tex;
+        if (params.has_roughness and !params.roughness_use) {
+            params.roughness = 1;
+            params.roughness_use = true;
+        }
+        if (mat.shader.id == store.lit.id)
+            lit_shader.setMaterial(store.lit, store.material_locs, params);
+    }
+    rl.DrawMesh(mesh, mat, ident_mat);
+}
+
 fn drawMeshEntities(
     e: *eng.Engine,
     store: *GltfStore,
     stats: bool,
+    pass: DrawPass,
 ) usize {
     var drawn: usize = 0;
     for (e.ent.store.entries.items) |entry| {
-        const handle = e.ent.meshes.get(@intCast(entry.id.id())) orelse continue;
-        // Baked batches draw their uploaded batch meshes with the
-        // borrowed source materials; models draw their meshes.
+        const id = entry.id.id();
+        const handle = e.ent.meshes.get(id) orelse continue;
+        const override = e.ent.materialOf(id);
+        const transparent = if (override) |ov| ov.effectiveAlpha() < 0.999 else false;
+        switch (pass) {
+            .shadow, .solid => if (transparent) continue,
+            .blended => if (!transparent) continue,
+        }
         const m = eng.ecs.toMat(e.ent.store.renderTransform(entry.transform));
         if (store.bakes.getPtr(handle)) |blist| {
             rlPushMatrix();
             rlMultMatrixf(@ptrCast(&m));
             for (blist.*) |*b| {
-                rl.DrawMesh(b.mesh, b.mat.*, ident_mat);
+                drawMeshMaterial(store, b.mesh, b.mat, override, pass == .shadow);
                 if (stats) e.render.recordMesh(@intCast(b.tris));
                 drawn += 1;
             }
@@ -675,7 +822,8 @@ fn drawMeshEntities(
         var smi: usize = 0;
         while (smi < @as(usize, @intCast(model.meshCount))) : (smi += 1) {
             const mesh = model.meshes[smi];
-            rl.DrawMesh(mesh, model.materials[@intCast(model.meshMaterial[smi])], ident_mat);
+            const base_mat: *const rl.Material = @ptrCast(&model.materials[@intCast(model.meshMaterial[smi])]);
+            drawMeshMaterial(store, mesh, base_mat, override, pass == .shadow);
             if (stats) e.render.recordMesh(@intCast(mesh.triangleCount));
             drawn += 1;
         }
@@ -735,6 +883,10 @@ pub const Harness = struct {
     ui_host: *UiHost,
     lit: rl.Shader,
     sctl: *SettingsHost,
+    fx_sky: host_fx.Sky = .{},
+    fx_post: host_fx.Post = .{},
+    post_rt: ?rl.RenderTexture = null,
+    material_locs: lit_shader.MaterialLocs = undefined,
     did_frame: bool = false,
     shot: ?Shot = null,
     frames: usize = 0,
@@ -783,6 +935,23 @@ fn webFrame(timestamp_ms: f64, h: *Harness) callconv(.c) bool {
     if (!h.e.shouldQuit()) return true;
     shutdown(h.e, h.store, h.lit, h, h.sctl, h.audio_host, h.ui_host);
     return false;
+}
+
+fn ensurePostRt(h: *Harness) ?rl.RenderTexture {
+    const w = @max(1, rl.GetScreenWidth());
+    const hgt = @max(1, rl.GetScreenHeight());
+    if (h.post_rt) |rt| {
+        if (rt.texture.width == w and rt.texture.height == hgt) return rt;
+        rl.UnloadRenderTexture(rt);
+        h.post_rt = null;
+    }
+    const next = rl.LoadRenderTexture(w, hgt);
+    if (!rl.IsRenderTextureValid(next) or !rlFramebufferComplete(next.id)) {
+        rl.UnloadRenderTexture(next);
+        return null;
+    }
+    h.post_rt = next;
+    return next;
 }
 
 // One frame: device feed -> engine loop -> shadow pass -> present.
@@ -919,7 +1088,11 @@ fn frameOnce(h: *Harness, web_now: f64) void {
     const hookup = if (h.unlit) null else eng.light_api.hookupOf(e.lights);
     if (hookup) |hk| {
         lit_shader.setDirLight(lit, hk.dir, hk.light_color, hk.ambient);
-        lit_shader.setPoints(lit, hk.points[0..hk.point_count], hk.point_range);
+        const point_caster = if (hk.caster) |caster| switch (caster) {
+            .point => |pt| pt.slot,
+            else => null,
+        } else null;
+        lit_shader.setPoints(lit, hk.points[0..hk.point_count], hk.point_range, point_caster);
         const spot_caster = if (hk.caster) |caster| switch (caster) {
             .spot => |spot| spot.slot,
             else => null,
@@ -929,10 +1102,12 @@ fn frameOnce(h: *Harness, web_now: f64) void {
     } else if (h.script_lights) {
         lit_shader.setConfig(lit, lit_shader.default_config);
         lit_shader.setSpots(lit, &.{}, null);
+        lit_shader.setPoints(lit, &.{}, 1000, null);
         lit_shader.setGamma(lit, h.shadow_locs, false);
         h.shadow_set = false;
     }
     h.script_lights = hookup != null;
+    lit_shader.setFog(lit, h.material_locs, e.effects.fog.enabled, e.effects.fog.color, e.effects.fog.density);
 
     e.render.beginFrame();
 
@@ -947,8 +1122,14 @@ fn frameOnce(h: *Harness, web_now: f64) void {
     e.settings.setViewport(@intCast(@max(0, rl.GetScreenWidth())), @intCast(@max(0, rl.GetScreenHeight())));
 
     // 3D scene target: internal render texture when a script set a
-    // resolution. The overlay below stays viewport pixels.
-    const scene_rt = h.sctl.rt;
+    // resolution or post-processing needs an offscreen pass. The overlay
+    // below stays viewport pixels.
+    var post_active = e.effects.post.enabled() and h.fx_post.shader.id != 0;
+    var scene_rt = h.sctl.rt;
+    if (post_active and scene_rt == null) {
+        scene_rt = ensurePostRt(h);
+        if (scene_rt == null) post_active = false;
+    }
 
     // glTF doubleSided materials are not tracked per-mesh in raylib;
     // mirrored leaf quads (CW winding) vanish under backface culling.
@@ -987,7 +1168,7 @@ fn frameOnce(h: *Harness, web_now: f64) void {
                     light_vp = pass.begin(h.caster);
                 }
             }
-            _ = drawMeshEntities(e, store, false);
+            _ = drawMeshEntities(e, store, false, .shadow);
             pass.end();
             store.setShader(lit);
             if (light_vp == null and h.shadow_set) {
@@ -1016,11 +1197,27 @@ fn frameOnce(h: *Harness, web_now: f64) void {
         rl.ClearBackground(opts.clear_color);
     }
 
+    // Skybox: full-screen background before the 3D pass, behind every mesh.
+    const skybox = e.effects.skybox;
+    if (skybox.enabled and h.fx_sky.shader.id != 0) {
+        const sky_texture: ?rl.Texture2D = if (skybox.texture) |path| store.textureFor(path) else null;
+        const target_w: f32 = if (scene_rt) |rt| @floatFromInt(rt.texture.width) else @floatFromInt(@max(1, rl.GetScreenWidth()));
+        const target_h: f32 = if (scene_rt) |rt| @floatFromInt(rt.texture.height) else @floatFromInt(@max(1, rl.GetScreenHeight()));
+        rlDisableDepthTest();
+        h.fx_sky.draw(skybox, sky_texture, e.cam.pos, e.cam.target, e.cam.up, e.cam.fovy_degrees, target_w, target_h);
+    }
+
     rl.BeginMode3D(cam);
 
-    // Engine auto-draw of :mesh entities (stats counted).
+    // Engine auto-draw of :mesh entities (stats counted). Opaque meshes
+    // draw first; alpha-blended entities blend against the opaque scene
+    // and write depth so later script primitives stay behind them.
     if (h.shadow_pass) |*pass| pass.bindSampler(lit, h.shadow_locs.sampler);
-    const drawn = drawMeshEntities(e, store, true);
+    const drawn_opaque = drawMeshEntities(e, store, true, .solid);
+    rlSetBlendMode(0);
+    rlEnableDepthMask();
+    const drawn_alpha = drawMeshEntities(e, store, true, .blended);
+    const drawn = drawn_opaque + drawn_alpha;
 
     // Script-drawn primitives: overlay after the meshes.
     for (e.draw.items.items) |item| {
@@ -1082,25 +1279,29 @@ fn frameOnce(h: *Harness, web_now: f64) void {
 
     if (scene_rt) |rt| {
         rl.EndTextureMode();
-        // GL textures draw bottom-up: the source rect flips row order.
         const vw: f32 = @floatFromInt(rl.GetScreenWidth());
         const vh: f32 = @floatFromInt(rl.GetScreenHeight());
-        const tw: f32 = @floatFromInt(rt.texture.width);
-        const th: f32 = @floatFromInt(rt.texture.height);
-        const scale = @min(vw / tw, vh / th);
-        rl.DrawTexturePro(
-            rt.texture,
-            .{ .x = 0, .y = 0, .width = tw, .height = -th },
-            .{
-                .x = (vw - tw * scale) / 2,
-                .y = (vh - th * scale) / 2,
-                .width = tw * scale,
-                .height = th * scale,
-            },
-            .{ .x = 0, .y = 0 },
-            0,
-            rl.WHITE,
-        );
+        if (post_active) {
+            h.fx_post.draw(rt, e.effects.post, vw, vh);
+        } else {
+            // GL textures draw bottom-up: the source rect flips row order.
+            const tw: f32 = @floatFromInt(rt.texture.width);
+            const th: f32 = @floatFromInt(rt.texture.height);
+            const scale = @min(vw / tw, vh / th);
+            rl.DrawTexturePro(
+                rt.texture,
+                .{ .x = 0, .y = 0, .width = tw, .height = -th },
+                .{
+                    .x = (vw - tw * scale) / 2,
+                    .y = (vh - th * scale) / 2,
+                    .width = tw * scale,
+                    .height = th * scale,
+                },
+                .{ .x = 0, .y = 0 },
+                0,
+                rl.WHITE,
+            );
+        }
     }
 
     // Camera framing: orbit around the mesh bounds once, deferring to
@@ -1294,7 +1495,7 @@ pub fn run(opts: Opts) !void {
     // Heap store: the harness (and on web the rAF callback) must see it
     // for the whole run; stack locals would dangle on web.
     const store = try fblAlloc().create(GltfStore);
-    store.* = .{ .lit = lit };
+    store.* = .{ .lit = lit, .material_locs = lit_shader.materialLocs(lit) };
     owned_store = store;
     const audio_host = try fblAlloc().create(AudioHost);
     audio_host.* = AudioHost.init();
@@ -1315,6 +1516,12 @@ pub fn run(opts: Opts) !void {
     e.assets.setGenHooks(.{ .ctx = @ptrCast(store), .gen = GltfStore.gen });
     e.assets.setBakeHooks(.{ .ctx = @ptrCast(store), .bake = GltfStore.bake });
     e.assets.cubicmap_loader = .{ .ctx = @ptrCast(store), .load = GltfStore.loadCubicmap };
+    e.effects.setHooks(.{
+        .ctx = @ptrCast(store),
+        .load = GltfStore.shaderLoad,
+        .unload = GltfStore.shaderUnload,
+        .set_uniform = GltfStore.shaderUniform,
+    });
 
     // Save storage: native files under FABULA_SAVE_DIR (default save/);
     // web localStorage behind a per-game prefix derived from the scripts
@@ -1348,9 +1555,12 @@ pub fn run(opts: Opts) !void {
         .sctl = sctl,
         .shadow_on = !opts.unlit and render_shadow.knobEnabled(),
         .shadow_locs = lit_shader.shadowLocs(lit),
+        .material_locs = lit_shader.materialLocs(lit),
         .shot = if (is_web) null else shotArgs(),
         .unlit = unlit,
     };
+    _ = h.fx_sky.init();
+    _ = h.fx_post.init();
     lit_shader.setShadow(lit, h.shadow_locs, ident_mat, 0.0, false);
 
     if (is_web) {
@@ -1382,6 +1592,9 @@ fn shutdown(e: eng.Engine, store: ?*GltfStore, shader: ?rl.Shader, harness: ?*Ha
     }
     if (harness) |h| {
         if (h.capture_requested) setPointerCapture(false);
+        if (h.post_rt) |rt| rl.UnloadRenderTexture(rt);
+        h.fx_sky.deinit();
+        h.fx_post.deinit();
         if (h.shadow_pass) |*pass| pass.deinit();
         fblAlloc().destroy(h);
     }
@@ -1393,6 +1606,19 @@ fn shutdown(e: eng.Engine, store: ?*GltfStore, shader: ?rl.Shader, harness: ?*Ha
         s.models.deinit(fblAlloc());
         s.bakes.deinit(fblAlloc());
         s.anims.deinit(fblAlloc());
+        {
+            var it = s.textures.iterator();
+            while (it.next()) |kv| {
+                rl.UnloadTexture(kv.value_ptr.*);
+                fblAlloc().free(kv.key_ptr.*);
+            }
+        }
+        s.textures.deinit(fblAlloc());
+        {
+            var it = s.shaders.valueIterator();
+            while (it.next()) |sh| rl.UnloadShader(sh.*);
+        }
+        s.shaders.deinit(fblAlloc());
         fblAlloc().destroy(s);
     }
     if (shader) |lit| rl.UnloadShader(lit);

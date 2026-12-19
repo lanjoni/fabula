@@ -294,6 +294,7 @@ fn cfunSetGamma(argc: i32, argv: [*c]j.Janet) callconv(.c) j.Janet {
 // spot casters raster from the bulb.
 pub const Caster = union(enum) {
     directional: struct { dir: [3]f32, bias: f32, strength: f32 },
+    point: struct { slot: usize, pos: [3]f32, range: f32, bias: f32, strength: f32 },
     spot: struct { slot: usize, pos: [3]f32, range: f32, bias: f32, strength: f32 },
 };
 
@@ -320,9 +321,9 @@ fn cosOf(deg: f32) f32 {
 }
 
 fn defaultBias(kind: lighting.Kind) f32 {
-    // NDC bias scales hyperbolically; perspective (spot) maps use the
+    // NDC bias scales hyperbolically; perspective (spot/point) maps use the
     // smaller base 0.0009 vs the ortho base 0.002.
-    return if (kind == .spot) 0.0009 else 0.002;
+    return if (kind == .spot or kind == .point) 0.0009 else 0.002;
 }
 
 pub fn hookupOf(s: *State) ?Hookup {
@@ -355,6 +356,15 @@ pub fn hookupOf(s: *State) ?Hookup {
             },
             .point => {
                 if (h.point_count < 4) {
+                    if (h.caster == null and e.casts_shadow) {
+                        h.caster = .{ .point = .{
+                            .slot = h.point_count,
+                            .pos = e.pos,
+                            .range = e.range,
+                            .bias = e.shadow_bias orelse defaultBias(.point),
+                            .strength = e.shadow_strength orelse 0.4,
+                        } };
+                    }
                     h.points[h.point_count] = .{
                         .pos = e.pos,
                         .color = .{ e.color[0], e.color[1], e.color[2], e.intensity },
@@ -517,4 +527,26 @@ test "moving spotlights fit beside the four room lights" {
     hk = hookupOf(engine.lights).?;
     try testing.expectEqual(@as(usize, 4), hk.spot_count);
     try testing.expectEqual(@as(usize, 0), hk.caster.?.spot.slot);
+}
+
+test "point lights can own the shadow-caster slot" {
+    const engine = try test_engine.Engine.boot(.{ .repl = false });
+    defer engine.shutdown();
+    _ = try engine.eval(
+        \\(do (fbl.render/light-add! {:kind :directional :dir [0 1 0] :color [1 1 1]})
+        \\    (fbl.render/light-add! {:kind :point :pos [2 5 1] :range 12
+        \\                            :cast-shadows true :shadow-bias 0.0015 :shadow-strength 0.3})
+        \\    nil)
+    );
+    const hk = hookupOf(engine.lights).?;
+    try testing.expect(hk.caster.? == .point);
+    try testing.expectEqual(@as(usize, 0), hk.caster.?.point.slot);
+    try testing.expectEqual(@as(f32, 0.0015), hk.caster.?.point.bias);
+    try testing.expectEqual(@as(f32, 0.3), hk.caster.?.point.strength);
+    try testing.expectEqual(@as(f32, 12), hk.caster.?.point.range);
+
+    // A directional caster earlier in the list still wins the one slot.
+    _ = try engine.eval("(fbl.render/light-set! 1 {:cast-shadows true})");
+    const hk2 = hookupOf(engine.lights).?;
+    try testing.expect(hk2.caster.? == .directional);
 }

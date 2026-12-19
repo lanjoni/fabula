@@ -109,7 +109,8 @@ keeps it and attaches handles. Game logic lives in scripts.
 Create an entity with a required `origin` for bulk cleanup. Pass a
 mutable `props` table or a struct literal that the engine copies into a
 table. It can contain `:mesh` (a handle from `fbl.render/load-gltf`),
-`:pos [x y z]`, `:rot [x y z w]`, `:scale [x y z]`, and script-private keys.
+`:pos [x y z]`, `:rot [x y z w]`, `:scale [x y z]`, `:tint [r g b a]`
+(floats 0 to 1), and script-private keys.
 Set `:position-source` to an existing entity id to draw the mesh at that
 entity's displayed position plus `:pos`. Character controllers and moving
 rigid bodies supply a position interpolated between physics ticks.
@@ -143,6 +144,29 @@ Set or read an entity's scale.
 Return the engine-owned mutable table for one entity. It can hold state,
 timers, or counters. Store immutable values and replace them as needed.
 Event hooks are intentionally open until gameplay proves the need.
+
+### `(fbl.ent/set-tint! id color)` / `(fbl.ent/get-tint id)`
+
+Multiply an entity's material albedo by `color`, a `[r g b]` or
+`[r g b a]` tuple with float values from 0 to 1. An alpha below 1 enables
+alpha blending. `get-tint` returns `[r g b a]` (default `[1 1 1 1]`).
+
+### `(fbl.ent/set-material! id props)` / `(fbl.ent/clear-material! id)`
+
+Override an entity's material per draw without touching the shared mesh
+asset. `props` maps these keys:
+
+- `:tint [r g b a]` — albedo multiplier.
+- `:alpha n` — opacity from 0 to 1; values below 1 draw in the
+  transparent pass with depth writes off.
+- `:emissive [r g b]` — emissive color added after lighting.
+- `:roughness n` — specular sharpness from 0 (shiny) to 1 (matte).
+- `:normal-map path`, `:emissive-map path`, `:roughness-map path` —
+  image paths for the material maps.
+- `:shader handle` — a custom shader from `fbl.render/load-shader!`.
+
+Keys merge; a `false` value clears that key. `clear-material!` drops all
+overrides and returns the entity to its base material.
 
 ## Input actions (`fbl.input/`)
 
@@ -522,11 +546,54 @@ defaults to `false` and `:enabled` defaults to `true`.
 
 The shader supports one shadow map, four point lights, and eight
 spotlights. The light rig accepts lights up to its capacity and warns
-once when a scene exceeds the default budget.
+once when a scene exceeds the default budget. A point-light caster uses
+a single downward-facing shadow map approximation; spots use a cone
+caster and directional lights frame the scene bounds. All casters accept
+`:shadow-bias` and `:shadow-strength`.
 
 ### `(fbl.render/light-remove! id)` / `(fbl.render/light-set! id props)`
 
 Remove a light or update its properties.
+
+### `(fbl.render/load-shader! spec)` → handle
+
+Load a custom GLSL shader for entity materials. Pass two paths,
+`(fbl.render/load-shader! vertex-path fragment-path)`, or a map
+`{:vertex path :fragment path :vertex-es2 path :fragment-es2 path}`;
+the ES2 entries are optional and used on web builds. Custom shaders use
+raylib material conventions (`vertexPosition`, `vertexTexCoord`,
+`vertexNormal`, `vertexColor`, `mvp`, `matModel`, `matNormal`,
+`texture0`, `colDiffuse`). Assign the handle with
+`fbl.ent/set-material!` `:shader`.
+
+### `(fbl.render/unload-shader! handle)`
+
+Release a custom shader handle.
+
+### `(fbl.render/shader-set! handle props)`
+
+Set custom shader uniforms. `props` maps uniform names (keywords,
+symbols, or strings) to a number or a 1 to 4 number tuple. Values stay
+set until changed.
+
+### `(fbl.render/set-fog! props)` / `(fbl.render/set-fog! nil)`
+
+Enable distance fog in the lit shader. `props` accepts `:color [r g b]`,
+`:density n` (`0` disables), and `:enabled bool`. `nil` disables fog.
+
+### `(fbl.render/set-skybox! props)` / `(fbl.render/set-skybox! nil)`
+
+Draw a full-screen skybox behind the 3D scene. `props` accepts
+`:texture` (an equirectangular image path), `:top`, `:horizon`, and
+`:bottom` gradient colors, and `:enabled bool` (default `true`). `nil`
+disables the skybox.
+
+### `(fbl.render/set-post! props)` / `(fbl.render/set-post! nil)`
+
+Apply post-processing to the 3D scene while the overlay stays crisp.
+`props` accepts `:tonemap` (`:none`, `:reinhard`, `:aces`), `:bloom n`
+(`0` disables), and `:aa` (`:none`, `:fxaa`). `nil` resets all post
+effects.
 
 ### `(fbl.render/stats)`
 

@@ -33,6 +33,7 @@
               (let [force (config :knockback)]
                 (update enemy-data :health dec)
                 (put enemy-data :stun 0.38)
+                (put enemy-data :flash 0.28)
                 (put enemy-data :windup nil)
                 (fbl.phys/apply-impulse! enemy [(* dx force) 2 (* dz force)])
                 (when (zero? (enemy-data :health))

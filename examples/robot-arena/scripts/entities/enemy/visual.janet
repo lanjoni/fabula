@@ -5,6 +5,8 @@
 
 (def- body-base-offset -0.72)
 (def- head-offset 0.42)
+(def- flash-tint [1 0.35 0.25])
+(def- flash-emissive [0.95 0.10 0.08])
 
 (defn load!
   "Create the two meshes shared by the enemy robots."
@@ -32,8 +34,25 @@
     (= (data :health) 1) [239 106 79]
     [116 232 249]))
 
+(defn- flash-on? [timer]
+  (or (> timer 0.20) (and (> timer 0) (<= timer 0.10))))
+
+(defn- apply-flash! [data on?]
+  (when (not= (data :flash-shown) on?)
+    (let [visual (data :visual)]
+      (when visual
+        (each entity [(visual :body) (visual :head)]
+          (if on?
+            (fbl.ent/set-material! entity
+                                   {:tint flash-tint
+                                    :emissive flash-emissive
+                                    :roughness 0.3})
+            (fbl.ent/clear-material! entity)))))
+    (put data :flash-shown on?)))
+
 (defn update!
-  "Point the attached status light toward the player."
+  "Point the attached status light toward the player and blink on damage."
   [id pos target data]
+  (apply-flash! data (flash-on? (data :flash)))
   (let [[x z] (planar/direction pos target)]
     (fbl.draw/sphere! [(* 0.27 x) head-offset (* 0.27 z)] 0.12 (status-color data) id)))
