@@ -47,7 +47,9 @@
   (when (fbl.input/just-pressed? :ui-scale-up) (ui/step-scale! 1))
   (when (fbl.input/just-pressed? :ui-scale-down) (ui/step-scale! -1))
   (when (fbl.input/just-pressed? :fog) (fx/toggle-fog!))
-  (when (fbl.input/just-pressed? :lens) (fx/toggle-lens!)))
+  (when (fbl.input/just-pressed? :lens) (fx/toggle-lens!))
+  (when (fbl.input/just-pressed? :fog-up) (fx/step-density! 1))
+  (when (fbl.input/just-pressed? :fog-down) (fx/step-density! -1)))
 
 (defn draw!
   "Draw the settings panel in overlay UI units."
@@ -70,6 +72,7 @@
                    36 268 16 hint-color)
     (ui/draw-text!
       (string "Fog " (if (fx/fog-on?) "on" "off")
+              " [" (/ (math/round (* 1000 (fx/fog-density))) 1000) "]"
               "   Fisheye " (if (fx/lens-on?) "on" "off"))
       36 304 18 ink-color)
-    (ui/draw-text! "F Fog   L Fisheye" 36 336 16 hint-color)))
+    (ui/draw-text! "F Fog   Up/Down Fog density   L Fisheye" 36 336 16 hint-color)))

@@ -20,6 +20,7 @@
   {:key->action {fbl.keys/w :forward fbl.keys/a :left fbl.keys/s :back fbl.keys/d :right
                  fbl.keys/space :jump fbl.keys/r :restart fbl.keys/b :debug fbl.keys/g :settings
                  fbl.keys/p :pause fbl.keys/f :fog fbl.keys/l :lens
+                 fbl.keys/up :fog-up fbl.keys/down :fog-down
                  fbl.keys/one :res-25 fbl.keys/two :res-50 fbl.keys/three :res-100 fbl.keys/four :res-200
                  fbl.keys/minus :fps-down fbl.keys/equal :fps-up
                  fbl.keys/left-bracket :ui-scale-down fbl.keys/right-bracket :ui-scale-up}

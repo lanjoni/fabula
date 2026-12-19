@@ -1,16 +1,20 @@
 (import fbl/render :as fbl.render)
 
 (def- asset-dir "examples/robot-arena/assets/")
-(def- fog-settings {:color [0.55 0.65 0.74] :density 0.042})
+(def- fog-color [0.55 0.65 0.74])
+(def- default-fog-density 0.042)
+(def- fog-step 0.008)
+(def- max-fog-density 0.12)
 (def- lens-strength 0.32)
 
 (var lens-shader nil)
 (var fog-on true)
 (var lens-on true)
+(var density default-fog-density)
 
 (defn- apply-fog! []
   (if fog-on
-    (fbl.render/set-fog! fog-settings)
+    (fbl.render/set-fog! {:color fog-color :density density})
     (fbl.render/set-fog! nil)))
 
 (defn- apply-post! []
@@ -31,6 +35,7 @@
     (fbl.render/shader-set! lens-shader {:strength lens-strength}))
   (set fog-on true)
   (set lens-on true)
+  (set density default-fog-density)
   (apply-fog!)
   (apply-post!))
 
@@ -51,5 +56,13 @@
   (set lens-on (not lens-on))
   (apply-post!))
 
+(defn step-density!
+  "Step the fog density up or down within its safe range."
+  [dir]
+  (set density
+       (min max-fog-density (max fog-step (+ density (* dir fog-step)))))
+  (when fog-on (apply-fog!)))
+
 (defn fog-on? [] fog-on)
 (defn lens-on? [] lens-on)
+(defn fog-density [] density)

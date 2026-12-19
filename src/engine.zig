@@ -1225,6 +1225,36 @@ test "robot-arena HUD and settings use the UI font and runtime UI scale" {
     try engine.runFrame(1.0 / 60.0);
     engine.input.endFrame();
     try std.testing.expect(!engine.effects.post.enabled());
+    // Turn fog back on and step its density with the arrow keys.
+    engine.input.poll(.{ .keys = &.{70} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expect(engine.effects.fog.enabled);
+    engine.input.poll(.{ .keys = &.{265} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expectApproxEqAbs(@as(f32, 0.05), engine.effects.fog.density, 0.0001);
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    engine.input.poll(.{ .keys = &.{264} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expectApproxEqAbs(@as(f32, 0.042), engine.effects.fog.density, 0.0001);
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    // Turn fog back off before teardown; post is still off.
+    engine.input.poll(.{ .keys = &.{70} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expect(!engine.effects.fog.enabled);
 
     // Close settings and pop the remaining scenes; the HUD destroy hook
     // releases the font and restores the default UI scale.

@@ -3441,3 +3441,8 @@ Agents read this first; the latest entry is the current truth.
   distance. Engine
   tests cover pause freeze/resume, effects defaults, F/L toggles, and
   teardown cleanup.
+
+- 2026-12-19 — Robot Arena fog density is now adjustable in Graphics
+  settings with Up/Down (step 0.008, clamped to 0.008..0.12, default
+  0.042), matching the raylib fog-example control shape; the panel shows
+  the live density value.
