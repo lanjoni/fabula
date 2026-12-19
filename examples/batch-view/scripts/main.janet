@@ -20,9 +20,7 @@
   (var found nil)
   (each p ["assets/test/gltf/waterfallGuide18.gltf" "/waterfallGuide18.gltf"]
     (when (nil? found)
-      (let [f (fiber/new (fn [] (fbl.render/load-gltf p)) :ti)
-            res (resume f)]
-        (when (= (fiber/status f) :dead) (set found res)))))
+      (set found (try (fbl.render/load-gltf p) ([_err] nil)))))
   (or found (error "batch-view: cannot load the glTF fixture")))
 
 (defn spread3 [b]

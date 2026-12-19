@@ -25,9 +25,7 @@
   {:score score :best best})
 
 (defn decode [text]
-  (let [f (fiber/new (fn [] (unmarshal text)) :ti)
-        res (resume f)]
-    (when (= (fiber/status f) :dead) res)))
+  (try (unmarshal text) ([_err] nil)))
 
 (defn valid-save? [data]
   (and (or (table? data) (struct? data))
