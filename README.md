@@ -107,6 +107,9 @@ when a `v*` tag is pushed. See the [publishing instructions](docs/architecture.m
 - **UI font** (shared by UI Demo and Robot Arena) is DejaVu Sans
   Condensed (Bitstream Vera and Arev licenses; see
   `assets/ui/font-LICENSE.txt`).
+- **Prototype Textures** (Robot Arena floor and pillars) by Kenney
+  (www.kenney.nl), CC0 1.0 (see
+  `examples/robot-arena/assets/prototype-textures-LICENSE.txt`).
 - **Skybox** (Effects Demo) is “Kloofendal 48d Partly Cloudy (Pure
   Sky)” by Greg Zaal and Jarod Guest, from
   [Poly Haven](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky),
