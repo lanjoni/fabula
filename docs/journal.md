@@ -3414,3 +3414,7 @@ Agents read this first; the latest entry is the current truth.
   matches the player's 4.2 movement speed better; per-clip speed is
   explicit in the animation module so idle/jump/punch keep their authored
   timing.
+
+- 2026-12-19 — Robot Arena clip mapping updated: Robot_Running (6)
+  drives the walk state at authored speed 1.0, and Robot_Yes (13) fills
+  the damage flinch slot instead of Robot_No.
