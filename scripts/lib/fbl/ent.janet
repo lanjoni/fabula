@@ -2,6 +2,54 @@
 # tools/gen-fbl-stubs.janet (zig build gen-stubs). Do not edit by hand:
 # changes are overwritten. A running engine binds the real cfuns to
 # these names at boot; the surface is docs/protocol.md.
+(def anim-clip
+  "(fbl.ent/anim-clip entity) -> clip index or nil
+
+Active clip index for the entity, or nil when stopped."
+  nil)
+
+(def anim-events
+  "(fbl.ent/anim-events entity) -> array
+
+Animation events fired for the entity since the last call. Returns an array of keywords and clears the queue."
+  nil)
+
+(def anim-play!
+  "(fbl.ent/anim-play! entity clip opts?)
+
+Start a clip on one entity. opts: :loop bool (default false), :speed number (default keeps current, starts at 1), :fade seconds (crossfade from the current clip, default 0), :start seconds (default 0). A one-shot clip holds its final pose."
+  nil)
+
+(def anim-speed!
+  "(fbl.ent/anim-speed! entity speed)
+
+Set the playback speed factor for an entity's animation (0 freezes, 1 is authored speed)."
+  nil)
+
+(def anim-stop!
+  "(fbl.ent/anim-stop! entity)
+
+Stop playback on an entity. Morph weights stay set."
+  nil)
+
+(def anim-time
+  "(fbl.ent/anim-time entity) -> seconds or nil
+
+Current playback time of the entity's active clip."
+  nil)
+
+(def anim-weights
+  "(fbl.ent/anim-weights entity) -> tuple
+
+Current morph target weights for the entity's mesh (zeros when unset)."
+  nil)
+
+(def anim-weights!
+  "(fbl.ent/anim-weights! entity weights)
+
+Set morph target weights for the entity's mesh. weights is a sequence of numbers, one per morph target (see fbl.render/morph-count)."
+  nil)
+
 (def clear-material!
   "(fbl.ent/clear-material! id)
 

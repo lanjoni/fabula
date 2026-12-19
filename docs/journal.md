@@ -3371,3 +3371,41 @@ Agents read this first; the latest entry is the current truth.
   toggle and shader loading. Gates: `zig build test`, native
   effects-demo fisheye screenshot, wasm bundles with web-guard, and
   `scripts/example-index check`.
+
+- 2026-12-19 — Phase 7 animation instances and blending. New
+  `src/animation.zig` owns per-entity playback state (tracks, active +
+  fading previous clip, speed, event queue, morph weights) behind
+  `fbl.ent/anim-play!`, `anim-stop!`, `anim-speed!`, `anim-time`,
+  `anim-clip`, `anim-events`, `anim-weights!`, and `anim-weights`. Clip
+  metadata comes through the new `render_assets.AnimHooks.info` hook
+  (duration + pose duration); the host stores the legacy shared-handle
+  playback frame and applies per-entity poses with
+  `UpdateModelAnimationEx` (crossfade blend A/B) or `UpdateModelAnimation`
+  right before each entity draw, so entities sharing a mesh handle no
+  longer share playback state. Events are registered per asset clip via
+  `fbl.render/anim-events!` (`{:time :name}` markers); the active track
+  fires on crossing and loop wrap, the fading track stays silent, and
+  draining clears the entity queue. Morph targets: `src/gltf_nodes.zig`
+  parses glTF morph targets (POSITION/NORMAL deltas, GLB BIN/data-URI/
+  external buffers) into a doc-level `Morph` aligned with raylib mesh
+  order and exposes pure weight-blend helpers; `fbl.render/morph-count`
+  reports the target count and the harness lazily snapshots base vertex
+  arrays per handle, blends morph weights per entity before skinning, and
+  uploads the mutated vertex/normal buffers. Added
+  `examples/animation-demo` (three robots sharing robot.glb with walk/
+  dance/idle and crossfade/punch markers, speed keys, and the committed
+  CC0 morph.glb fixture driven through `anim-weights!`). Gaps noted: glTF
+  animation weight channels
+  are not parsed (morph weights are script-driven), and per-entity pose
+  application still runs the CPU-skinning path per entity/pass (no GPU
+  bone-matrix skinning in the lit shader yet). Gates: `zig fmt
+  build.zig src/ --check`, `zig build test` (155 total), native
+  animation-demo screenshot, wasm bundles with web-guard, and
+  `scripts/example-index check`.
+
+- 2026-12-19 — Robot Arena player animation now uses the per-entity API
+  (`fbl.ent/anim-play!` on the robot mesh entity) with short clip
+  crossfades (idle/walk/jump/punch/damage/die), replacing the shared
+  handle playback that snapped between clips. Engine test covers the
+  idle -> walk fade blend, and the Robot Arena native screenshot still
+  boots clean.

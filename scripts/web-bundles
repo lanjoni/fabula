@@ -1,4 +1,7 @@
 # name, title, description, Asyncify, build profile, extra emcc arguments
+example animation-demo "Animation Demo" "Per-entity clips, crossfades, events, speed control, and morph targets" 0 script \
+    --preload-file assets/examples/robot.glb@/assets/examples/robot.glb \
+    --preload-file assets/examples/morph.glb@/assets/examples/morph.glb -sSTACK_SIZE=8388608
 example audio-demo "Audio Demo" "Sounds, positional playback, music streaming, and volume/pitch/pan from Janet" 0 script \
     --preload-file examples/audio-demo/assets@/examples/audio-demo/assets
 example batch-view "Batch Viewer" "Static geometry batching reduces 528 objects to two draw calls per frame" 0 script \

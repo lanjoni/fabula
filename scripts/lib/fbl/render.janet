@@ -8,6 +8,12 @@
 Number of skinned glTF animations on the asset (0 when none)."
   nil)
 
+(def anim-events!
+  "(fbl.render/anim-events! handle anim events)
+
+Register animation event markers for a clip. events is an array or tuple of maps {:time seconds :name keyword}. Pass an empty sequence to clear. Events fire during per-entity playback from fbl.ent/anim-play! when playback crosses their time."
+  nil)
+
 (def anim-frame!
   "(fbl.render/anim-frame! mesh-handle anim frame)
 
@@ -91,6 +97,12 @@ Load an image file as a texture and return a texture handle. Use it with fbl.dra
   "(fbl.render/mesh-bounds handle)
 
 Scene-space bounds of a loaded/generated/baked mesh handle: {:min [x y z] :max [x y z]} or nil when unavailable. Read-only helper for instance layouts and camera framing."
+  nil)
+
+(def morph-count
+  "(fbl.render/morph-count handle) -> n
+
+Number of glTF morph targets on the asset (0 when none). Controls the weight count for fbl.ent/anim-weights!."
   nil)
 
 (def set-ambient!

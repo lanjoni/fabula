@@ -446,8 +446,17 @@ After each step implemented add a example related to the new features added.
       `src/effects_api.zig` + `src/host_fx.zig`, `fbl.ent` material
       overrides, `lit_shader` maps/fog/point caster, `examples/effects-demo`;
       Robot Arena enemies blink red on damage; details in docs/journal.md)
-- [ ] Animation instances and blending: per-entity playback state, clip
+- [x] Animation instances and blending: per-entity playback state, clip
       crossfade/blending, animation events, speed control, morph targets.
+      (2026-12-19; `src/animation.zig` owns per-entity tracks, crossfade
+      blend weights, event crossing/queues, speed, and morph weights;
+      `src/gltf_nodes.zig` parses glTF morph target deltas and blend math;
+      `fbl.ent/anim-play!/anim-stop!/anim-speed!/anim-time/anim-clip/
+      anim-events/anim-weights!` + `fbl.render/anim-events!/morph-count`;
+      harness applies per-entity poses with raylib's Ex blend and per-entity
+      morph vertex updates; new `examples/animation-demo` (three robots on
+      one handle with different clips/events/speed, crossfades, and the
+      morph blob); details in docs/journal.md)
 - [ ] Physics gameplay hooks: contact and trigger events, sensors,
       collision layers and filters, joints, shape casts, filtered
       raycasts, more shapes, body rotation setter.
