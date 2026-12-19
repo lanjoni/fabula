@@ -3467,3 +3467,8 @@ Agents read this first; the latest entry is the current truth.
   committed beside them and credited in README. The floor stays a
   lit/fogged mesh, so its grid fades with distance; boundary walls remain
   lit cube entities.
+
+- 2026-12-19 — Robot Arena textures reverted to the softer blue palette:
+  Light grid floor (tinted `[0.30 0.45 0.50]`) and Light checker pillars
+  (tinted `[0.50 0.65 0.72]`) so the crisp green floor and high-contrast
+  dark grid lines no longer strain the eyes or alias on the pillars.
