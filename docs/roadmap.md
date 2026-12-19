@@ -425,6 +425,8 @@ After each step implemented add a example related to the new features added.
       accumulation, camera damping, and raylib animation playback;
       input/drawing/frame counter stay real time; `examples/time-demo`
       combines physics, Recast agents, and an animated GLB)
+- [ ] Keyboard constants, instead typing numbers to define inputs, would be better
+      to just use a imported constant
 - [ ] Materials and visual effects: per-entity tint or material
       override, alpha blending, normal/emissive/roughness maps, skybox
       and fog, post-processing (tonemap/bloom/AA), custom shaders,
@@ -451,6 +453,8 @@ After each step implemented add a example related to the new features added.
       storage, fullscreen.
 - [ ] Script DX: vector/quaternion/matrix library, game-script test
       runner integration, profiler and debug-draw helpers.
+- [ ] Refactor old examples (pre phase 7) to incorporate new features like
+      UI, Visuals, Etc.
 
 ## Later / optional
 
