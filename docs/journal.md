@@ -3418,3 +3418,6 @@ Agents read this first; the latest entry is the current truth.
 - 2026-12-19 — Robot Arena clip mapping updated: Robot_Running (6)
   drives the walk state at authored speed 1.0, and Robot_Yes (13) fills
   the damage flinch slot instead of Robot_No.
+
+- 2026-12-19 — Robot Arena running clip sped up to 1.25x to reduce the
+  foot-slide/floating look against the 4.2 movement speed.

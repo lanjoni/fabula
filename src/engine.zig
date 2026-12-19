@@ -1466,7 +1466,7 @@ test "robot-arena enemies blink on damage through the entity material override" 
     engine.input.endFrame();
     try std.testing.expectEqual(@as(?usize, 6), engine.ent.animations.clipOf(model_id));
     try std.testing.expect(engine.ent.animPose(model_id).?.b_anim == null);
-    try std.testing.expectApproxEqAbs(@as(f64, 1.0), engine.ent.animations.speedOf(model_id).?, 1e-4);
+    try std.testing.expectApproxEqAbs(@as(f64, 1.25), engine.ent.animations.speedOf(model_id).?, 1e-4);
     engine.input.poll(.{ .keys = &.{} });
 
     // Punch the first enemy from point-blank: the hit sets the flash timer.
