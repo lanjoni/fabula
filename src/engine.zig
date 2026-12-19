@@ -1166,6 +1166,11 @@ test "time-demo script coordinates time scale across physics, nav, and input" {
     try std.testing.expectEqual(c.janet_unwrap_number(agent_before_x), c.janet_unwrap_number(agent_after_x));
     try std.testing.expectEqual(c.janet_unwrap_number(agent_before_z), c.janet_unwrap_number(agent_after_z));
 
+    // Arriving with an empty path picks the next goal instead of
+    // erroring on the previous goal index.
+    _ = try engine.eval("(put agent :path @[]) (update-agent 0)");
+    try std.testing.expect(try engine.evalBoolean("(> (length (get agent :path)) 0)"));
+
     // Space resumes to the previous 0.5x scale.
     engine.input.poll(.{ .keys = &key_pause });
     try engine.runFrame(1.0 / 60.0);

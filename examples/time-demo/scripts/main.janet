@@ -88,7 +88,7 @@
         path (a :path)]
     (if (empty? path)
       (do
-        (put a :goal (if (= (a :goal 0) 4) agent-a agent-b))
+        (put a :goal (if (= ((a :goal) 0) 4) agent-a agent-b))
         (send-agent a))
       (let [wp (path (a :wp))
             pos (a :pos)
@@ -100,7 +100,7 @@
             (put a :wp (+ 1 (a :wp)))
             (when (>= (a :wp) (length path))
               (put a :path @[])
-              (put a :goal (if (= (a :goal 0) 4) agent-a agent-b))
+              (put a :goal (if (= ((a :goal) 0) 4) agent-a agent-b))
               (send-agent a)))
           (let [move (min (* agent-speed dt) dist)]
             (put pos 0 (+ (pos 0) (* (/ dx dist) move)))
