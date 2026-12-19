@@ -3459,10 +3459,11 @@ Agents read this first; the latest entry is the current truth.
   (the flat primitives bypass the lit shader). The arena grid is two
   baked thin-cube batches and the boundary walls are lit cube entities.
 
-- 2026-12-19 — Robot Arena floor and pillar textures now come from the
-  CC0 Kenney Prototype Textures pack: the floor tiles the Light grid
-  texture (`floor.png`) and the pillars use the Light checker texture
-  (`pillar.png`), both tinted to the arena palette. The license file is
+- 2026-12-19 — Robot Arena floor and pillar textures now match the Kenney
+  Prototype Textures sample look: the floor tiles the colored Green grid
+  texture (`floor.png`, 4x4 repeats) and the pillars use the Dark grid
+  texture (`pillar.png`) at full color (no tint), giving crisp white grid
+  lines on colored/dark prototype panels. The CC0 license file is
   committed beside them and credited in README. The floor stays a
   lit/fogged mesh, so its grid fades with distance; boundary walls remain
   lit cube entities.

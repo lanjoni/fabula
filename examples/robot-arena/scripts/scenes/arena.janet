@@ -50,11 +50,9 @@
 
     (let [width (* 2 size)
           floor (fbl.render/gen-mesh! {:kind :cube :size [width 1 width]
-                                       :texture "examples/robot-arena/assets/floor.png"}
-                                      [0.30 0.45 0.50])
+                                       :texture "examples/robot-arena/assets/floor.png"})
           block (fbl.render/gen-mesh! {:kind :cube :size (map |(* 2 $) blocker-size)
-                                       :texture "examples/robot-arena/assets/pillar.png"}
-                                      [0.50 0.65 0.72])
+                                       :texture "examples/robot-arena/assets/pillar.png"})
           batch (fbl.render/bake! (map |{:mesh block :pos $} blockers))
           wall-x (fbl.render/gen-mesh! {:kind :cube :size [0.5 0.8 26]} [0.18 0.25 0.29])
           wall-z (fbl.render/gen-mesh! {:kind :cube :size [26 0.8 0.5]} [0.18 0.25 0.29])]
