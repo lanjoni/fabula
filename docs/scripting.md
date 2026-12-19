@@ -63,18 +63,35 @@ the player or enemies.
   Use `fbl.game/set-time-scale!` to slow or pause the whole game: the
   same scaled delta reaches scripts, physics, camera damping, and GLB
   animation playback. Input and drawing keep running while paused.
-- Drawing and text coordinates use viewport pixels. For a layout that
-  keeps its proportions when the window or canvas size changes, read
-  `(fbl.render/settings)` `:viewport` and scale from a design size. The
+- Drawing and text coordinates use viewport pixels by default. Set
+  `(fbl.render/set-ui-scale! scale)` to draw 2D overlays in manually
+  scaled UI units: positions, sizes, font sizes, and line widths
+  multiply while the 3D scene and pointer coordinates keep viewport
+  pixels. Read `(fbl.render/ui-scale)` to convert world-anchored or
+  pointer positions when needed. The
+  [Robot Arena](../examples/robot-arena/scripts/ui.janet) example uses
+  this for its HUD and settings menu with a runtime scale control. For
+  an automatic layout that keeps its proportions when the window or
+  canvas size changes, read `(fbl.render/settings)` `:viewport` and
+  scale from a design size. The
   [UI demo](../examples/ui-demo/scripts/main.janet) uses a 1100x720
   design frame centered in the viewport.
 
 ## Input
 
-Query actions only. Key/gamepad mappings are data in one place. If you
-find raw key codes in gameplay code, move them to the input config.
+Query actions only. Key/gamepad mappings are data in one place. Use the
+imported `fbl.keys/*` constants instead of raw key numbers:
+
+```janet
+(import fbl/keys :as fbl.keys)
+
+(fbl.input/configure! {:key->action {fbl.keys/w :forward
+                                     fbl.keys/space :jump}})
+```
+
+If you find key codes in gameplay code, move them to the input config.
 Menus read typed text with `fbl.input/chars` and bind edit keys such as
-Backspace and Enter as actions.
+`fbl.keys/backspace` and `fbl.keys/enter` as actions.
 
 ## Live tuning (netrepl)
 
@@ -144,6 +161,7 @@ relative path:
 - `fbl.render/load-cubicmap!` takes a map image and an atlas image.
 - `fbl.render/load-font!` reads a TTF font for UI text. Use the handle with
   `fbl.draw/text!` or `fbl.draw/text-size`, and unload it in `:destroy`.
+  The examples share `assets/ui/font.ttf` (license in `assets/ui/`).
 - `fbl.render/load-texture!` reads an image for `fbl.draw/texture!` and
   `fbl.draw/sprite!` sprite sheets.
 - `fbl.audio/load-sound!` and `fbl.audio/load-music!` read audio files

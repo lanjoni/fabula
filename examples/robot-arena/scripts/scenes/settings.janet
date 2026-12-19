@@ -1,8 +1,11 @@
+(import ui :as ui)
 (import fbl/draw :as fbl.draw)
-(import fbl/render :as fbl.render)
 (import fbl/input :as fbl.input)
+(import fbl/render :as fbl.render)
 
-(def- panel-color [232 244 246])
+(def- ink-color [232 244 246])
+(def- panel-bg [12 20 28 220])
+(def- panel-border [72 102 121])
 (def- title-color [147 241 183])
 (def- hint-color [150 165 175])
 
@@ -39,20 +42,26 @@
     (when (fbl.input/just-pressed? action)
       (set-resolution-scale! (res-scales index))))
   (when (fbl.input/just-pressed? :fps-up) (step-cap! 1))
-  (when (fbl.input/just-pressed? :fps-down) (step-cap! -1)))
+  (when (fbl.input/just-pressed? :fps-down) (step-cap! -1))
+  (when (fbl.input/just-pressed? :ui-scale-up) (ui/step-scale! 1))
+  (when (fbl.input/just-pressed? :ui-scale-down) (ui/step-scale! -1)))
 
 (defn draw!
-  "Draw the settings panel (viewport pixels; the 3D frame beneath may be
-  upscaled from the internal render resolution)."
+  "Draw the settings panel in overlay UI units."
   []
   (let [rig (fbl.render/settings)
         viewport (rig :viewport)
         resolution (rig :resolution)]
-    (fbl.draw/text! "Graphics settings   G closes" 20 160 24 title-color)
-    (fbl.draw/text!
+    (fbl.draw/rectangle! [20 150 820 170] panel-bg)
+    (fbl.draw/rectangle-wires! [20 150 820 170] panel-border)
+    (ui/draw-text! "Graphics settings   G closes" 36 164 24 title-color)
+    (ui/draw-text!
       (string "Viewport " (viewport 0) "x" (viewport 1)
               "   Render " (resolution 0) "x" (resolution 1)
               "   FPS cap " (cap-label (rig :fps-cap)))
-      20 200 20 panel-color)
-    (fbl.draw/text! "1 25%   2 50%   3 100%   4 200%   -/+ FPS: 30 60 120 240"
-                    20 232 18 hint-color)))
+      36 204 18 ink-color)
+    (ui/draw-text!
+      (string "UI scale " (ui/scale-label) "   [ / ] adjusts overlay UI")
+      36 236 18 ink-color)
+    (ui/draw-text! "1 25%   2 50%   3 100%   4 200%   -/+ FPS: 30 60 120 240"
+                   36 268 16 hint-color)))

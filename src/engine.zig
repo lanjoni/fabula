@@ -9,6 +9,7 @@ pub const janet = @import("janet_h.zig");
 pub const jz = @import("jz.zig");
 pub const input = @import("input.zig");
 pub const input_api = @import("input_api.zig");
+pub const keys_api = @import("keys_api.zig");
 pub const audio = @import("audio.zig");
 pub const audio_api = @import("audio_api.zig");
 pub const storage = @import("storage.zig");
@@ -213,9 +214,10 @@ pub const Engine = struct {
         // The fbl.<ns> stubs must be importable before the api modules
         // bind the real cfuns into them.
         try fbl.importAll(env, opts.fbl_lib);
+        try keys_api.register(env);
         try input_api.register(env, st);
         try render_stats_api.register(env, rs);
-        try render_settings_api.register(env, rst);
+        try render_settings_api.register(env, rst, uis);
         try scene_api.register(env, sc);
         try audio_api.register(env, au);
         try storage_api.register(env, ss);
@@ -1092,6 +1094,100 @@ test "ui-demo scales its layout with the viewport" {
         }
     }
     try std.testing.expect(saw_title);
+}
+
+test "robot-arena HUD and settings use the UI font and runtime UI scale" {
+    var stub = ui.TestHooks{};
+    const engine = try Engine.boot(.{ .repl = false, .scripts = "examples/robot-arena/scripts" });
+    defer engine.shutdown();
+    engine.ui.setHooks(stub.hooks());
+    const st = engine.assets;
+    const G = struct {
+        fn gen(_: *anyopaque, _: u32, _: render_assets.GenSpec) bool {
+            return true;
+        }
+    };
+    st.setGenHooks(.{ .ctx = @ptrCast(st), .gen = G.gen });
+    const L = struct {
+        fn load(_: *anyopaque, _: u32, _: [:0]const u8) bool {
+            return true;
+        }
+        fn unload(_: *anyopaque, _: u32) void {}
+        fn bounds(_: *anyopaque, _: u32) ?[2][3]f32 {
+            return .{ .{ -0.5, 0, -0.5 }, .{ 0.5, 1.8, 0.5 } };
+        }
+    };
+    st.setLoader(.{ .ctx = @ptrCast(st), .load = L.load, .unload = L.unload, .bounds = L.bounds });
+    const B = struct {
+        fn bake(_: *anyopaque, _: u32, _: []const render_assets.BakeEntry) bool {
+            return true;
+        }
+    };
+    st.setBakeHooks(.{ .ctx = @ptrCast(st), .bake = B.bake });
+    const A = struct {
+        fn count(_: *anyopaque, _: u32) callconv(.c) c_int {
+            return 1;
+        }
+        fn frame(_: *anyopaque, _: u32, _: c_int, _: f64) callconv(.c) void {}
+        fn play(_: *anyopaque, _: u32, _: c_int, _: bool) bool {
+            return true;
+        }
+    };
+    st.setAnimHooks(.{ .ctx = @ptrCast(st), .count = A.count, .frame = A.frame, .play = A.play });
+
+    _ = try engine.evalFile("examples/robot-arena/scripts/main.janet");
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expectEqual(@as(usize, 1), engine.ui.fonts.count());
+    var saw_health = false;
+    for (engine.draw.items.items) |item| {
+        if (item.kind == .text_ex and std.mem.indexOf(u8, item.text, "Health") != null) {
+            saw_health = true;
+            try std.testing.expectEqual(@as(u32, 1), item.handle);
+        }
+    }
+    try std.testing.expect(saw_health);
+
+    // G opens settings; ']' moves the overlay UI scale from 1.0 to 1.25.
+    engine.input.poll(.{ .keys = &.{71} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    engine.input.poll(.{ .keys = &.{93} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    engine.input.poll(.{ .keys = &.{} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    try std.testing.expect(try engine.evalBoolean("(= 1.25 (fbl.render/ui-scale))"));
+    var saw_scale = false;
+    for (engine.draw.items.items) |item| {
+        if (item.kind == .text_ex and std.mem.indexOf(u8, item.text, "UI scale 125%") != null) {
+            saw_scale = true;
+            // The settings panel is drawn in UI units scaled by 1.25.
+            try std.testing.expectApproxEqAbs(@as(f32, 45), item.pos[0], 0.01);
+            try std.testing.expectApproxEqAbs(@as(f32, 295), item.pos[1], 0.01);
+        }
+    }
+    try std.testing.expect(saw_scale);
+
+    // Close settings and pop the remaining scenes; the HUD destroy hook
+    // releases the font and restores the default UI scale.
+    engine.input.poll(.{ .keys = &.{71} });
+    try engine.runFrame(1.0 / 60.0);
+    engine.input.endFrame();
+    var pop_index: usize = 0;
+    while (pop_index < 3) : (pop_index += 1) {
+        _ = try engine.eval("(fbl.scene/pop!)");
+        try engine.runFrame(1.0 / 60.0);
+        engine.input.endFrame();
+    }
+    try std.testing.expectEqual(@as(usize, 0), engine.ui.fonts.count());
+    try std.testing.expectEqual(@as(f32, 1), engine.ui.scale());
 }
 
 test "time-demo script coordinates time scale across physics, nav, and input" {

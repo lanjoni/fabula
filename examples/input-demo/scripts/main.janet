@@ -11,11 +11,24 @@
 (import fbl/draw :as fbl.draw)
 (import fbl/render :as fbl.render)
 
-# Bindings are data configured once through the protocol.
+# Bindings are data configured once through the protocol. This demo
+# keeps the legacy raw raylib codes on purpose; newer scripts use the
+# fbl.keys/* constants (see the other examples).
 (fbl.input/configure!
   {:key->action {87 :forward 83 :back 65 :left 68 :right 71 :toggle-grid}
    :button->action {1 :fire}
    :axis-index->action {5 :fire}})
+
+# The same bindings using the fbl.keys constants:
+#
+# (import fbl/keys :as fbl.keys)
+#
+# (fbl.input/configure!
+#   {:key->action {fbl.keys/w :forward fbl.keys/s :back
+#                  fbl.keys/a :left fbl.keys/d :right
+#                  fbl.keys/g :toggle-grid}
+#    :button->action {fbl.keys/mouse-right :fire}
+#    :axis-index->action {5 :fire}})
 
 (var speed 18)
 (def shot-speed 10)

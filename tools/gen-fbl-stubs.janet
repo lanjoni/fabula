@@ -6,7 +6,7 @@
 # only advertise what actually works. Run via zig build gen-stubs after
 # landing new fbl cfuns (native only); output is idempotent.
 
-(def nss ["scene" "ent" "input" "phys" "nav" "audio" "storage" "render" "camera" "draw" "game" "level"])
+(def nss ["scene" "ent" "input" "phys" "nav" "audio" "storage" "render" "camera" "draw" "game" "level" "keys"])
 
 (def header
   ```
@@ -23,13 +23,17 @@
     (buffer/push-string out
       (string/replace-all "<ns>" (string "fbl." ns) header))
     (each [k v] members
-      (if (get v :doc)
-        # Raw newlines inside the literal: editors render the doc as
-        # written, not as escaped \n runs.
-        (buffer/format out "(def %s\n  %s\n  nil)\n\n"
-                       k
-                       (string/replace-all "\\n" "\n" (string/format "%j" (get v :doc))))
-        (buffer/format out "(def %s nil)\n" k)))
+      (let [value (get v :value)]
+        (cond
+          (number? value)
+          (buffer/format out "(def %s %d)\n\n" k value)
+          (get v :doc)
+          # Raw newlines inside the literal: editors render the doc as
+          # written, not as escaped \n runs.
+          (buffer/format out "(def %s\n  %s\n  nil)\n\n"
+                         k
+                         (string/replace-all "\\n" "\n" (string/format "%j" (get v :doc))))
+          (buffer/format out "(def %s nil)\n" k))))
     (spit (string "scripts/lib/fbl/" ns ".janet") (string out))
     (print (string "stub-gen: fbl." ns))))
 
@@ -40,7 +44,7 @@
     (loop [[k v] :pairs mod
            :when (symbol? k)
            :when (not (get v :private))
-           :when (not (nil? (get v :value)))]
+           :when (or (number? v) (not (nil? (get v :value))))]
       (array/push keys k))
     (sort keys)
     (each k keys

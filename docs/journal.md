@@ -3279,3 +3279,35 @@ Agents read this first; the latest entry is the current truth.
   when cached; host profiles rebuild in parallel on source changes).
   Verified with `scripts/check`, native `run-save-demo` screenshot, and
   headless Chromium save-demo/time-demo bundles.
+
+- 2026-12-19 — Phase 7 UI scaling and keyboard constants. The overlay
+  queue now carries a manual UI scale in `src/ui.zig` exposed as
+  `fbl.render/set-ui-scale!` and `fbl.render/ui-scale`, with the value
+  echoed by `(fbl.render/settings)` `:ui-scale`. All 2D `fbl.draw/*`
+  cfuns convert UI units to viewport pixels at queue time (positions,
+  radii, sizes, line widths, font sizes, spacing, wrap widths, texture
+  destination sizes, rotation origins, and rectangle outline strokes);
+  3D draws, camera projection, pointer coordinates, and the internal
+  render resolution stay in viewport pixels, and `fbl.draw/text-size`
+  returns UI units so measurements compose with draw calls at any
+  scale. Robot Arena gained a shared UI module
+  (`examples/robot-arena/scripts/ui.janet`) that loads a TTF font,
+  owns the overlay scale, and converts pointer coordinates back to UI
+  units for the reticle. Its HUD, settings menu, and debug hint now
+  draw through the font/filled-rectangle surface; the settings menu
+  shows the current scale and steps it with `[`/`]` presets
+  (75/100/125/150/200%). The font and license live once under
+  `assets/ui/` and both UI examples preload them in their wasm bundles.
+  Input constants: new `fbl.keys` namespace (`src/keys_api.zig`,
+  imported by the fbl bridge) binds raylib 6.2 KeyboardKey and
+  MouseButton codes as module constants; `tools/gen-fbl-stubs.janet`
+  now emits numeric values for constant bindings. The examples'
+  `fbl.input/configure!` calls use `fbl.keys/*` instead of raw key and
+  mouse-button numbers, except input-demo which keeps the raw codes as
+  the legacy reference with a comment; keyboard and mouse constants
+  are documented in docs/protocol.md and docs/scripting.md. Gates:
+  `zig fmt build.zig src/ --check`, engine tests (140 total, including
+  UI-scale queue/text-size tests, keys constant binding, and the
+  Robot Arena settings scale probe), safe native build with a Robot
+  Arena screenshot, all wasm bundles with web-guard, and
+  `scripts/example-index check`.

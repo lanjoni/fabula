@@ -193,6 +193,32 @@ text fields. It is empty when nothing was typed. The buffer clears at the
 end of the frame like `just-pressed?`. Bind Backspace and Enter as input
 actions to edit and submit text.
 
+## Input constants (`fbl.keys/`)
+
+Raylib 6.2 keyboard and mouse button codes as module constants. Use them
+in `fbl.input/configure!` instead of raw numbers:
+
+```janet
+(import fbl/input :as fbl.input)
+(import fbl/keys :as fbl.keys)
+
+(fbl.input/configure!
+  {:key->action {fbl.keys/w :forward fbl.keys/space :jump}
+   :button->action {fbl.keys/mouse-left :punch}})
+```
+
+Keyboard names follow the raylib keys in kebab case: `fbl.keys/a` to
+`fbl.keys/z`, `fbl.keys/zero` to `fbl.keys/nine`, `fbl.keys/f1` to
+`fbl.keys/f12`, `fbl.keys/kp-0` to `fbl.keys/kp-9`, and names such as
+`fbl.keys/space`, `fbl.keys/escape`, `fbl.keys/enter`,
+`fbl.keys/backspace`, `fbl.keys/tab`, `fbl.keys/left`, `fbl.keys/right`,
+`fbl.keys/up`, `fbl.keys/down`, `fbl.keys/left-shift`,
+`fbl.keys/right-shift`, `fbl.keys/minus`, and `fbl.keys/equal`. Mouse
+buttons are `fbl.keys/mouse-left`, `fbl.keys/mouse-right`,
+`fbl.keys/mouse-middle`, `fbl.keys/mouse-side`, `fbl.keys/mouse-extra`,
+`fbl.keys/mouse-forward`, and `fbl.keys/mouse-back`. The generated
+`scripts/lib/fbl/keys.janet` stub lists every constant and its value.
+
 ## Audio (`fbl.audio/`)
 
 Sound handles play short files loaded into memory. Music handles stream
@@ -523,11 +549,26 @@ Set the target frame rate. Use `0` to remove the engine cap. Native
 builds use raylib's frame delay. Web builds pace frames using
 `requestAnimationFrame` timestamps.
 
+### `(fbl.render/set-ui-scale! scale)`
+
+Set the manual overlay UI scale, from `0.25` to `8`. The default is `1`.
+2D `fbl.draw/*` calls queued after this call use UI units multiplied by
+the scale. Positions, sizes, radii, line widths, font sizes, spacing,
+wrap widths, texture destination sizes, and rotation origins all scale.
+3D draws, camera projection, pointer input, and render resolution stay
+in viewport pixels. Use `(fbl.render/ui-scale)` to convert pointer and
+world-to-screen coordinates when drawing UI in scaled units. Texture
+source rectangles and sprite cell sizes stay in texture pixels.
+
+### `(fbl.render/ui-scale)`
+
+Return the current overlay UI scale, default `1`.
+
 ### `(fbl.render/settings)`
 
 Returns a read-only snapshot of the current viewport, render
-resolution, and frame rate cap as
-`{:viewport [w h] :resolution [w h] :fps-cap n}`.
+resolution, frame rate cap, and overlay UI scale as
+`{:viewport [w h] :resolution [w h] :fps-cap n :ui-scale n}`.
 
 ## Cameras (`fbl.camera/`)
 
@@ -589,9 +630,13 @@ camera pose, field of view, and viewport.
 Janet draw calls queue primitives for the current frame. Call them
 from `:update` or `:create`. The host draws the overlay in call order
 alongside entities with a `:mesh`. Colors are `[r g b]` or `[r g b a]`
-with values from 0 to 255. Coordinates and text sizes are viewport
-pixels, not internal render resolution. Scale a layout from
-`(fbl.render/settings)` `:viewport` when the window size can change.
+with values from 0 to 255. Coordinates and text sizes for 2D calls are
+UI units, multiplied by `(fbl.render/ui-scale)` (default `1`, which
+equals viewport pixels). They are not internal render resolution. Scale
+a layout from `(fbl.render/settings)` `:viewport` when the window size
+can change, or set a manual scale with `fbl.render/set-ui-scale!`.
+3D draw calls, `fbl.camera/world-to-screen`, and pointer coordinates
+stay in viewport pixels.
 
 ### `(fbl.draw/cube! pos he color)` / `(fbl.draw/cube! pos he color rot)`
 
@@ -626,14 +671,14 @@ Draw a plane or a debug grid.
 
 ### `(fbl.draw/text! string x y size color opts?)`
 
-Draw text in viewport coordinates. The optional `opts` map accepts:
+Draw text in UI units. The optional `opts` map accepts:
 
 - `:font` — a handle from `fbl.render/load-font!` (the built-in font is
   the default).
 - `:align` — `:left`, `:center`, or `:right`.
 - `:valign` — `:top`, `:middle`, or `:bottom`.
-- `:width` — wrap width in pixels. Words wrap at spaces; long words split
-  by character.
+- `:width` — wrap width in UI units. Words wrap at spaces; long words
+  split by character.
 - `:line-height` — line step multiplier (default `1.2`).
 - `:spacing` — letter spacing in pixels (default `1`).
 
@@ -643,22 +688,23 @@ size.
 ### `(fbl.draw/text-size string size opts?)`
 
 Measure text using the same size and layout options as
-`fbl.draw/text!` and return `{:width n :height n :lines n}`. Alignment
-and vertical alignment do not affect the size.
+`fbl.draw/text!` and return `{:width n :height n :lines n}` in UI
+units, so the result composes with other draw calls at the current UI
+scale. Alignment and vertical alignment do not affect the size.
 
 ### `(fbl.draw/circle! [x y] radius color)` / `(fbl.draw/circle-wires! [x y] radius color)`
 
-Draw a filled 2D circle or its outline in viewport pixels. The radius
+Draw a filled 2D circle or its outline in UI units. The radius
 must be positive.
 
 ### `(fbl.draw/ellipse! [x y] [rx ry] color)` / `(fbl.draw/ellipse-wires! [x y] [rx ry] color)`
 
-Draw a filled 2D ellipse or its outline in viewport pixels. Both radii
+Draw a filled 2D ellipse or its outline in UI units. Both radii
 must be positive.
 
 ### `(fbl.draw/line-2d! from to color thickness?)`
 
-Draw a 2D line segment in viewport pixels. The optional thickness
+Draw a 2D line segment in UI units. The optional thickness
 defaults to `1` and must be positive.
 
 ### `(fbl.draw/triangle! a b c color)` / `(fbl.draw/triangle-wires! a b c color)`
@@ -679,23 +725,24 @@ need four points, quadratic needs three, and linear needs two.
 
 ### `(fbl.draw/rectangle! [x y width height] color)` / `(fbl.draw/rectangle-wires! [x y width height] color)`
 
-Draw a filled rectangle or a one-pixel outline in viewport pixels. X and
-Y locate the top-left corner. Width and height must be positive.
+Draw a filled rectangle or an outline in UI units. X and Y locate
+the top-left corner. Width and height must be positive. The outline
+stroke scales with the UI scale.
 
 ### `(fbl.draw/texture! handle pos opts?)`
 
 Draw a textured quad from a `fbl.render/load-texture!` handle. `pos` is
-the top-left corner in viewport pixels. `opts` accepts `:size [w h]`
-(default texture size), `:src [x y w h]` source rectangle, `:color` tint,
-`:rotation` in degrees, and `:origin [ox oy]` rotation offset from the
-top-left.
+the top-left corner in UI units. `opts` accepts `:size [w h]` (default
+texture size, both scaled from UI units), `:src [x y w h]` source
+rectangle in texture pixels, `:color` tint, `:rotation` in degrees, and
+`:origin [ox oy]` rotation offset from the top-left in UI units.
 
 ### `(fbl.draw/sprite! handle frame cell pos opts?)`
 
 Draw one frame of a sprite sheet laid out left to right, top to bottom.
-`cell` is the `[w h]` size of one frame in pixels. `opts` accepts
-`:scale` (default `1`), `:color` tint, `:rotation` in degrees, and
-`:origin [ox oy]` rotation offset. Out-of-range frames throw.
+`cell` is the `[w h]` size of one frame in texture pixels. `pos`,
+`:origin`, and `:scale` (default `1`) use UI units. `opts` also accepts
+`:color` tint and `:rotation` in degrees. Out-of-range frames throw.
 
 ## Game loop and lifecycle (`fbl.game/`)
 

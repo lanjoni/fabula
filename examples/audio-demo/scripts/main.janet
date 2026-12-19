@@ -2,6 +2,7 @@
 (import fbl/camera :as fbl.camera)
 (import fbl/draw :as fbl.draw)
 (import fbl/input :as fbl.input)
+(import fbl/keys :as fbl.keys)
 (import fbl/scene :as fbl.scene)
 
 (def asset-dir "examples/audio-demo/assets/")
@@ -19,11 +20,11 @@
 (var pulse -1)
 
 (fbl.input/configure!
-  {:key->action {32 :center-ping
-                 69 :emit-ping
-                 77 :music-toggle
-                 45 :volume-down
-                 61 :volume-up}})
+  {:key->action {fbl.keys/space :center-ping
+                 fbl.keys/e :emit-ping
+                 fbl.keys/m :music-toggle
+                 fbl.keys/minus :volume-down
+                 fbl.keys/equal :volume-up}})
 
 (defn emitter-pos [angle]
   [(* emitter-radius (math/cos angle))

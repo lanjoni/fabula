@@ -53,15 +53,29 @@ pub const Layout = struct {
     line_height: f32,
 };
 
+pub const min_ui_scale: f32 = 0.25;
+pub const max_ui_scale: f32 = 8;
+
 pub const State = struct {
     allocator: std.mem.Allocator,
     hooks: ?Hooks = null,
     fonts: std.AutoHashMapUnmanaged(u32, FontEntry) = .empty,
     textures: std.AutoHashMapUnmanaged(u32, TextureEntry) = .empty,
     next_handle: u32 = 1,
+    ui_scale: f32 = 1,
 
     pub fn init(allocator: std.mem.Allocator) State {
         return .{ .allocator = allocator };
+    }
+
+    pub fn setScale(self: *State, value: f32) bool {
+        if (!(value >= min_ui_scale and value <= max_ui_scale and std.math.isFinite(value))) return false;
+        self.ui_scale = value;
+        return true;
+    }
+
+    pub fn scale(self: *const State) f32 {
+        return self.ui_scale;
     }
 
     pub fn setHooks(self: *State, hooks: Hooks) void {

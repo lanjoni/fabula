@@ -2,10 +2,12 @@
 (import fbl/draw :as fbl.draw)
 (import fbl/ent :as fbl.ent)
 (import fbl/input :as fbl.input)
+(import fbl/keys :as fbl.keys)
 (import fbl/render :as fbl.render)
 (import fbl/scene :as fbl.scene)
 
 (def asset-dir "examples/ui-demo/assets/")
+(def font-path "assets/ui/font.ttf")
 (def design-width 1100)
 (def design-height 720)
 (def sprite-delay 0.35)
@@ -34,12 +36,12 @@
 (var last-viewport nil)
 
 (fbl.input/configure!
-  {:key->action {259 :backspace
-                 257 :submit
-                 290 :res-25
-                 291 :res-50
-                 292 :res-75
-                 293 :res-100}})
+  {:key->action {fbl.keys/backspace :backspace
+                 fbl.keys/enter :submit
+                 fbl.keys/f1 :res-25
+                 fbl.keys/f2 :res-50
+                 fbl.keys/f3 :res-75
+                 fbl.keys/f4 :res-100}})
 
 (defn drop-last-char [s]
   (if (= 0 (length s))
@@ -201,7 +203,7 @@
 
 (defn create! []
   (update-ui-transform!)
-  (set font (fbl.render/load-font! (string asset-dir "ui-font.ttf") 36))
+  (set font (fbl.render/load-font! font-path 36))
   (set sprites (fbl.render/load-texture! (string asset-dir "sprites.png")))
   (set cube (fbl.render/gen-mesh! {:kind :cube :size [1.4 1.4 1.4]} [255 214 140]))
   (set crate (fbl.ent/new! :ui-demo {:mesh cube :pos [0 1 0]}))

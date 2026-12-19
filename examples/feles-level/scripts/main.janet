@@ -4,6 +4,7 @@
 (import fbl/draw :as fbl.draw)
 (import fbl/ent :as fbl.ent)
 (import fbl/input :as fbl.input)
+(import fbl/keys :as fbl.keys)
 (import fbl/nav :as fbl.nav)
 (import fbl/phys :as fbl.phys)
 (import fbl/scene :as fbl.scene)
@@ -93,9 +94,10 @@
       (fbl.draw/text! message 20 76 20 [252 198 73 255]))))
 
 (fbl.input/configure!
-  {:key->action {87 :up 265 :up 83 :down 264 :down
-                 65 :left 263 :left 68 :right 262 :right 340 :run 344 :run 66 :debug
-                 76 :enemy-lights}})
+  {:key->action {fbl.keys/w :up fbl.keys/up :up fbl.keys/s :down fbl.keys/down :down
+                 fbl.keys/a :left fbl.keys/left :left fbl.keys/d :right fbl.keys/right :right
+                 fbl.keys/left-shift :run fbl.keys/right-shift :run
+                 fbl.keys/b :debug fbl.keys/l :enemy-lights}})
 
 (fbl.scene/register!
   {:level-1 {:create (fn []

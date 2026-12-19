@@ -5,6 +5,7 @@
 (import scenes/round :as round)
 (import scenes/settings :as settings)
 (import fbl/input :as fbl.input)
+(import fbl/keys :as fbl.keys)
 (import fbl/scene :as fbl.scene)
 
 (def round-state @{})
@@ -13,13 +14,13 @@
 (var debug-active false)
 (var settings-active false)
 
-# Key map uses raw raylib key codes: 87/65/83/68 WASD, 32 Space,
-# 82 R, 66 B, 71 G, digits 48-52 for the settings menu.
 (fbl.input/configure!
-  {:key->action {87 :forward 65 :left 83 :back 68 :right 32 :jump 82 :restart 66 :debug 71 :settings
-                 49 :res-25 50 :res-50 51 :res-100 52 :res-200
-                 45 :fps-down 61 :fps-up}
-   :button->action {0 :punch}})
+  {:key->action {fbl.keys/w :forward fbl.keys/a :left fbl.keys/s :back fbl.keys/d :right
+                 fbl.keys/space :jump fbl.keys/r :restart fbl.keys/b :debug fbl.keys/g :settings
+                 fbl.keys/one :res-25 fbl.keys/two :res-50 fbl.keys/three :res-100 fbl.keys/four :res-200
+                 fbl.keys/minus :fps-down fbl.keys/equal :fps-up
+                 fbl.keys/left-bracket :ui-scale-down fbl.keys/right-bracket :ui-scale-up}
+   :button->action {fbl.keys/mouse-left :punch}})
 (fbl.scene/register!
   {:arena {:create (fn [] (set arena-light (arena/create! enemy/radius)))
            :update (fn [_] (arena/draw!))
@@ -29,12 +30,14 @@
            :update (fn [frame] (round/update! round-state (frame :delta) tuning))
            :destroy (fn [] (round/destroy! round-state))}
    :hud {:depends [:round]
+         :create (fn [] (hud/create!))
          :update (fn [_]
                    (hud/draw! round-state)
                    (when (fbl.input/just-pressed? :debug)
                      (if debug-active (fbl.scene/pop!) (fbl.scene/push! :debug)))
                    (when (fbl.input/just-pressed? :settings)
-                     (if settings-active (fbl.scene/pop!) (fbl.scene/push! :settings))))}
+                     (if settings-active (fbl.scene/pop!) (fbl.scene/push! :settings))))
+         :destroy (fn [] (hud/destroy!))}
    :settings {:depends [:round]
               :create (fn [] (set settings-active true))
               :update (fn [_] (settings/draw!) (settings/input!))
@@ -44,6 +47,3 @@
            :update (fn [_] (debug/draw! round-state tuning))
            :destroy (fn [] (set debug-active false))}}
   {:start-only [:arena :round :hud]})
-
-
-

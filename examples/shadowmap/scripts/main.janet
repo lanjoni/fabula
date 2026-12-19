@@ -7,6 +7,7 @@
 # original example (3 units/s with +-0.6 clamps before normalization;
 # the engine light :dir is the to-light vector).
 (import fbl/input :as fbl.input)
+(import fbl/keys :as fbl.keys)
 (import fbl/scene :as fbl.scene)
 (import fbl/render :as fbl.render)
 (import fbl/ent :as fbl.ent)
@@ -14,7 +15,8 @@
 (import fbl/camera :as fbl.camera)
 
 (fbl.input/configure!
-  {:key->action {263 :light-left 262 :light-right 265 :light-up 264 :light-down}})
+  {:key->action {fbl.keys/left :light-left fbl.keys/right :light-right
+                 fbl.keys/up :light-up fbl.keys/down :light-down}})
 
 (def assets
   {:robot ["assets/examples/robot.glb" "robot.glb"]})
