@@ -446,11 +446,11 @@ After each step implemented add a example related to the new features added.
       `src/effects_api.zig` + `src/host_fx.zig`, `fbl.ent` material
       overrides, `lit_shader` maps/fog/point caster, `examples/effects-demo`;
       Robot Arena enemies blink red on damage; details in docs/journal.md)
+- [ ] Animation instances and blending: per-entity playback state, clip
+      crossfade/blending, animation events, speed control, morph targets.
 - [ ] Physics gameplay hooks: contact and trigger events, sensors,
       collision layers and filters, joints, shape casts, filtered
       raycasts, more shapes, body rotation setter.
-- [ ] Animation instances and blending: per-entity playback state, clip
-      crossfade/blending, animation events, speed control, morph targets.
 - [ ] Asset pipeline beyond glTF: Image and Texture handles, render
       textures, runtime mesh buffers, procedural textures, lazy/async
       loading with a preload manifest.
@@ -469,7 +469,8 @@ After each step implemented add a example related to the new features added.
 - [ ] Script DX: vector/quaternion/matrix library, game-script test
       runner integration, profiler and debug-draw helpers.
 - [ ] Refactor old examples (pre phase 7) to incorporate new features like
-      UI, Visuals, Etc.
+      UI, Visuals, Etc. (use when-let on when followed by let, same of if;
+      preffer merge-with instead multiple puts in a data map)
 
 ## Later / optional
 
