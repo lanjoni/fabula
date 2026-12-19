@@ -413,6 +413,10 @@ After each step implemented add a example related to the new features added.
       fbl.draw text! opts/text-size, texture!/sprite!, filled 2D shapes
       and splines, fbl.camera/world-to-screen, fbl.input/chars;
       `examples/ui-demo`; details in docs/journal.md)
+- [ ] UI scaling and Robot Arena UI refactor: add a manual UI scale
+      option for overlay drawing, then move Robot Arena's HUD and
+      settings menu onto the UI/text surface with a runtime UI scale
+      control.
 - [x] Save data and persistence: storage abstraction for native files
       and browser storage (localStorage/IndexedDB). (2026-12-19;
       `src/storage.zig` + `src/storage_api.zig`: fbl.storage write!/read/
