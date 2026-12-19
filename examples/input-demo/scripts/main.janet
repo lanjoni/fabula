@@ -19,6 +19,17 @@
    :button->action {1 :fire}
    :axis-index->action {5 :fire}})
 
+# The same bindings using the fbl.keys constants:
+#
+# (import fbl/keys :as fbl.keys)
+#
+# (fbl.input/configure!
+#   {:key->action {fbl.keys/w :forward fbl.keys/s :back
+#                  fbl.keys/a :left fbl.keys/d :right
+#                  fbl.keys/g :toggle-grid}
+#    :button->action {fbl.keys/mouse-right :fire}
+#    :axis-index->action {5 :fire}})
+
 (var speed 18)
 (def shot-speed 10)
 (def shot-life 1.5)
