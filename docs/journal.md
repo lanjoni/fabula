@@ -3495,3 +3495,7 @@ Agents read this first; the latest entry is the current truth.
   Level 1 averaged 55.5 and 54.5 FPS with the default 60 FPS cap, or
   351.1 and 1108.7 loop frames/s with the cap disabled. Screenshots
   are in the PR; the probe is not part of the engine.
+  The template's Release section now lists Linux, macOS, and WebAssembly
+  commands and explains which native tools and libraries each needs.
+  Verified the starter's Apple Silicon, Intel macOS, and WebAssembly
+  release builds against the local engine.
