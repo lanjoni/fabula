@@ -5,11 +5,6 @@ Fabula version is pinned in `build.zig.zon`.
 
 ## Native
 
-Follow Fabula's [native setup](https://github.com/rafaeldelboni/fabula#setup).
-To use macOS support from a local Fabula checkout before it is pinned here,
-replace the `.url` and `.hash` under `.fabula` in `build.zig.zon` with
-`.path = "../fabula"` (adjust the path to your checkout).
-
 ```sh
 zig build run
 ```

@@ -3489,3 +3489,9 @@ Agents read this first; the latest entry is the current truth.
   linked; macOS runtime was only verified on Apple Silicon. On Ubuntu
   24.04 arm64 in OrbStack, all 328 tests passed (including vendor suites),
   the safe build linked, and input-demo rendered under Xvfb.
+  PR #46 follow-up: a temporary raylib fullscreen probe measured
+  ReleaseSafe on an Apple M2 Pro at 1920x1200, with no player input.
+  Over 10 seconds after a 3-second warmup, Robot Arena and Feles Tales
+  Level 1 averaged 55.5 and 54.5 FPS with the default 60 FPS cap, or
+  351.1 and 1108.7 loop frames/s with the cap disabled. Screenshots
+  are in the PR; the probe is not part of the engine.

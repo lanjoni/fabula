@@ -14,19 +14,10 @@ Install Zig 0.17.1 on your `PATH`.
 
 - **Linux:** Install the OpenGL and X11 development libraries listed in
   the [native CI build](.github/workflows/pr.yaml).
-- **macOS:** Install the Xcode Command Line Tools (`xcode-select --install`)
-  for the macOS SDK. No Homebrew raylib or X11 libraries are needed.
+- **macOS:** Run `xcode-select --install` to install the Xcode Command Line Tools.
 
-From the repository root, build and run the Janet input demo:
-
-```sh
-zig build run-input-demo
-```
-
-Use WASD to move, right-click to fire, and G to toggle the grid.
-Run `zig build test` for the native test suite. For web builds, run
-`tools/install.sh` to install the pinned Emscripten toolchain, then
-`scripts/check` to verify the tests and both builds.
+For web builds, run `tools/install.sh` to install Emscripten. Run
+`scripts/check` to test the engine and check the native and web builds.
 
 ## Start a game
 
